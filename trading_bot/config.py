@@ -38,6 +38,7 @@ class Config:
     square_off_time: time
     signal_timeout_minutes: float
     max_trades_per_day: int
+    stop_loss_pct: float
     telegram_bot_token: str
     telegram_chat_id: str
     db_path: str
@@ -63,6 +64,7 @@ class Config:
             square_off_time=_time("SQUARE_OFF_TIME", "15:15"),
             signal_timeout_minutes=float(os.getenv("SIGNAL_TIMEOUT_MINUTES", "16")),
             max_trades_per_day=int(os.getenv("MAX_TRADES_PER_DAY", "1")),
+            stop_loss_pct=float(os.getenv("STOP_LOSS_PCT", "2")),
             telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN", ""),
             telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID", ""),
             db_path=db,
@@ -79,6 +81,8 @@ class Config:
             raise ValueError("EXCHANGE must be NSE or BSE")
         if self.margin_per_trade <= 0 or self.leverage <= 0:
             raise ValueError("MARGIN_PER_TRADE and LEVERAGE must be positive")
+        if self.stop_loss_pct < 0:
+            raise ValueError("STOP_LOSS_PCT can't be negative (0 turns it off)")
         if self.max_trades_per_day < 1:
             raise ValueError("MAX_TRADES_PER_DAY must be at least 1")
         if self.signal_timeout_minutes <= 0:

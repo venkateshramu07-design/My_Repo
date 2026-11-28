@@ -24,7 +24,7 @@ def make_cfg(**over):
     base = dict(
         dry_run=True, trading_enabled=True, webhook_secret=SECRET, groww_api_key="", groww_totp_secret="",
         groww_api_secret="", side="SELL", margin_per_trade=20000, leverage=5, exchange="NSE",
-        entry_start=t("11:00"), entry_end=t("15:00"), square_off_time=t("15:15"), signal_timeout_minutes=16, max_trades_per_day=10,
+        entry_start=t("11:00"), entry_end=t("15:00"), square_off_time=t("15:15"), signal_timeout_minutes=16, max_trades_per_day=10, stop_loss_pct=2,
         telegram_bot_token="", telegram_chat_id="", db_path=":memory:",
     )
     base.update(over)
@@ -172,6 +172,20 @@ def test_failed_exit_keeps_trade_open_and_retries(bot, monkeypatch):
     assert bot.active is None
 
 
+def test_failed_signal_exit_is_retried_on_next_tick(bot, monkeypatch):
+    bot.at("11:05")
+    bot.alert("INFY", "1000")
+    real = bot.broker.market_order
+    monkeypatch.setattr(bot.broker, "market_order", lambda *a: (_ for _ in ()).throw(RuntimeError("network")))
+    bot.at("11:20")
+    assert "failed" in bot.alert("TCS")
+    monkeypatch.setattr(bot.broker, "market_order", real)
+    bot.at("11:21")  # well before the 16-minute timeout
+    bot.tick()
+    assert bot.active is None
+    assert bot.store.trades_on(DAY)[0]["exit_reason"] == "signal no longer true"
+
+
 def test_manual_exit_endpoint(bot):
     bot.at("11:05")
     bot.alert("ADANIGREEN")
@@ -232,3 +246,74 @@ def test_failed_entry_does_not_use_up_the_days_trade(monkeypatch):
     monkeypatch.setattr(b.broker, "market_order", real)
     b.at("10:30")
     assert "entered" in b.alert("INFY")
+
+
+def test_stop_loss_placed_2pct_above_short_entry(bot):
+    bot.at("11:05")
+    bot.alert("INFY", "1000")
+    tr = bot.active
+    assert tr["sl_price"] == 1020.0
+    stop = bot.broker.stops[tr["sl_order_id"]]
+    assert (stop["side"], stop["qty"], stop["trigger"], stop["status"]) == ("BUY", 100, 1020.0, "OPEN")
+
+
+def test_signal_exit_cancels_stop_and_buys_back_once(bot):
+    bot.at("11:05")
+    bot.alert("INFY", "1000")
+    sl = bot.active["sl_order_id"]
+    bot.at("11:20")
+    bot.alert("TCS")
+    assert bot.broker.stops[sl]["status"] == "CANCELLED"
+    assert bot.sides[:2] == [("SELL", "INFY", 100), ("BUY", "INFY", 100)]
+    assert bot.broker.positions["INFY"] == 0
+
+
+def test_stop_hit_closes_trade_without_extra_order(bot):
+    bot.at("11:05")
+    bot.alert("INFY", "1000")
+    sl = bot.active["sl_order_id"]
+    bot.broker.trigger_stop(sl, 1020.5)
+    bot.at("11:10")
+    bot.tick()
+    assert bot.active is None
+    closed = bot.store.trades_on(DAY)[0]
+    assert (closed["exit_reason"], closed["exit_price"]) == ("2% stop-loss", 1020.5)
+    assert bot.sides == [("SELL", "INFY", 100)]  # Groww's stop order did the buy-back
+    assert bot.broker.positions["INFY"] == 0
+
+
+def test_stop_hit_seen_at_next_alert_is_not_bought_twice(bot):
+    bot.at("11:05")
+    bot.alert("INFY", "1000")
+    bot.broker.trigger_stop(bot.active["sl_order_id"], 1021)
+    bot.at("11:20")
+    bot.alert("TCS")  # INFY gone; stop already filled -> no second buy
+    assert ("BUY", "INFY", 100) not in bot.sides
+    assert bot.store.trades_on(DAY)[0]["exit_reason"] == "2% stop-loss"
+
+
+def test_failed_stop_order_is_retried_and_trade_continues(bot, monkeypatch):
+    real = bot.broker.stop_loss_order
+    monkeypatch.setattr(bot.broker, "stop_loss_order", lambda *a: (_ for _ in ()).throw(RuntimeError("busy")))
+    bot.at("11:05")
+    assert "entered" in bot.alert("INFY", "1000")
+    assert bot.active["sl_order_id"] is None
+    monkeypatch.setattr(bot.broker, "stop_loss_order", real)
+    bot.at("11:06")
+    bot.tick()
+    assert bot.active["sl_price"] == 1020.0
+
+
+def test_stop_loss_can_be_turned_off(monkeypatch):
+    b = Bot(monkeypatch, stop_loss_pct=0)
+    b.at("11:05")
+    b.alert("INFY", "1000")
+    assert b.active["sl_order_id"] is None and b.broker.stops == {}
+
+
+def test_stop_price_rounding():
+    from engine import Engine
+    e = Engine(make_cfg(), None, None)
+    assert e.stop_price(405.8, "SELL") == 414.0      # 413.916 -> next 0.10
+    assert e.stop_price(17.28, "SELL") == 17.7       # 17.6256 -> 17.70
+    assert e.stop_price(5100, "SELL") == 5202.0

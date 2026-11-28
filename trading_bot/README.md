@@ -10,12 +10,13 @@
    - no alert has included the stock for `SIGNAL_TIMEOUT_MINUTES` (default 16, for 15-minute candles).
 6. **No new trades from 15:00.** A trade opened before 15:00 keeps following the signal.
 7. **15:15 IST:** any open trade is closed, whatever the signal says.
+8. **Emergency stop-loss (2%):** right after entry, the bot places a stop-loss order on Groww at 2% against your entry price (for a short: 2% above). It's only insurance for rare spikes or outages; in the 53-day backtest it never triggered, because no trade moved more than 1.46% against you. Before any normal exit, the bot cancels the stop order, so shares are never bought back twice. If the stop order fails to place, the bot warns you and keeps retrying; the signal exit still works.
 
 Backtest of this rule on your Chartink signals (31 Aug – 27 Nov, 53 days): 51 trades, 43% winners, about +₹7,000 net on ₹30k margin. Winners were bigger than losers, which is why it's profitable despite winning less than half the time.
 
 It starts in **paper mode** (`DRY_RUN=true`). Nothing goes to Groww until you change that.
 
-> Use at your own risk. There is no stop-loss: the exit depends on the signal and the 15:15 cut-off. Test in paper mode, then with a small margin, before trading full size.
+> Use at your own risk. Normal exits depend on the signal and the 15:15 cut-off; the 2% stop-loss only caps rare disasters (about ₹2,500 a trade at ₹25,000 margin). Test in paper mode, then with a small margin, before trading full size.
 
 ## Quantity and margin: fixed margin per trade
 Each trade uses the same amount of margin, `MARGIN_PER_TRADE` (default ₹25,000), at Groww's intraday leverage, `LEVERAGE` (default 5x):
@@ -90,6 +91,7 @@ Then run `sudo systemctl enable --now tradebot`. Logs: `journalctl -u tradebot -
 | `EXCHANGE` | NSE | NSE or BSE (Chartink scans NSE data) |
 | `ENTRY_START` / `ENTRY_END` | 10:10 / 15:00 | New trades only for alerts received in this window (10:10 = first tradable alert is 10:15) |
 | `MAX_TRADES_PER_DAY` | 1 | Trades per day |
+| `STOP_LOSS_PCT` | 2 | Emergency stop-loss % against the entry price (0 = off) |
 | `SQUARE_OFF_TIME` | 15:15 | Forced exit |
 | `SIGNAL_TIMEOUT_MINUTES` | 16 | Exit if the stock isn't re-sent within this time |
 | `TRADING_ENABLED` | true | false = log alerts only (kill switch) |

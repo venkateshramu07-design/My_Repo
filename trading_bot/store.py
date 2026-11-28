@@ -18,7 +18,9 @@ CREATE TABLE IF NOT EXISTS trades (
     exit_price REAL,
     exit_reason TEXT,
     status TEXT NOT NULL,   -- OPEN, CLOSED, FAILED
-    note TEXT
+    note TEXT,
+    sl_order_id TEXT,
+    sl_price REAL
 );
 CREATE TABLE IF NOT EXISTS alerts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -35,6 +37,11 @@ class Store:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(trades)")}
+        for col, typ in (("sl_order_id", "TEXT"), ("sl_price", "REAL")):
+            if col not in cols:  # database created by an older version of the bot
+                self.db.execute(f"ALTER TABLE trades ADD COLUMN {col} {typ}")
+        self.db.commit()
         self.lock = threading.RLock()
 
     def log_alert(self, when, payload):

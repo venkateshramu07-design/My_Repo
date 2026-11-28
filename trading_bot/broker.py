@@ -78,6 +78,42 @@ class GrowwBroker:
             raise BrokerError(f"No order id in Groww response: {resp}")
         return order_id
 
+    def stop_loss_order(self, symbol, side, qty, trigger, ref):
+        """Intraday stop-loss market (SL-M) order: becomes a market order once price touches trigger."""
+        g = self.client()
+        resp = g.place_order(
+            trading_symbol=symbol,
+            quantity=qty,
+            validity=g.VALIDITY_DAY,
+            exchange=self.cfg.exchange,
+            segment=g.SEGMENT_CASH,
+            product=g.PRODUCT_MIS,
+            order_type=g.ORDER_TYPE_STOP_LOSS_MARKET,
+            transaction_type=side,
+            trigger_price=trigger,
+            order_reference_id=ref,
+            timeout=10,
+        )
+        order_id = resp.get("groww_order_id")
+        if not order_id:
+            raise BrokerError(f"No order id in Groww response: {resp}")
+        return order_id
+
+    def order_state(self, order_id):
+        """(status, filled_qty, avg_price) for any order."""
+        g = self.client()
+        st = g.get_order_status(segment=g.SEGMENT_CASH, groww_order_id=order_id, timeout=5)
+        status = str(st.get("order_status", "")).upper()
+        avg = 0.0
+        if status in FILLED:
+            detail = g.get_order_detail(segment=g.SEGMENT_CASH, groww_order_id=order_id, timeout=5)
+            avg = float(detail.get("average_fill_price") or 0)
+        return status, int(st.get("filled_quantity") or 0), avg
+
+    def cancel(self, order_id):
+        g = self.client()
+        g.cancel_order(groww_order_id=order_id, segment=g.SEGMENT_CASH, timeout=10)
+
     def wait_for_fill(self, order_id, seconds=15):
         """Returns (filled_qty, avg_price) once filled; raises if rejected or not filled in time."""
         g = self.client()
@@ -121,6 +157,7 @@ class PaperBroker:
         self.cfg = cfg
         self.orders = []
         self.positions = {}
+        self.stops = {}
 
     def ltp(self, symbol):
         return None  # paper mode uses Chartink's trigger price
@@ -131,6 +168,28 @@ class PaperBroker:
         self.positions[symbol] = self.positions.get(symbol, 0) + (qty if side == "BUY" else -qty)
         log.info("[PAPER] %s %s x%s", side, symbol, qty)
         return oid
+
+    def stop_loss_order(self, symbol, side, qty, trigger, ref):
+        oid = f"PAPER-SL-{len(self.stops) + 1}"
+        self.stops[oid] = {"symbol": symbol, "side": side, "qty": qty, "trigger": trigger, "status": "OPEN"}
+        log.info("[PAPER] stop-loss %s %s x%s @ %.2f", side, symbol, qty, trigger)
+        return oid
+
+    def trigger_stop(self, oid, price):
+        """Test helper: pretend the stop-loss was hit."""
+        s = self.stops[oid]
+        s.update(status="EXECUTED", price=price)
+        self.positions[s["symbol"]] += s["qty"] if s["side"] == "BUY" else -s["qty"]
+
+    def order_state(self, order_id):
+        s = self.stops.get(order_id)
+        if s:
+            return s["status"], (s["qty"] if s["status"] == "EXECUTED" else 0), s.get("price", 0.0)
+        return "EXECUTED", 0, 0.0
+
+    def cancel(self, order_id):
+        if self.stops[order_id]["status"] == "OPEN":
+            self.stops[order_id]["status"] = "CANCELLED"
 
     def wait_for_fill(self, order_id, seconds=15):
         o = next(o for o in self.orders if o["id"] == order_id)

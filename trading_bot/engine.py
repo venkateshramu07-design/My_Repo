@@ -7,16 +7,19 @@
 * Exit as soon as an alert from the same scan arrives WITHOUT the stock, or no alert has
   included it for SIGNAL_TIMEOUT_MINUTES.
 * At SQUARE_OFF_TIME, exit no matter what.
+* Emergency stop-loss: right after entry, a stop-loss order sits at STOP_LOSS_PCT against
+  the entry price. It is cancelled before any normal exit, so shares are never bought back twice.
 """
 import logging
 import math
 import threading
+import time
 import uuid
 from datetime import datetime, timedelta
 
 import requests
 
-from broker import now_ist
+from broker import DEAD, FILLED, now_ist
 
 log = logging.getLogger("engine")
 
@@ -28,6 +31,9 @@ class Engine:
         self.store = store
         self.lock = threading.RLock()  # alerts and the timer never act at the same moment
         self._warned_exit_fail = set()
+        self._warned_stop_fail = set()
+        self._pending_exit = {}  # trade id -> reason, for exits that failed and must be retried
+        self._last_stop_check = float("-inf")  # monotonic seconds
 
     def notify(self, text):
         log.info(text)
@@ -98,6 +104,36 @@ class Engine:
         """Fixed margin per trade: qty = margin x leverage / price, rounded down."""
         return math.floor(self.cfg.margin_per_trade * self.cfg.leverage / price)
 
+    @staticmethod
+    def tick_size(price):
+        """A step that is valid on NSE for this price (multiples of the exchange tick)."""
+        return 0.1 if price < 5000 else 0.5 if price < 10000 else 1.0 if price < 20000 else 5.0
+
+    def stop_price(self, entry, side):
+        step = self.tick_size(entry)
+        if side == "SELL":  # short: stop above entry, rounded up
+            return round(math.ceil(entry * (1 + self.cfg.stop_loss_pct / 100) / step) * step, 2)
+        return round(math.floor(entry * (1 - self.cfg.stop_loss_pct / 100) / step) * step, 2)
+
+    def place_stop(self, trade):
+        """Place the emergency stop-loss for an open trade. Returns True if it is in place."""
+        if not self.cfg.stop_loss_pct or trade.get("sl_order_id"):
+            return True
+        exit_side = "BUY" if trade["side"] == "SELL" else "SELL"
+        trigger = self.stop_price(trade["entry_price"], trade["side"])
+        try:
+            oid = self.broker.stop_loss_order(trade["symbol"], exit_side, trade["qty"], trigger, uuid.uuid4().hex[:12])
+        except Exception as e:
+            log.exception("Stop-loss order failed for %s", trade["symbol"])
+            if trade["id"] not in self._warned_stop_fail:
+                self._warned_stop_fail.add(trade["id"])
+                self.notify(f"WARNING: stop-loss order for {trade['symbol']} failed ({e}). Retrying; "
+                            f"the signal exit still works.")
+            return False
+        self.store.update_trade(trade["id"], sl_order_id=oid, sl_price=trigger)
+        trade.update(sl_order_id=oid, sl_price=trigger)
+        return True
+
     def enter(self, symbol, alert_price, scan, now):
         side = self.cfg.side
         try:
@@ -122,22 +158,43 @@ class Engine:
             self.notify(f"Entry FAILED for {symbol}: {e}")
             return f"entry failed: {e}"
         entry = avg or price
-        self.store.add_trade(
+        trade_id = self.store.add_trade(
             day=now.date().isoformat(), symbol=symbol, side=side, qty=filled, scan_name=scan,
             entry_time=now.isoformat(timespec="seconds"), entry_price=entry,
             last_signal_at=now.isoformat(timespec="seconds"), status="OPEN",
         )
+        trade = self.store.active_trade()
+        self.place_stop(trade)
         word = "SHORT SOLD" if side == "SELL" else "BOUGHT"
         margin = entry * filled / self.cfg.leverage
-        self.notify(f"{word} {symbol} x{filled} @ {entry:.2f} (margin ~ ₹{margin:,.0f})" + (" [PAPER]" if self.cfg.dry_run else ""))
+        sl = f" | stop-loss {trade['sl_price']:.2f}" if trade.get("sl_price") else ""
+        self.notify(f"{word} {symbol} x{filled} @ {entry:.2f} (margin ~ ₹{margin:,.0f}){sl}"
+                    + (" [PAPER]" if self.cfg.dry_run else ""))
         return f"entered {side} {symbol} x{filled}"
 
     # ---------- exits ----------
+    def _stop_hit(self, trade):
+        """If the stop-loss order has filled, record the exit and return True."""
+        status, _, avg = self.broker.order_state(trade["sl_order_id"])
+        if status in FILLED:
+            self._close(trade, f"{self.cfg.stop_loss_pct:g}% stop-loss", avg or trade["sl_price"])
+            return True
+        return False
+
     def exit(self, trade, reason, prices=None):
         symbol, side = trade["symbol"], trade["side"]
         exit_side = "BUY" if side == "SELL" else "SELL"
-        now = now_ist()
         try:
+            if trade.get("sl_order_id"):
+                # Cancel the stop-loss first, so the position is never bought back twice.
+                if self._stop_hit(trade):
+                    return True
+                self.broker.cancel(trade["sl_order_id"])
+                status, _, _ = self.broker.order_state(trade["sl_order_id"])
+                if status in FILLED:  # it filled just before the cancel
+                    return self._stop_hit(trade)
+                if status not in DEAD:
+                    raise RuntimeError(f"stop-loss order still {status or 'pending'} after cancel")
             net = self.broker.net_position(symbol)
             if net is None:  # couldn't read it: close what the bot opened
                 qty = trade["qty"]
@@ -151,13 +208,18 @@ class Engine:
                 _, avg = self.broker.wait_for_fill(order_id)
         except Exception as e:
             log.exception("Exit failed for %s", symbol)
+            self._pending_exit[trade["id"]] = reason
             if trade["id"] not in self._warned_exit_fail:
                 self._warned_exit_fail.add(trade["id"])
                 self.notify(f"URGENT: could not exit {symbol} ({e}). Retrying; close it in the Groww app if needed.")
             return False
-        exit_price = avg or (prices or {}).get(symbol)
+        self._close(trade, reason, avg or (prices or {}).get(symbol))
+        return True
+
+    def _close(self, trade, reason, exit_price):
+        symbol, side = trade["symbol"], trade["side"]
         self.store.update_trade(
-            trade["id"], status="CLOSED", exit_time=now.isoformat(timespec="seconds"),
+            trade["id"], status="CLOSED", exit_time=now_ist().isoformat(timespec="seconds"),
             exit_price=exit_price, exit_reason=reason,
         )
         pnl = ""
@@ -165,7 +227,6 @@ class Engine:
             sign = -1 if side == "SELL" else 1
             pnl = f" | P&L ~ ₹{sign * (exit_price - trade['entry_price']) * trade['qty']:.0f}"
         self.notify(f"EXITED {symbol} ({reason}){pnl}" + (" [PAPER]" if self.cfg.dry_run else ""))
-        return True
 
     def tick(self):
         """Run every few seconds: signal timeout and the end-of-day exit."""
@@ -174,6 +235,18 @@ class Engine:
             if not active:
                 return
             now = now_ist()
+            if active.get("sl_order_id") and time.monotonic() - self._last_stop_check >= 15:
+                self._last_stop_check = time.monotonic()
+                try:
+                    if self._stop_hit(active):
+                        return
+                except Exception as e:
+                    log.warning("Could not check stop-loss for %s: %s", active["symbol"], e)
+            elif not active.get("sl_order_id"):
+                self.place_stop(active)  # retry if placing it failed at entry
+            if active["id"] in self._pending_exit:  # an earlier exit failed: keep trying
+                self.exit(active, self._pending_exit[active["id"]])
+                return
             if now.time() >= self.cfg.square_off_time or active["day"] != now.date().isoformat():
                 self.exit(active, f"{self.cfg.square_off_time:%H:%M} square-off")
                 return
