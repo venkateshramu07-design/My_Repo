@@ -1,0 +1,195 @@
+Date,Day,Alert time,Fresh stock,Price,What the bot did,Exit time,Net P&L,Result
+31-Aug-2026,Mon,09:45,VBL,409.45,TRADED (#1 of day),10:30,-564,LOSS
+31-Aug-2026,Mon,10:15,RVNL,211.85,Skipped: trade in VBL still open,,,
+31-Aug-2026,Mon,10:30,CHAMBLFERT,413.4,TRADED (#2 of day),10:45,-137,LOSS
+31-Aug-2026,Mon,10:30,SJVN,64.2,Skipped: trade in CHAMBLFERT still open,,,
+31-Aug-2026,Mon,10:45,ONEPOINT,54.5,Skipped: 2 trades already today,,,
+31-Aug-2026,Mon,10:45,IRCON,120.96,Skipped: 2 trades already today,,,
+31-Aug-2026,Mon,10:45,RVNL,211.8,Skipped: 2 trades already today,,,
+31-Aug-2026,Mon,11:00,CHAMBLFERT,412.65,Skipped: 2 trades already today,,,
+31-Aug-2026,Mon,11:00,GODREJCP,905.5,Skipped: 2 trades already today,,,
+31-Aug-2026,Mon,11:00,TENNIND,530.0,Skipped: 2 trades already today,,,
+31-Aug-2026,Mon,11:15,IRCON,120.63,Skipped: 2 trades already today,,,
+31-Aug-2026,Mon,11:15,RVNL,211.1,Skipped: 2 trades already today,,,
+01-Sep-2026,Tue,11:00,RAMCOCEM,874.0,TRADED (#1 of day),11:30,-392,LOSS
+02-Sep-2026,Wed,10:00,ERIS,1280.8,TRADED (#1 of day),10:30,-110,LOSS
+02-Sep-2026,Wed,10:30,AFFLE,1529.7,TRADED (#2 of day),11:30,1238,WIN
+02-Sep-2026,Wed,10:45,ERIS,1275.2,Skipped: trade in AFFLE still open,,,
+02-Sep-2026,Wed,11:15,HINDUNILVR,1966.1,Skipped: trade in AFFLE still open,,,
+02-Sep-2026,Wed,11:15,SUMICHEM,504.25,Skipped: trade in AFFLE still open,,,
+03-Sep-2026,Thu,10:30,BIKAJI,585.65,TRADED (#1 of day),11:00,15,WIN
+03-Sep-2026,Thu,11:15,BIKAJI,584.5,TRADED (#2 of day),11:30,-506,LOSS
+04-Sep-2026,Fri,10:30,GRAVITA,1669.4,TRADED (#1 of day),12:15,1782,WIN
+07-Sep-2026,Mon,10:15,TATACHEM,616.7,TRADED (#1 of day),11:15,363,WIN
+07-Sep-2026,Mon,10:30,SBIN,1005.4,Skipped: trade in TATACHEM still open,,,
+07-Sep-2026,Mon,10:30,DEEPAKNTR,1661.0,Skipped: trade in TATACHEM still open,,,
+07-Sep-2026,Mon,10:45,DALBHARAT,1721.4,Skipped: trade in TATACHEM still open,,,
+07-Sep-2026,Mon,10:45,VMM,104.68,Skipped: trade in TATACHEM still open,,,
+07-Sep-2026,Mon,10:45,IGIL,319.1,Skipped: trade in TATACHEM still open,,,
+07-Sep-2026,Mon,11:00,NMDC,83.97,Skipped: trade in TATACHEM still open,,,
+07-Sep-2026,Mon,11:15,DEEPAKNTR,1658.3,TRADED (#2 of day),12:45,832,WIN
+07-Sep-2026,Mon,11:15,KPITTECH,566.85,Skipped: trade in DEEPAKNTR still open,,,
+07-Sep-2026,Mon,11:15,JLHL,284.85,Skipped: trade in DEEPAKNTR still open,,,
+09-Sep-2026,Wed,10:45,VENTIVE,567.45,TRADED (#1 of day),11:00,-14,LOSS
+09-Sep-2026,Wed,11:00,DCMSHRIRAM,1001.5,TRADED (#2 of day),11:30,343,WIN
+10-Sep-2026,Thu,10:00,SUNPHARMA,1858.0,TRADED (#1 of day),10:30,-64,LOSS
+10-Sep-2026,Thu,10:00,GODREJPROP,1848.3,Skipped: trade in SUNPHARMA still open,,,
+10-Sep-2026,Thu,10:15,PREMIERENE,966.4,Skipped: trade in SUNPHARMA still open,,,
+10-Sep-2026,Thu,10:45,HAVELLS,1118.0,TRADED (#2 of day),12:15,309,WIN
+10-Sep-2026,Thu,11:00,CENTURYPLY,734.15,Skipped: trade in HAVELLS still open,,,
+10-Sep-2026,Thu,11:15,PREMIERENE,966.6,Skipped: trade in HAVELLS still open,,,
+11-Sep-2026,Fri,09:45,ARE&M,806.6,TRADED (#1 of day),10:30,125,WIN
+11-Sep-2026,Fri,11:15,GODFRYPHLP,1930.0,TRADED (#2 of day),11:30,-488,LOSS
+15-Sep-2026,Tue,09:45,JSWCEMENT,117.65,TRADED (#1 of day),10:15,-261,LOSS
+15-Sep-2026,Tue,10:30,KIOCL,351.0,TRADED (#2 of day),11:15,-20,LOSS
+15-Sep-2026,Tue,10:30,DELHIVERY,426.2,Skipped: trade in KIOCL still open,,,
+15-Sep-2026,Tue,10:30,SBIFUNDS,537.65,Skipped: trade in KIOCL still open,,,
+15-Sep-2026,Tue,10:45,ABREL,1245.0,Skipped: trade in KIOCL still open,,,
+15-Sep-2026,Tue,10:45,JSWSTEEL,1250.4,Skipped: trade in KIOCL still open,,,
+15-Sep-2026,Tue,11:00,SGMART,730.9,Skipped: trade in KIOCL still open,,,
+15-Sep-2026,Tue,11:00,PRESTIGE,1454.5,Skipped: trade in KIOCL still open,,,
+15-Sep-2026,Tue,11:00,COHANCE,430.2,Skipped: trade in KIOCL still open,,,
+15-Sep-2026,Tue,11:00,BIKAJI,543.95,Skipped: trade in KIOCL still open,,,
+15-Sep-2026,Tue,11:00,JSWCEMENT,117.37,Skipped: trade in KIOCL still open,,,
+16-Sep-2026,Wed,09:45,CHALET,830.0,TRADED (#1 of day),10:00,-661,LOSS
+16-Sep-2026,Wed,10:00,VIYASH,240.8,TRADED (#2 of day),10:30,-65,LOSS
+16-Sep-2026,Wed,10:00,CARBORUNIV,1026.7,Skipped: trade in VIYASH still open,,,
+16-Sep-2026,Wed,10:00,SOBHA,1176.9,Skipped: trade in VIYASH still open,,,
+16-Sep-2026,Wed,10:30,TATACAP,348.3,Skipped: 2 trades already today,,,
+16-Sep-2026,Wed,10:45,COFORGE,1722.1,Skipped: 2 trades already today,,,
+21-Sep-2026,Mon,10:00,IRB,18.4,TRADED (#1 of day),10:30,452,WIN
+21-Sep-2026,Mon,10:45,IRB,18.3,TRADED (#2 of day),12:15,728,WIN
+24-Sep-2026,Thu,10:30,RAINBOW,1377.0,TRADED (#1 of day),11:00,-28,LOSS
+25-Sep-2026,Fri,10:30,HORIZONIND,50.54,TRADED (#1 of day),11:30,972,WIN
+25-Sep-2026,Fri,11:00,JLHL,265.25,Skipped: trade in HORIZONIND still open,,,
+28-Sep-2026,Mon,10:30,TATACONSUM,962.2,TRADED (#1 of day),12:00,270,WIN
+28-Sep-2026,Mon,10:30,BANKINDIA,132.96,Skipped: trade in TATACONSUM still open,,,
+28-Sep-2026,Mon,10:30,BRIGADE,587.15,Skipped: trade in TATACONSUM still open,,,
+29-Sep-2026,Tue,09:45,FSL,251.2,TRADED (#1 of day),10:45,-414,LOSS
+29-Sep-2026,Tue,09:45,CREDITACC,1242.5,Skipped: trade in FSL still open,,,
+29-Sep-2026,Tue,10:15,ATHERENERG,1406.9,Skipped: trade in FSL still open,,,
+29-Sep-2026,Tue,10:30,ECLERX,1783.2,Skipped: trade in FSL still open,,,
+29-Sep-2026,Tue,10:30,PGEL,501.25,Skipped: trade in FSL still open,,,
+30-Sep-2026,Wed,10:00,HAVELLS,1044.3,TRADED (#1 of day),10:45,135,WIN
+30-Sep-2026,Wed,10:00,METROPOLIS,541.2,Skipped: trade in HAVELLS still open,,,
+30-Sep-2026,Wed,10:30,GODREJIND,1052.3,Skipped: trade in HAVELLS still open,,,
+30-Sep-2026,Wed,11:00,NESTLEIND,1324.6,TRADED (#2 of day),12:30,304,WIN
+30-Sep-2026,Wed,11:00,HAVELLS,1039.0,Skipped: trade in NESTLEIND still open,,,
+30-Sep-2026,Wed,11:00,GODREJPROP,1631.9,Skipped: trade in NESTLEIND still open,,,
+30-Sep-2026,Wed,11:00,POLICYBZR,1054.0,Skipped: trade in NESTLEIND still open,,,
+01-Oct-2026,Thu,10:00,OIL,440.4,TRADED (#1 of day),10:30,-374,LOSS
+01-Oct-2026,Thu,10:30,GODREJIND,1014.8,TRADED (#2 of day),11:30,130,WIN
+01-Oct-2026,Thu,11:00,GMDCLTD,495.45,Skipped: trade in GODREJIND still open,,,
+01-Oct-2026,Thu,11:00,M&MFIN,322.4,Skipped: trade in GODREJIND still open,,,
+01-Oct-2026,Thu,11:15,OIL,438.85,Skipped: trade in GODREJIND still open,,,
+01-Oct-2026,Thu,11:15,PPLPHARMA,201.7,Skipped: trade in GODREJIND still open,,,
+05-Oct-2026,Mon,10:45,BANDHANBNK,171.25,TRADED (#1 of day),12:00,1367,WIN
+06-Oct-2026,Tue,11:00,LUMAXTECH,1902.0,TRADED (#1 of day),12:00,1001,WIN
+07-Oct-2026,Wed,10:45,KIRLOSBROS,1729.5,TRADED (#1 of day),12:00,924,WIN
+08-Oct-2026,Thu,09:45,PHOENIXLTD,1807.8,TRADED (#1 of day),10:30,-374,LOSS
+08-Oct-2026,Thu,09:45,NATIONALUM,316.1,Skipped: trade in PHOENIXLTD still open,,,
+08-Oct-2026,Thu,10:00,OBEROIRLTY,1707.4,Skipped: trade in PHOENIXLTD still open,,,
+08-Oct-2026,Thu,10:15,SJVN,55.55,Skipped: trade in PHOENIXLTD still open,,,
+08-Oct-2026,Thu,10:30,KIRLOSBROS,1678.1,TRADED (#2 of day),11:30,686,WIN
+08-Oct-2026,Thu,10:30,JUBLPHARMA,946.0,Skipped: trade in KIRLOSBROS still open,,,
+08-Oct-2026,Thu,10:30,GMRAIRPORT,89.05,Skipped: trade in KIRLOSBROS still open,,,
+08-Oct-2026,Thu,10:45,SJVN,55.34,Skipped: trade in KIRLOSBROS still open,,,
+08-Oct-2026,Thu,10:45,RVNL,191.96,Skipped: trade in KIRLOSBROS still open,,,
+08-Oct-2026,Thu,10:45,VAML,386.2,Skipped: trade in KIRLOSBROS still open,,,
+08-Oct-2026,Thu,11:00,CHAMBLFERT,385.15,Skipped: trade in KIRLOSBROS still open,,,
+08-Oct-2026,Thu,11:00,IRCON,105.11,Skipped: trade in KIRLOSBROS still open,,,
+08-Oct-2026,Thu,11:15,NMDC,71.71,Skipped: trade in KIRLOSBROS still open,,,
+13-Oct-2026,Tue,10:45,WHIRLPOOL,799.05,TRADED (#1 of day),12:00,41,WIN
+15-Oct-2026,Thu,10:00,VIJAYA,1394.9,TRADED (#1 of day),10:45,763,WIN
+15-Oct-2026,Thu,11:00,CARBORUNIV,1136.0,TRADED (#2 of day),12:30,1086,WIN
+15-Oct-2026,Thu,11:00,VIJAYA,1385.6,Skipped: trade in CARBORUNIV still open,,,
+15-Oct-2026,Thu,11:00,SAILIFE,1420.3,Skipped: trade in CARBORUNIV still open,,,
+19-Oct-2026,Mon,11:00,ACE,1109.3,TRADED (#1 of day),11:45,-259,LOSS
+19-Oct-2026,Mon,11:15,ONESOURCE,1394.0,Skipped: trade in ACE still open,,,
+21-Oct-2026,Wed,09:45,ELGIEQUIP,533.45,TRADED (#1 of day),10:00,810,WIN
+21-Oct-2026,Wed,10:00,HSCL,572.0,TRADED (#2 of day),12:30,3604,WIN
+21-Oct-2026,Wed,10:00,PCBL,297.1,Skipped: trade in HSCL still open,,,
+21-Oct-2026,Wed,10:00,CARBORUNIV,1060.8,Skipped: trade in HSCL still open,,,
+21-Oct-2026,Wed,10:00,KPIL,1320.9,Skipped: trade in HSCL still open,,,
+21-Oct-2026,Wed,10:00,TRITURBINE,474.35,Skipped: trade in HSCL still open,,,
+21-Oct-2026,Wed,10:15,SUMICHEM,387.4,Skipped: trade in HSCL still open,,,
+21-Oct-2026,Wed,10:15,HORIZONIND,46.18,Skipped: trade in HSCL still open,,,
+21-Oct-2026,Wed,10:30,IDBI,80.85,Skipped: trade in HSCL still open,,,
+21-Oct-2026,Wed,10:30,SUNDRMFAST,1072.6,Skipped: trade in HSCL still open,,,
+21-Oct-2026,Wed,10:30,ENGINERSIN,261.6,Skipped: trade in HSCL still open,,,
+21-Oct-2026,Wed,10:30,WABAG,1800.0,Skipped: trade in HSCL still open,,,
+21-Oct-2026,Wed,10:30,SYRMA,1511.8,Skipped: trade in HSCL still open,,,
+21-Oct-2026,Wed,10:30,JSWINFRA,320.1,Skipped: trade in HSCL still open,,,
+21-Oct-2026,Wed,10:30,JYOTICNC,937.5,Skipped: trade in HSCL still open,,,
+21-Oct-2026,Wed,10:30,TENNIND,445.35,Skipped: trade in HSCL still open,,,
+21-Oct-2026,Wed,10:45,DEEPAKFERT,1204.9,Skipped: trade in HSCL still open,,,
+21-Oct-2026,Wed,10:45,RBLBANK,365.0,Skipped: trade in HSCL still open,,,
+21-Oct-2026,Wed,10:45,ASTERDM,657.3,Skipped: trade in HSCL still open,,,
+21-Oct-2026,Wed,11:00,CARBORUNIV,1057.3,Skipped: trade in HSCL still open,,,
+21-Oct-2026,Wed,11:00,HINDCOPPER,423.35,Skipped: trade in HSCL still open,,,
+21-Oct-2026,Wed,11:00,EMMVEE,259.1,Skipped: trade in HSCL still open,,,
+21-Oct-2026,Wed,11:15,ELGIEQUIP,528.3,Skipped: trade in HSCL still open,,,
+21-Oct-2026,Wed,11:15,ENGINERSIN,261.55,Skipped: trade in HSCL still open,,,
+21-Oct-2026,Wed,11:15,JYOTICNC,938.1,Skipped: trade in HSCL still open,,,
+23-Oct-2026,Fri,09:45,EXIDEIND,333.8,TRADED (#1 of day),10:00,732,WIN
+23-Oct-2026,Fri,09:45,MEDANTA,1181.3,Skipped: trade in EXIDEIND still open,,,
+23-Oct-2026,Fri,10:00,BHEL,380.75,TRADED (#2 of day),10:45,-26,LOSS
+23-Oct-2026,Fri,10:00,GODREJIND,919.1,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:00,KAJARIACER,1129.0,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:00,KSB,678.6,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:00,GRAPHITE,684.7,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:00,USHAMART,453.75,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:00,VGUARD,264.0,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:00,PSB,19.67,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:00,NSLNISP,37.89,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:00,AEGISVOPAK,244.35,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:15,GRAVITA,1314.0,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:15,KALYANKJIL,510.0,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:15,JNPR,233.5,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:30,TATAINVEST,544.25,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:30,NAVA,470.75,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:30,SUNTV,584.1,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:30,ACE,999.2,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:30,LTFOODS,375.65,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:30,VBL,390.3,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:30,SUMICHEM,361.25,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:30,ABSLAMC,868.2,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:30,TMB,796.75,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:30,VEDPOWER,28.44,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:30,INDOMIM,1036.5,Skipped: trade in BHEL still open,,,
+23-Oct-2026,Fri,10:45,COLPAL,1607.5,Skipped: 2 trades already today,,,
+23-Oct-2026,Fri,11:00,UCOBANK,21.61,Skipped: 2 trades already today,,,
+23-Oct-2026,Fri,11:00,AFFLE,1318.0,Skipped: 2 trades already today,,,
+23-Oct-2026,Fri,11:00,TATACAP,303.55,Skipped: 2 trades already today,,,
+23-Oct-2026,Fri,11:15,BHEL,380.1,Skipped: 2 trades already today,,,
+27-Oct-2026,Tue,10:30,ICICILIFE,407.55,TRADED (#1 of day),11:15,-198,LOSS
+28-Oct-2026,Wed,09:45,DCMSHRIRAM,895.95,TRADED (#1 of day),11:00,62,WIN
+28-Oct-2026,Wed,10:00,DALBHARAT,1475.8,Skipped: trade in DCMSHRIRAM still open,,,
+28-Oct-2026,Wed,11:00,DALBHARAT,1473.4,TRADED (#2 of day),11:30,-595,LOSS
+30-Oct-2026,Fri,10:00,COROMANDEL,1693.6,TRADED (#1 of day),10:45,457,WIN
+30-Oct-2026,Fri,10:30,SUMICHEM,320.8,Skipped: trade in COROMANDEL still open,,,
+16-Nov-2026,Mon,10:45,HFCL,199.46,TRADED (#1 of day),11:00,-116,LOSS
+16-Nov-2026,Mon,10:45,CONCORDBIO,585.8,Skipped: trade in HFCL still open,,,
+16-Nov-2026,Mon,11:15,HFCL,197.5,TRADED (#2 of day),12:30,225,WIN
+16-Nov-2026,Mon,11:15,CONCORDBIO,585.3,Skipped: trade in HFCL still open,,,
+18-Nov-2026,Wed,10:30,WIPRO,187.43,TRADED (#1 of day),11:30,62,WIN
+18-Nov-2026,Wed,10:45,JUBLFOOD,421.55,Skipped: trade in WIPRO still open,,,
+18-Nov-2026,Wed,11:00,MANAPPURAM,283.8,Skipped: trade in WIPRO still open,,,
+18-Nov-2026,Wed,11:00,FSL,283.85,Skipped: trade in WIPRO still open,,,
+18-Nov-2026,Wed,11:00,CCAVENUE,117.19,Skipped: trade in WIPRO still open,,,
+19-Nov-2026,Thu,10:30,INFY,1074.6,TRADED (#1 of day),11:00,-868,LOSS
+20-Nov-2026,Fri,10:45,SHILPAMED,858.9,TRADED (#1 of day),12:15,909,WIN
+20-Nov-2026,Fri,11:00,AVALON,1735.5,Skipped: trade in SHILPAMED still open,,,
+23-Nov-2026,Mon,10:00,TRAVELFOOD,1126.4,TRADED (#1 of day),11:30,1031,WIN
+23-Nov-2026,Mon,10:30,HBLENGINE,750.0,Skipped: trade in TRAVELFOOD still open,,,
+23-Nov-2026,Mon,10:30,MARKSANS,279.6,Skipped: trade in TRAVELFOOD still open,,,
+23-Nov-2026,Mon,10:30,TRITURBINE,458.0,Skipped: trade in TRAVELFOOD still open,,,
+23-Nov-2026,Mon,10:30,DEVYANI,120.65,Skipped: trade in TRAVELFOOD still open,,,
+23-Nov-2026,Mon,10:30,KARAMTARA,,Skipped: trade in TRAVELFOOD still open,,,
+23-Nov-2026,Mon,11:00,APLAPOLLO,1775.8,Skipped: trade in TRAVELFOOD still open,,,
+23-Nov-2026,Mon,11:00,SKYGOLD,822.5,Skipped: trade in TRAVELFOOD still open,,,
+23-Nov-2026,Mon,11:15,HBLENGINE,748.35,Skipped: trade in TRAVELFOOD still open,,,
+25-Nov-2026,Wed,10:00,WABAG,1818.5,TRADED (#1 of day),10:45,134,WIN
+25-Nov-2026,Wed,10:00,MANYAVAR,450.0,Skipped: trade in WABAG still open,,,
+25-Nov-2026,Wed,10:30,LLOYDSME,1648.0,Skipped: trade in WABAG still open,,,
+27-Nov-2026,Fri,11:00,FIVESTAR,405.8,TRADED (#1 of day),11:30,756,WIN
