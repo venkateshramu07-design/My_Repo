@@ -38,6 +38,7 @@ class Config:
     square_off_time: time
     signal_timeout_minutes: float
     max_trades_per_day: int
+    max_open_trades: int
     stop_loss_pct: float
     fresh_signal_only: bool
     max_prior_move_pct: float
@@ -65,7 +66,8 @@ class Config:
             entry_end=_time("ENTRY_END", "11:30"),
             square_off_time=_time("SQUARE_OFF_TIME", "15:15"),
             signal_timeout_minutes=float(os.getenv("SIGNAL_TIMEOUT_MINUTES", "16")),
-            max_trades_per_day=int(os.getenv("MAX_TRADES_PER_DAY", "2")),
+            max_trades_per_day=int(os.getenv("MAX_TRADES_PER_DAY", "4")),
+            max_open_trades=int(os.getenv("MAX_OPEN_TRADES", "2")),
             stop_loss_pct=float(os.getenv("STOP_LOSS_PCT", "2")),
             fresh_signal_only=_bool("FRESH_SIGNAL_ONLY", True),
             max_prior_move_pct=float(os.getenv("MAX_PRIOR_MOVE_PCT", "0")),
@@ -87,6 +89,8 @@ class Config:
             raise ValueError("MARGIN_PER_TRADE and LEVERAGE must be positive")
         if self.stop_loss_pct < 0:
             raise ValueError("STOP_LOSS_PCT can't be negative (0 turns it off)")
+        if self.max_open_trades < 1:
+            raise ValueError("MAX_OPEN_TRADES must be at least 1")
         if self.max_trades_per_day < 1:
             raise ValueError("MAX_TRADES_PER_DAY must be at least 1")
         if self.signal_timeout_minutes <= 0:

@@ -5,7 +5,7 @@
 2. **Entry (morning only, fresh signals only):** on a **fresh** signal between **9:45 and 11:30 AM** (the 9:45 alert is the first that can trade, the 11:15 alert the last), the bot immediately **short sells**. A fresh signal is a stock that was **not in the previous alert** (it has just entered the scan). Stocks that were already in the scan before are skipped. If there's no fresh signal in that window, there's no trade that day.
    **3% rule (off by default):** with `MAX_PRIOR_MOVE_PCT=3`, a fresh stock that has already fallen more than 3% since yesterday's close is skipped. Fewer trades and smaller losses, but less profit in the backtest.
    The trade itself is an intraday (MIS) market order. Quantity comes from a fixed margin per trade (see below).
-3. **Up to 2 trades a day, one at a time** (`MAX_TRADES_PER_DAY=2`). If one alert has several fresh stocks, the first one is taken. A 2nd trade can start only after the 1st has closed, and only on a fresh signal before 11:30. If the entry order fails, it doesn't count, and the next signal can still be traded.
+3. **Up to 2 trades open at the same time, up to 4 a day** (`MAX_OPEN_TRADES=2`, `MAX_TRADES_PER_DAY=4`). Fresh stocks are taken in the alert's order until 2 are open; when one closes, the next fresh signal before 11:30 can take its place. Each trade has its own stop-loss and its own exit, and needs its own ₹25,000 margin (₹50,000 with 2 open). If the entry order fails, it doesn't count, and the next signal can still be traded.
 4. **Hold** for as long as Chartink keeps sending the same stock.
 5. **Exit as soon as the signal stops** (buy back at market). That happens when either:
    - an alert from the same scan arrives **without** the stock, or
@@ -14,7 +14,7 @@
 7. **15:15 IST:** any open trade is closed, whatever the signal says.
 8. **Emergency stop-loss (2%):** right after entry, the bot places a stop-loss order on Groww at 2% against your entry price (for a short: 2% above). It's only insurance for rare spikes or outages; in the 53-day backtest it never triggered, because no trade moved more than 1.46% against you. Before any normal exit, the bot cancels the stop order, so shares are never bought back twice. If the stop order fails to place, the bot warns you and keeps retrying; the signal exit still works.
 
-Backtest of these rules ("Option A") on your Chartink signals (31 Aug – 27 Nov, 53 days, ₹25k margin): 55 trades on 37 of 53 days, **60% winners** (56% in the first 33 days, 69% in the last 20), **+₹16,113 net**, worst losing run −₹1,371. It was the best balance out of 1,320 combinations of entry window, trades per day and filters, and it also beat the previous rules on the two shorter signal sheets.
+Backtest of these rules on your Chartink signals (31 Aug – 27 Nov, 53 days, ₹25k margin per trade): 89 trades on 37 days, **63% winners** (61% in the first 33 days, 67% in the last 20), **+₹26,181 net**, worst losing run −₹1,429, 27 profitable days and 10 losing days. Replaying all 53 days of signals through the bot's own code gives exactly the same 89 trades.
 
 In paper mode, if your Groww keys are in `.env`, the bot reads **real prices** from Groww (for sizing, the 3% rule and P&L) but never sends orders. Without keys it uses Chartink's prices and can't check the 3% rule.
 
@@ -83,7 +83,7 @@ Then run `sudo systemctl enable --now tradebot`. Logs: `journalctl -u tradebot -
 | URL | What it does |
 |---|---|
 | `GET /status/<secret>` | Paper/live mode, the active trade, today's trades with entry/exit and reason |
-| `POST /exit/<secret>` | Panic button: close the active trade now (`curl -X POST ...`) |
+| `POST /exit/<secret>` | Panic button: close all open trades now (`curl -X POST ...`) |
 | `GET /health` | Returns `ok` |
 
 ## Settings (`.env`)
@@ -96,7 +96,8 @@ Then run `sudo systemctl enable --now tradebot`. Logs: `journalctl -u tradebot -
 | `ENTRY_START` / `ENTRY_END` | 09:40 / 11:30 | New trades only for alerts received in this window (first tradable alert 9:45, last 11:15) |
 | `FRESH_SIGNAL_ONLY` | true | Only enter a stock that wasn't in the previous alert |
 | `MAX_PRIOR_MOVE_PCT` | 0 | Skip a stock already down more than this % since yesterday's close (0 = off) |
-| `MAX_TRADES_PER_DAY` | 2 | Trades per day, one at a time |
+| `MAX_OPEN_TRADES` | 2 | Trades open at the same time |
+| `MAX_TRADES_PER_DAY` | 4 | Trades per day in total |
 | `STOP_LOSS_PCT` | 2 | Emergency stop-loss % against the entry price (0 = off) |
 | `SQUARE_OFF_TIME` | 15:15 | Forced exit |
 | `SIGNAL_TIMEOUT_MINUTES` | 16 | Exit if the stock isn't re-sent within this time |

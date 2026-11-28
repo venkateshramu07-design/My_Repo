@@ -1,7 +1,7 @@
 """Trading rules.
 
 * A Chartink alert containing a stock = signal is TRUE for that stock.
-* Enter (one trade at a time, at most MAX_TRADES_PER_DAY a day) when a signal arrives
+* Enter (up to MAX_OPEN_TRADES at the same time, at most MAX_TRADES_PER_DAY a day) when a signal arrives
   between ENTRY_START and ENTRY_END. With FRESH_SIGNAL_ONLY, only a stock that was not
   in the previous alert from the same scan (one candle earlier) can be entered.
 * Skip a stock that has already moved more than MAX_PRIOR_MOVE_PCT in the trade's direction
@@ -37,7 +37,7 @@ class Engine:
         self._warned_exit_fail = set()
         self._warned_stop_fail = set()
         self._pending_exit = {}  # trade id -> reason, for exits that failed and must be retried
-        self._last_stop_check = float("-inf")  # monotonic seconds
+        self._last_stop_check = {}  # trade id -> monotonic seconds of the last stop-loss check
 
     @staticmethod
     def now():
@@ -98,37 +98,59 @@ class Engine:
         symbols = [s for s, _ in signals]
 
         with self.lock:
-            active = self.store.active_trade()
-            if active:
-                same_scan = not active["scan_name"] or not scan or active["scan_name"] == scan
-                if not same_scan:
-                    return f"ignored: alert from another scan ({scan})"
-                if active["symbol"] in symbols:
-                    self.store.update_trade(active["id"], last_signal_at=now.isoformat(timespec="seconds"))
-                    return f"holding {active['symbol']}: signal still true"
-                self.exit(active, "signal no longer true", dict(signals))
-                if self.store.active_trade():  # exit failed, still in the trade
-                    return f"exit of {active['symbol']} failed"
+            results = []
+            open_trades = self.store.active_trades()
+            mine = [t for t in open_trades if not t["scan_name"] or not scan or t["scan_name"] == scan]
+            if open_trades and not mine:
+                return f"ignored: alert from another scan ({scan})"
 
+            # 1) Manage the open trades: hold while the stock is still in the alert, else exit.
+            for trade in mine:
+                if trade["symbol"] in symbols:
+                    self.store.update_trade(trade["id"], last_signal_at=now.isoformat(timespec="seconds"))
+                    results.append(f"holding {trade['symbol']}: signal still true")
+                elif self.exit(trade, "signal no longer true", dict(signals)):
+                    results.append(f"exited {trade['symbol']}")
+                else:
+                    results.append(f"exit of {trade['symbol']} failed")
+
+            # 2) New entries, up to MAX_OPEN_TRADES at the same time and MAX_TRADES_PER_DAY a day.
+            def done(msg=None):
+                if msg:
+                    results.append(msg)
+                return "; ".join(results) if results else "nothing to do"
+
+            open_now = self.store.active_trades()
+            if len(open_now) >= self.cfg.max_open_trades:
+                return done(None if results else "no entry: max open trades reached")
             reason = self._entry_blocked(now)
             if reason:
-                return f"no entry: {reason}"
+                return done(f"no entry: {reason}")
             if not signals:
-                return "no stocks in alert"
-            candidates = signals
+                return done("no stocks in alert")
+            held = {t["symbol"] for t in open_now}
+            candidates = [(s, p) for s, p in signals if s not in held]
             if self.cfg.fresh_signal_only:
                 before = self.previous_symbols(alert_id, scan, now)
-                candidates = [(s, p) for s, p in signals if s not in before]
+                candidates = [(s, p) for s, p in candidates if s not in before]
                 if not candidates:
-                    return "no entry: no fresh signal (all stocks were already in the previous alert)"
+                    return done("no entry: no fresh signal (all stocks were already in the previous alert)")
             skipped = []
-            for symbol, price in candidates:  # one trade at a time: the first eligible stock
+            entered = 0
+            for symbol, price in candidates:  # first eligible stocks, in the alert's order
+                if len(self.store.active_trades()) >= self.cfg.max_open_trades:
+                    break
+                if self._entry_blocked(now):  # daily limit reached after an entry
+                    break
                 reason = self._already_moved(symbol)
                 if reason:
                     skipped.append(f"{symbol} ({reason})")
                     continue
-                return self.enter(symbol, price, scan, now)
-            return "no entry: skipped " + ", ".join(skipped)
+                results.append(self.enter(symbol, price, scan, now))
+                entered += 1
+            if not entered and skipped:
+                results.append("no entry: skipped " + ", ".join(skipped))
+            return done()
 
     def _entry_blocked(self, now):
         if not self.cfg.trading_enabled:
@@ -289,27 +311,28 @@ class Engine:
         self.notify(f"EXITED {symbol} ({reason}){pnl}" + (" [PAPER]" if self.cfg.dry_run else ""))
 
     def tick(self):
-        """Run every few seconds: signal timeout and the end-of-day exit."""
+        """Run every few seconds for every open trade: stop-loss, timeout, end-of-day exit."""
         with self.lock:
-            active = self.store.active_trade()
-            if not active:
-                return
-            now = now_ist()
-            if active.get("sl_order_id") and time.monotonic() - self._last_stop_check >= 15:
-                self._last_stop_check = time.monotonic()
-                try:
-                    if self._stop_hit(active):
-                        return
-                except Exception as e:
-                    log.warning("Could not check stop-loss for %s: %s", active["symbol"], e)
-            elif not active.get("sl_order_id"):
-                self.place_stop(active)  # retry if placing it failed at entry
-            if active["id"] in self._pending_exit:  # an earlier exit failed: keep trying
-                self.exit(active, self._pending_exit[active["id"]])
-                return
-            if now.time() >= self.cfg.square_off_time or active["day"] != now.date().isoformat():
-                self.exit(active, f"{self.cfg.square_off_time:%H:%M} square-off")
-                return
-            last = datetime.fromisoformat(active["last_signal_at"])
-            if now - last > timedelta(minutes=self.cfg.signal_timeout_minutes):
-                self.exit(active, f"no signal for {self.cfg.signal_timeout_minutes:g} min")
+            for active in self.store.active_trades():
+                self._tick_one(active)
+
+    def _tick_one(self, active):
+        now = now_ist()
+        if active.get("sl_order_id") and time.monotonic() - self._last_stop_check.get(active["id"], float("-inf")) >= 15:
+            self._last_stop_check[active["id"]] = time.monotonic()
+            try:
+                if self._stop_hit(active):
+                    return
+            except Exception as e:
+                log.warning("Could not check stop-loss for %s: %s", active["symbol"], e)
+        elif not active.get("sl_order_id"):
+            self.place_stop(active)  # retry if placing it failed at entry
+        if active["id"] in self._pending_exit:  # an earlier exit failed: keep trying
+            self.exit(active, self._pending_exit[active["id"]])
+            return
+        if now.time() >= self.cfg.square_off_time or active["day"] != now.date().isoformat():
+            self.exit(active, f"{self.cfg.square_off_time:%H:%M} square-off")
+            return
+        last = datetime.fromisoformat(active["last_signal_at"])
+        if now - last > timedelta(minutes=self.cfg.signal_timeout_minutes):
+            self.exit(active, f"no signal for {self.cfg.signal_timeout_minutes:g} min")

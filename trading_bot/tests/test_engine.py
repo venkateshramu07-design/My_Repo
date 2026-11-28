@@ -24,7 +24,7 @@ def make_cfg(**over):
     base = dict(
         dry_run=True, trading_enabled=True, webhook_secret=SECRET, groww_api_key="", groww_totp_secret="",
         groww_api_secret="", side="SELL", margin_per_trade=20000, leverage=5, exchange="NSE",
-        entry_start=t("11:00"), entry_end=t("15:00"), square_off_time=t("15:15"), signal_timeout_minutes=16, max_trades_per_day=10, stop_loss_pct=2, fresh_signal_only=False, max_prior_move_pct=3,
+        entry_start=t("11:00"), entry_end=t("15:00"), square_off_time=t("15:15"), signal_timeout_minutes=16, max_trades_per_day=10, stop_loss_pct=2, fresh_signal_only=False, max_prior_move_pct=3, max_open_trades=1,
         telegram_bot_token="", telegram_chat_id="", db_path=":memory:",
     )
     base.update(over)
@@ -404,3 +404,67 @@ def test_option_a_two_trades_a_day_one_at_a_time(monkeypatch):
     b.alert("SBIN")                                       # HCLTECH exits; SBIN fresh but limit reached
     assert b.active is None
     assert [s for s in b.sides if s[0] == "SELL"] == [("SELL", "INFY", 100), ("SELL", "HCLTECH", 100)]
+
+
+def two_four(monkeypatch, **over):
+    kw = dict(entry_start=t("09:40"), entry_end=t("11:30"), max_trades_per_day=4, max_open_trades=2,
+              fresh_signal_only=True, max_prior_move_pct=0)
+    kw.update(over)
+    return Bot(monkeypatch, **kw)
+
+
+def test_two_fresh_signals_open_at_the_same_time(monkeypatch):
+    b = two_four(monkeypatch)
+    b.at("9:45")
+    r = b.alert("EXIDEIND,MEDANTA,TCS")
+    assert "entered SELL EXIDEIND" in r and "entered SELL MEDANTA" in r and "TCS" not in r
+    assert len(b.store.active_trades()) == 2
+    stops = [s for s in b.broker.stops.values() if s["status"] == "OPEN"]
+    assert {s["symbol"] for s in stops} == {"EXIDEIND", "MEDANTA"}   # each has its own stop-loss
+
+
+def test_each_trade_exits_on_its_own_signal(monkeypatch):
+    b = two_four(monkeypatch)
+    b.at("9:45")
+    b.alert("EXIDEIND,MEDANTA")
+    b.at("10:00")
+    r = b.alert("MEDANTA,BHEL")        # EXIDEIND gone -> exit it; MEDANTA held; BHEL fresh -> enter
+    assert "exited EXIDEIND" in r and "holding MEDANTA" in r and "entered SELL BHEL" in r
+    assert {t["symbol"] for t in b.store.active_trades()} == {"MEDANTA", "BHEL"}
+    assert ("BUY", "EXIDEIND", 100) in b.sides
+
+
+def test_four_trades_a_day_limit(monkeypatch):
+    b = two_four(monkeypatch)
+    b.at("9:45"); b.alert("A1,A2")
+    b.at("10:00"); b.alert("A3,A4")      # A1, A2 exit; A3, A4 enter (4 trades today)
+    b.at("10:15"); r = b.alert("A5")     # A3, A4 exit; A5 fresh but the day is used up
+    assert "already took 4 trade(s) today" in r
+    assert b.store.active_trades() == []
+    assert len([s for s in b.sides if s[0] == "SELL"]) == 4
+
+
+def test_no_third_trade_while_two_are_open(monkeypatch):
+    b = two_four(monkeypatch)
+    b.at("9:45"); b.alert("A1,A2")
+    b.at("10:00"); r = b.alert("A1,A2,A3")   # both still held, A3 fresh but 2 already open
+    assert "A3" not in r
+    assert len(b.store.active_trades()) == 2
+
+
+def test_tick_handles_each_open_trade(monkeypatch):
+    b = two_four(monkeypatch)
+    b.at("9:45"); b.alert("A1,A2")
+    a1 = [t for t in b.store.active_trades() if t["symbol"] == "A1"][0]
+    b.broker.trigger_stop(a1["sl_order_id"], 1021)
+    b.tick()
+    assert [t["symbol"] for t in b.store.active_trades()] == ["A2"]
+    b.at("15:15"); b.tick()
+    assert b.store.active_trades() == []
+
+
+def test_manual_exit_closes_all_open_trades(monkeypatch):
+    b = two_four(monkeypatch)
+    b.at("9:45"); b.alert("A1,A2")
+    assert b.client.post(f"/exit/{SECRET}").get_json() == {"ok": True}
+    assert b.store.active_trades() == []

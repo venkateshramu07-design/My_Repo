@@ -51,17 +51,16 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
             dry_run=cfg.dry_run,
             trading_enabled=cfg.trading_enabled,
             now=now_ist().isoformat(timespec="seconds"),
-            active_trade=store.active_trade(),
+            open_trades=store.active_trades(),
             trades_today=store.trades_on(now_ist().date().isoformat()),
         )
 
     @app.post("/exit/<secret>")
     def manual_exit(secret):
-        """Panic button: close the active trade now."""
+        """Panic button: close every open trade now."""
         check_secret(secret)
         with engine.lock:
-            active = store.active_trade()
-            ok = engine.exit(active, "manual exit") if active else True
+            ok = all([engine.exit(t, "manual exit") for t in store.active_trades()])
         return jsonify(ok=ok)
 
     @app.get("/health")
