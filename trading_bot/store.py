@@ -46,8 +46,15 @@ class Store:
 
     def log_alert(self, when, payload):
         with self.lock:
-            self.db.execute("INSERT INTO alerts (received_at, payload) VALUES (?, ?)", (when, payload))
+            cur = self.db.execute("INSERT INTO alerts (received_at, payload) VALUES (?, ?)", (when, payload))
             self.db.commit()
+            return cur.lastrowid
+
+    def alerts_before(self, alert_id, limit=20):
+        """Most recent alerts logged before alert_id: [(received_at, payload_json)], newest first."""
+        with self.lock:
+            return [tuple(r) for r in self.db.execute(
+                "SELECT received_at, payload FROM alerts WHERE id < ? ORDER BY id DESC LIMIT ?", (alert_id, limit))]
 
     def add_trade(self, **f):
         with self.lock:

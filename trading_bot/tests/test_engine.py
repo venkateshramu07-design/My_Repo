@@ -24,7 +24,7 @@ def make_cfg(**over):
     base = dict(
         dry_run=True, trading_enabled=True, webhook_secret=SECRET, groww_api_key="", groww_totp_secret="",
         groww_api_secret="", side="SELL", margin_per_trade=20000, leverage=5, exchange="NSE",
-        entry_start=t("11:00"), entry_end=t("15:00"), square_off_time=t("15:15"), signal_timeout_minutes=16, max_trades_per_day=10, stop_loss_pct=2,
+        entry_start=t("11:00"), entry_end=t("15:00"), square_off_time=t("15:15"), signal_timeout_minutes=16, max_trades_per_day=10, stop_loss_pct=2, fresh_signal_only=False,
         telegram_bot_token="", telegram_chat_id="", db_path=":memory:",
     )
     base.update(over)
@@ -317,3 +317,40 @@ def test_stop_price_rounding():
     assert e.stop_price(405.8, "SELL") == 414.0      # 413.916 -> next 0.10
     assert e.stop_price(17.28, "SELL") == 17.7       # 17.6256 -> 17.70
     assert e.stop_price(5100, "SELL") == 5202.0
+
+
+def test_fresh_signal_only_skips_stocks_already_in_scan(monkeypatch):
+    b = Bot(monkeypatch, entry_start=t("10:10"), entry_end=t("11:15"), max_trades_per_day=1, fresh_signal_only=True)
+    b.at("9:45")
+    b.alert("WABAG,MANYAVAR")
+    b.at("10:00")
+    b.alert("WABAG,MANYAVAR")
+    b.at("10:15")
+    assert "no fresh signal" in b.alert("WABAG,MANYAVAR")   # both were already there
+    b.at("10:30")
+    assert b.alert("WABAG,LLOYDSME", "1815,1648") == "entered SELL LLOYDSME x60"  # LLOYDSME is new
+
+
+def test_fresh_signal_after_a_gap_counts_as_new(monkeypatch):
+    b = Bot(monkeypatch, entry_start=t("10:10"), entry_end=t("11:15"), max_trades_per_day=1, fresh_signal_only=True)
+    b.at("9:45")
+    b.alert("INFY")
+    # no alert at 10:00 / 10:15 (scan was empty), INFY reappears at 10:30
+    b.at("10:30")
+    assert "entered SELL INFY" in b.alert("INFY")
+
+
+def test_fresh_signal_ignores_other_scans(monkeypatch):
+    b = Bot(monkeypatch, entry_start=t("10:10"), entry_end=t("11:15"), max_trades_per_day=1, fresh_signal_only=True)
+    b.at("10:00")
+    b.alert("INFY", scan="Other scan")
+    b.at("10:15")
+    assert "entered SELL INFY" in b.alert("INFY")
+
+
+def test_morning_window_ends_at_1115(monkeypatch):
+    b = Bot(monkeypatch, entry_start=t("10:10"), entry_end=t("11:15"), max_trades_per_day=1, fresh_signal_only=True)
+    b.at("11:15")
+    assert "outside entry window" in b.alert("INFY")
+    b.at("11:00")
+    assert "entered" in b.alert("TCS")

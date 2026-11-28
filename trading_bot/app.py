@@ -37,12 +37,12 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
         payload = request.get_json(silent=True)
         if payload is None:  # some senders post form data
             payload = request.form.to_dict() or {}
-        store.log_alert(now_ist().isoformat(timespec="seconds"), json.dumps(payload))
+        alert_id = store.log_alert(engine.now().isoformat(timespec="seconds"), json.dumps(payload))
         log.info("Alert %s: %s", payload.get("scan_name"), payload.get("stocks"))
         if background:  # answer Chartink immediately, trade in the background
-            threading.Thread(target=_safe, args=(engine.handle_alert, payload), daemon=True).start()
+            threading.Thread(target=_safe, args=(engine.handle_alert, payload, alert_id), daemon=True).start()
             return jsonify(ok=True)
-        return jsonify(ok=True, result=engine.handle_alert(payload))
+        return jsonify(ok=True, result=engine.handle_alert(payload, alert_id))
 
     @app.get("/status/<secret>")
     def status(secret):

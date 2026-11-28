@@ -2,7 +2,8 @@
 
 * A Chartink alert containing a stock = signal is TRUE for that stock.
 * Enter (one trade at a time, at most MAX_TRADES_PER_DAY a day) when a signal arrives
-  between ENTRY_START and ENTRY_END.
+  between ENTRY_START and ENTRY_END. With FRESH_SIGNAL_ONLY, only a stock that was not
+  in the previous alert from the same scan (one candle earlier) can be entered.
 * Stay in while Chartink keeps sending the same stock.
 * Exit as soon as an alert from the same scan arrives WITHOUT the stock, or no alert has
   included it for SIGNAL_TIMEOUT_MINUTES.
@@ -10,6 +11,7 @@
 * Emergency stop-loss: right after entry, a stop-loss order sits at STOP_LOSS_PCT against
   the entry price. It is cancelled before any normal exit, so shares are never bought back twice.
 """
+import json
 import logging
 import math
 import threading
@@ -34,6 +36,10 @@ class Engine:
         self._warned_stop_fail = set()
         self._pending_exit = {}  # trade id -> reason, for exits that failed and must be retried
         self._last_stop_check = float("-inf")  # monotonic seconds
+
+    @staticmethod
+    def now():
+        return now_ist()
 
     def notify(self, text):
         log.info(text)
@@ -61,8 +67,29 @@ class Engine:
             out.append((sym, price))
         return out
 
+    def previous_symbols(self, alert_id, scan, now):
+        """Stocks in the previous alert of the same scan, if it came within the last candle.
+
+        Chartink sends nothing when a scan run finds no stocks, so if the previous alert is
+        older than one candle (+ a few minutes), the previous candle had no stocks."""
+        if alert_id is None:
+            return set()
+        window = timedelta(minutes=self.cfg.signal_timeout_minutes + 4)
+        for received_at, raw in self.store.alerts_before(alert_id):
+            try:
+                when = datetime.fromisoformat(received_at)
+                old = json.loads(raw)
+            except ValueError:
+                continue
+            if now - when > window:
+                return set()
+            old_scan = str(old.get("scan_name") or old.get("alert_name") or "")
+            if not scan or not old_scan or old_scan == scan:
+                return {s for s, _ in self.parse_alert(old)}
+        return set()
+
     # ---------- alerts ----------
-    def handle_alert(self, payload):
+    def handle_alert(self, payload, alert_id=None):
         now = now_ist()
         scan = str(payload.get("scan_name") or payload.get("alert_name") or "")
         signals = self.parse_alert(payload)
@@ -86,7 +113,13 @@ class Engine:
                 return f"no entry: {reason}"
             if not signals:
                 return "no stocks in alert"
-            symbol, price = signals[0]  # one trade at a time: take the first stock in the alert
+            candidates = signals
+            if self.cfg.fresh_signal_only:
+                before = self.previous_symbols(alert_id, scan, now)
+                candidates = [(s, p) for s, p in signals if s not in before]
+                if not candidates:
+                    return "no entry: no fresh signal (all stocks were already in the previous alert)"
+            symbol, price = candidates[0]  # one trade at a time: take the first eligible stock
             return self.enter(symbol, price, scan, now)
 
     def _entry_blocked(self, now):
