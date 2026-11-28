@@ -40,6 +40,7 @@ class Config:
     max_trades_per_day: int
     stop_loss_pct: float
     fresh_signal_only: bool
+    max_prior_move_pct: float
     telegram_bot_token: str
     telegram_chat_id: str
     db_path: str
@@ -67,6 +68,7 @@ class Config:
             max_trades_per_day=int(os.getenv("MAX_TRADES_PER_DAY", "1")),
             stop_loss_pct=float(os.getenv("STOP_LOSS_PCT", "2")),
             fresh_signal_only=_bool("FRESH_SIGNAL_ONLY", True),
+            max_prior_move_pct=float(os.getenv("MAX_PRIOR_MOVE_PCT", "3")),
             telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN", ""),
             telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID", ""),
             db_path=db,

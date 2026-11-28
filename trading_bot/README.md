@@ -3,6 +3,7 @@
 ## The rules it follows
 1. **Signal = Chartink alert.** When your Chartink alert sends a stock, the signal is true for that stock.
 2. **Entry (morning only, fresh signals only):** on the first **fresh** signal of the day between **10:15 and 11:15 AM**, the bot immediately **short sells**. A fresh signal is a stock that was **not in the previous alert** (it has just entered the scan). Stocks that were already in the scan before are skipped. If there's no fresh signal in that window, there's no trade that day.
+   **3% rule:** a fresh stock that has already fallen more than 3% since yesterday's close is skipped (it has usually done its move and tends to bounce); the bot waits for the next fresh signal until 11:15 AM.
    The trade itself is an intraday (MIS) market order. Quantity comes from a fixed margin per trade (see below).
 3. **One trade a day** (`MAX_TRADES_PER_DAY=1`). If one alert has several fresh stocks, the first one is taken. Once that trade has closed, no more trades that day. If the entry order fails, it doesn't count, and the next signal can still be traded.
 4. **Hold** for as long as Chartink keeps sending the same stock.
@@ -13,7 +14,9 @@
 7. **15:15 IST:** any open trade is closed, whatever the signal says.
 8. **Emergency stop-loss (2%):** right after entry, the bot places a stop-loss order on Groww at 2% against your entry price (for a short: 2% above). It's only insurance for rare spikes or outages; in the 53-day backtest it never triggered, because no trade moved more than 1.46% against you. Before any normal exit, the bot cancels the stop order, so shares are never bought back twice. If the stop order fails to place, the bot warns you and keeps retrying; the signal exit still works.
 
-Backtest of these rules on your Chartink signals (31 Aug – 27 Nov, 53 days, ₹25k margin): 36 trades, **61% winners** (62% in the first 33 days, 58% in the last 20), average win +₹664, average loss −₹344, **+₹9,785 net**. Every 7-trade stretch was profitable.
+Backtest of these rules on your Chartink signals (31 Aug – 27 Nov, 53 days, ₹25k margin): 31 trades, **61% winners**, **+₹10,713 net**, worst losing run −₹571.
+
+In paper mode, if your Groww keys are in `.env`, the bot reads **real prices** from Groww (for sizing, the 3% rule and P&L) but never sends orders. Without keys it uses Chartink's prices and can't check the 3% rule.
 
 It starts in **paper mode** (`DRY_RUN=true`). Nothing goes to Groww until you change that.
 
@@ -92,6 +95,7 @@ Then run `sudo systemctl enable --now tradebot`. Logs: `journalctl -u tradebot -
 | `EXCHANGE` | NSE | NSE or BSE (Chartink scans NSE data) |
 | `ENTRY_START` / `ENTRY_END` | 10:10 / 11:15 | New trades only for alerts received in this window (first tradable alert 10:15, last 11:00) |
 | `FRESH_SIGNAL_ONLY` | true | Only enter a stock that wasn't in the previous alert |
+| `MAX_PRIOR_MOVE_PCT` | 3 | Skip a stock already down more than this % since yesterday's close (0 = off) |
 | `MAX_TRADES_PER_DAY` | 1 | Trades per day |
 | `STOP_LOSS_PCT` | 2 | Emergency stop-loss % against the entry price (0 = off) |
 | `SQUARE_OFF_TIME` | 15:15 | Forced exit |

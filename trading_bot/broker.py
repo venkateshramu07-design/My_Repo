@@ -58,6 +58,20 @@ class GrowwBroker:
         value = data.get(key) if isinstance(data, dict) else None
         return float(value) if value else None
 
+    def day_change_pct(self, symbol):
+        """% change from yesterday's close to now, or None if it can't be read."""
+        g = self.client()
+        q = g.get_quote(trading_symbol=symbol, exchange=self.cfg.exchange, segment=g.SEGMENT_CASH, timeout=5)
+        if not isinstance(q, dict):
+            return None
+        if q.get("day_change_perc") is not None:
+            return float(q["day_change_perc"])
+        last = q.get("last_price")
+        prev = (q.get("ohlc") or {}).get("close")
+        if last and prev:
+            return (float(last) / float(prev) - 1) * 100
+        return None
+
     def market_order(self, symbol, side, qty, ref):
         """Intraday (MIS) market order. Groww applies the intraday margin automatically."""
         g = self.client()
@@ -153,14 +167,31 @@ class GrowwBroker:
 class PaperBroker:
     """Pretends to trade, so the whole flow can be tested safely."""
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, data=None):
         self.cfg = cfg
+        self.data = data  # a GrowwBroker used only for prices (never for orders), if keys are set
         self.orders = []
         self.positions = {}
         self.stops = {}
+        self.day_change = {}  # test helper: symbol -> % change
 
     def ltp(self, symbol):
-        return None  # paper mode uses Chartink's trigger price
+        if self.data:
+            try:
+                return self.data.ltp(symbol)
+            except Exception as e:
+                log.warning("[PAPER] live price failed for %s: %s", symbol, e)
+        return None  # falls back to Chartink's trigger price
+
+    def day_change_pct(self, symbol):
+        if symbol in self.day_change:
+            return self.day_change[symbol]
+        if self.data:
+            try:
+                return self.data.day_change_pct(symbol)
+            except Exception as e:
+                log.warning("[PAPER] quote failed for %s: %s", symbol, e)
+        return None
 
     def market_order(self, symbol, side, qty, ref):
         oid = f"PAPER-{len(self.orders) + 1}"
@@ -200,4 +231,8 @@ class PaperBroker:
 
 
 def make_broker(cfg):
-    return PaperBroker(cfg) if cfg.dry_run else GrowwBroker(cfg)
+    if cfg.dry_run:
+        # Paper trading still reads real prices from Groww when keys are set (no orders are sent).
+        has_keys = cfg.groww_api_key and (cfg.groww_totp_secret or cfg.groww_api_secret)
+        return PaperBroker(cfg, data=GrowwBroker(cfg) if has_keys else None)
+    return GrowwBroker(cfg)

@@ -24,7 +24,7 @@ def make_cfg(**over):
     base = dict(
         dry_run=True, trading_enabled=True, webhook_secret=SECRET, groww_api_key="", groww_totp_secret="",
         groww_api_secret="", side="SELL", margin_per_trade=20000, leverage=5, exchange="NSE",
-        entry_start=t("11:00"), entry_end=t("15:00"), square_off_time=t("15:15"), signal_timeout_minutes=16, max_trades_per_day=10, stop_loss_pct=2, fresh_signal_only=False,
+        entry_start=t("11:00"), entry_end=t("15:00"), square_off_time=t("15:15"), signal_timeout_minutes=16, max_trades_per_day=10, stop_loss_pct=2, fresh_signal_only=False, max_prior_move_pct=3,
         telegram_bot_token="", telegram_chat_id="", db_path=":memory:",
     )
     base.update(over)
@@ -354,3 +354,33 @@ def test_morning_window_ends_at_1115(monkeypatch):
     assert "outside entry window" in b.alert("INFY")
     b.at("11:00")
     assert "entered" in b.alert("TCS")
+
+
+def test_skips_stock_already_down_more_than_3pct(bot):
+    bot.broker.day_change["INFY"] = -3.08
+    bot.broker.day_change["TCS"] = -1.2
+    bot.at("11:05")
+    assert bot.alert("INFY,TCS", "1074.6,2000") == "entered SELL TCS x50"
+
+
+def test_all_fresh_stocks_too_far_down_means_wait(bot):
+    bot.broker.day_change["INFY"] = -3.5
+    bot.at("11:05")
+    result = bot.alert("INFY", "1074.6")
+    assert result.startswith("no entry: skipped INFY (already fallen 3.5% today)")
+    assert bot.broker.orders == []
+    bot.at("11:20")
+    assert "entered SELL WIPRO" in bot.alert("WIPRO", "200")  # next signal can still trade
+
+
+def test_exactly_3pct_is_allowed_and_unknown_change_trades(bot):
+    bot.broker.day_change["INFY"] = -3.0
+    bot.at("11:05")
+    assert "entered SELL INFY" in bot.alert("INFY", "1000")
+
+
+def test_prior_move_rule_can_be_turned_off(monkeypatch):
+    b = Bot(monkeypatch, max_prior_move_pct=0)
+    b.broker.day_change["INFY"] = -6
+    b.at("11:05")
+    assert "entered SELL INFY" in b.alert("INFY", "1000")

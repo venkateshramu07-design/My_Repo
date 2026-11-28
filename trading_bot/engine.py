@@ -4,6 +4,8 @@
 * Enter (one trade at a time, at most MAX_TRADES_PER_DAY a day) when a signal arrives
   between ENTRY_START and ENTRY_END. With FRESH_SIGNAL_ONLY, only a stock that was not
   in the previous alert from the same scan (one candle earlier) can be entered.
+* Skip a stock that has already moved more than MAX_PRIOR_MOVE_PCT in the trade's direction
+  since yesterday's close (for a short: already fallen more than 3%); wait for the next one.
 * Stay in while Chartink keeps sending the same stock.
 * Exit as soon as an alert from the same scan arrives WITHOUT the stock, or no alert has
   included it for SIGNAL_TIMEOUT_MINUTES.
@@ -119,8 +121,14 @@ class Engine:
                 candidates = [(s, p) for s, p in signals if s not in before]
                 if not candidates:
                     return "no entry: no fresh signal (all stocks were already in the previous alert)"
-            symbol, price = candidates[0]  # one trade at a time: take the first eligible stock
-            return self.enter(symbol, price, scan, now)
+            skipped = []
+            for symbol, price in candidates:  # one trade at a time: the first eligible stock
+                reason = self._already_moved(symbol)
+                if reason:
+                    skipped.append(f"{symbol} ({reason})")
+                    continue
+                return self.enter(symbol, price, scan, now)
+            return "no entry: skipped " + ", ".join(skipped)
 
     def _entry_blocked(self, now):
         if not self.cfg.trading_enabled:
@@ -131,6 +139,25 @@ class Engine:
             return f"outside entry window {self.cfg.entry_start:%H:%M}-{self.cfg.entry_end:%H:%M}"
         if self.store.count_trades(now.date().isoformat()) >= self.cfg.max_trades_per_day:
             return f"already took {self.cfg.max_trades_per_day} trade(s) today"
+        return None
+
+    def _already_moved(self, symbol):
+        """Reason to skip if the stock already moved too far our way today, else None."""
+        limit = self.cfg.max_prior_move_pct
+        if not limit:
+            return None
+        try:
+            change = self.broker.day_change_pct(symbol)
+        except Exception as e:
+            change = None
+            log.warning("Day change unavailable for %s: %s", symbol, e)
+        if change is None:
+            log.warning("Can't check the %g%% rule for %s (no previous close); trading it anyway", limit, symbol)
+            return None
+        moved = -change if self.cfg.side == "SELL" else change
+        if moved > limit:
+            word = "fallen" if self.cfg.side == "SELL" else "risen"
+            return f"already {word} {abs(change):.1f}% today"
         return None
 
     def quantity(self, price):
