@@ -384,3 +384,23 @@ def test_prior_move_rule_can_be_turned_off(monkeypatch):
     b.broker.day_change["INFY"] = -6
     b.at("11:05")
     assert "entered SELL INFY" in b.alert("INFY", "1000")
+
+
+def test_option_a_two_trades_a_day_one_at_a_time(monkeypatch):
+    b = Bot(monkeypatch, entry_start=t("09:40"), entry_end=t("11:30"), max_trades_per_day=2,
+            fresh_signal_only=True, max_prior_move_pct=0)
+    b.at("9:30")
+    assert "outside entry window" in b.alert("TCS")
+    b.at("9:45")
+    assert "entered SELL INFY" in b.alert("TCS,INFY")  # TCS was in the 9:30 alert, INFY is fresh
+    b.at("10:00")
+    assert "holding INFY" in b.alert("INFY,WIPRO")       # still in trade: WIPRO ignored
+    b.at("10:15")
+    assert "entered SELL WIPRO" not in b.alert("WIPRO")  # INFY exits; WIPRO is not fresh any more
+    assert b.active is None
+    b.at("10:30")
+    assert "entered SELL HCLTECH" in b.alert("WIPRO,HCLTECH")  # 2nd trade of the day
+    b.at("10:45")
+    b.alert("SBIN")                                       # HCLTECH exits; SBIN fresh but limit reached
+    assert b.active is None
+    assert [s for s in b.sides if s[0] == "SELL"] == [("SELL", "INFY", 100), ("SELL", "HCLTECH", 100)]
