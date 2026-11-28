@@ -37,6 +37,7 @@ class Config:
     entry_end: time
     square_off_time: time
     signal_timeout_minutes: float
+    max_trades_per_day: int
     telegram_bot_token: str
     telegram_chat_id: str
     db_path: str
@@ -57,10 +58,11 @@ class Config:
             margin_per_trade=float(os.getenv("MARGIN_PER_TRADE", "25000")),
             leverage=float(os.getenv("LEVERAGE", "5")),
             exchange=os.getenv("EXCHANGE", "NSE").strip().upper(),
-            entry_start=_time("ENTRY_START", "11:00"),
+            entry_start=_time("ENTRY_START", "10:10"),
             entry_end=_time("ENTRY_END", "15:00"),
             square_off_time=_time("SQUARE_OFF_TIME", "15:15"),
             signal_timeout_minutes=float(os.getenv("SIGNAL_TIMEOUT_MINUTES", "16")),
+            max_trades_per_day=int(os.getenv("MAX_TRADES_PER_DAY", "1")),
             telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN", ""),
             telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID", ""),
             db_path=db,
@@ -77,6 +79,8 @@ class Config:
             raise ValueError("EXCHANGE must be NSE or BSE")
         if self.margin_per_trade <= 0 or self.leverage <= 0:
             raise ValueError("MARGIN_PER_TRADE and LEVERAGE must be positive")
+        if self.max_trades_per_day < 1:
+            raise ValueError("MAX_TRADES_PER_DAY must be at least 1")
         if self.signal_timeout_minutes <= 0:
             raise ValueError("SIGNAL_TIMEOUT_MINUTES must be positive")
         if not self.dry_run and not self.groww_api_key:

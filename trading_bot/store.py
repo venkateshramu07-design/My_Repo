@@ -61,6 +61,12 @@ class Store:
             row = self.db.execute("SELECT * FROM trades WHERE status = 'OPEN' ORDER BY id DESC LIMIT 1").fetchone()
             return dict(row) if row else None
 
+    def count_trades(self, day):
+        """Trades actually entered on this day (failed orders don't count)."""
+        with self.lock:
+            row = self.db.execute("SELECT COUNT(*) FROM trades WHERE day = ? AND status != 'FAILED'", (day,)).fetchone()
+            return row[0]
+
     def trades_on(self, day):
         with self.lock:
             return [dict(r) for r in self.db.execute("SELECT * FROM trades WHERE day = ? ORDER BY id", (day,))]

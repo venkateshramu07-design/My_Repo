@@ -1,7 +1,8 @@
 """Trading rules.
 
 * A Chartink alert containing a stock = signal is TRUE for that stock.
-* Enter (one trade at a time) when a signal arrives between ENTRY_START and ENTRY_END.
+* Enter (one trade at a time, at most MAX_TRADES_PER_DAY a day) when a signal arrives
+  between ENTRY_START and ENTRY_END.
 * Stay in while Chartink keeps sending the same stock.
 * Exit as soon as an alert from the same scan arrives WITHOUT the stock, or no alert has
   included it for SIGNAL_TIMEOUT_MINUTES.
@@ -89,6 +90,8 @@ class Engine:
             return "weekend"
         if not (self.cfg.entry_start <= now.time() < self.cfg.entry_end):
             return f"outside entry window {self.cfg.entry_start:%H:%M}-{self.cfg.entry_end:%H:%M}"
+        if self.store.count_trades(now.date().isoformat()) >= self.cfg.max_trades_per_day:
+            return f"already took {self.cfg.max_trades_per_day} trade(s) today"
         return None
 
     def quantity(self, price):

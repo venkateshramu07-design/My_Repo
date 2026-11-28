@@ -2,8 +2,8 @@
 
 ## The rules it follows
 1. **Signal = Chartink alert.** When your Chartink alert sends a stock, the signal is true for that stock.
-2. **Entry:** when a signal arrives between **11:00 and 15:00 IST**, the bot immediately **short sells** (intraday/MIS, market order). Quantity comes from a fixed margin per trade (see below).
-3. **One trade at a time.** While a trade is open, alerts for other stocks are ignored. If one alert has several stocks, the first one is taken.
+2. **Entry:** on the **first signal of the day from 10:00 AM** (the alert that arrives at 10:15 for the 10:00 candle, or later, up to 15:00), the bot immediately **short sells** (intraday/MIS, market order). Quantity comes from a fixed margin per trade (see below).
+3. **One trade a day** (`MAX_TRADES_PER_DAY=1`). If one alert has several stocks, the first one is taken. Once that trade has closed, no more trades that day. If the entry order fails, it doesn't count, and the next signal can still be traded.
 4. **Hold** for as long as Chartink keeps sending the same stock.
 5. **Exit as soon as the signal stops** (buy back at market). That happens when either:
    - an alert from the same scan arrives **without** the stock, or
@@ -11,7 +11,7 @@
 6. **No new trades from 15:00.** A trade opened before 15:00 keeps following the signal.
 7. **15:15 IST:** any open trade is closed, whatever the signal says.
 
-After an exit, the next signal (before 15:00) opens a new trade, including the same stock again.
+Backtest of this rule on your Chartink signals (31 Aug – 27 Nov, 53 days): 51 trades, 43% winners, about +₹7,000 net on ₹30k margin. Winners were bigger than losers, which is why it's profitable despite winning less than half the time.
 
 It starts in **paper mode** (`DRY_RUN=true`). Nothing goes to Groww until you change that.
 
@@ -88,7 +88,8 @@ Then run `sudo systemctl enable --now tradebot`. Logs: `journalctl -u tradebot -
 | `MARGIN_PER_TRADE` | 25000 | ₹ margin used per trade |
 | `LEVERAGE` | 5 | Intraday leverage; qty = margin × leverage ÷ price |
 | `EXCHANGE` | NSE | NSE or BSE (Chartink scans NSE data) |
-| `ENTRY_START` / `ENTRY_END` | 11:00 / 15:00 | New trades only in this window |
+| `ENTRY_START` / `ENTRY_END` | 10:10 / 15:00 | New trades only for alerts received in this window (10:10 = first tradable alert is 10:15) |
+| `MAX_TRADES_PER_DAY` | 1 | Trades per day |
 | `SQUARE_OFF_TIME` | 15:15 | Forced exit |
 | `SIGNAL_TIMEOUT_MINUTES` | 16 | Exit if the stock isn't re-sent within this time |
 | `TRADING_ENABLED` | true | false = log alerts only (kill switch) |

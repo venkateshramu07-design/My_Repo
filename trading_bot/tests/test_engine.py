@@ -24,7 +24,7 @@ def make_cfg(**over):
     base = dict(
         dry_run=True, trading_enabled=True, webhook_secret=SECRET, groww_api_key="", groww_totp_secret="",
         groww_api_secret="", side="SELL", margin_per_trade=20000, leverage=5, exchange="NSE",
-        entry_start=t("11:00"), entry_end=t("15:00"), square_off_time=t("15:15"), signal_timeout_minutes=16,
+        entry_start=t("11:00"), entry_end=t("15:00"), square_off_time=t("15:15"), signal_timeout_minutes=16, max_trades_per_day=10,
         telegram_bot_token="", telegram_chat_id="", db_path=":memory:",
     )
     base.update(over)
@@ -203,3 +203,32 @@ def test_skips_when_margin_too_small_or_no_price(monkeypatch):
     assert "margin too small" in b.alert("MRF", "130000")
     assert "no price" in b.alert("INFY", "abc")
     assert b.broker.orders == []
+
+
+def test_one_trade_a_day_from_10(monkeypatch):
+    b = Bot(monkeypatch, entry_start=t("10:10"), max_trades_per_day=1)
+    b.at("10:00")  # alert for the 9:45 candle: too early
+    assert "outside entry window" in b.alert("TCS")
+    b.at("10:15")  # first alert for a signal candle at/after 10:00
+    assert b.alert("FIVESTAR", "405.8") == "entered SELL FIVESTAR x246"
+    b.at("10:30")
+    b.alert("FIVESTAR")
+    b.at("10:45")
+    b.alert("INFY")  # FIVESTAR gone -> exit; INFY must NOT be traded (one a day)
+    assert b.active is None
+    assert b.sides == [("SELL", "FIVESTAR", 246), ("BUY", "FIVESTAR", 246)]
+    b.at("12:00")
+    assert "already took 1 trade(s) today" in b.alert("INFY")
+    b.at("10:15", day=30)  # next trading day: trades again
+    assert "entered" in b.alert("INFY")
+
+
+def test_failed_entry_does_not_use_up_the_days_trade(monkeypatch):
+    b = Bot(monkeypatch, entry_start=t("10:10"), max_trades_per_day=1)
+    real = b.broker.market_order
+    monkeypatch.setattr(b.broker, "market_order", lambda *a: (_ for _ in ()).throw(RuntimeError("rejected")))
+    b.at("10:15")
+    assert "entry failed" in b.alert("INFY")
+    monkeypatch.setattr(b.broker, "market_order", real)
+    b.at("10:30")
+    assert "entered" in b.alert("INFY")
