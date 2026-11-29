@@ -27,6 +27,12 @@ CREATE TABLE IF NOT EXISTS alerts (
     received_at TEXT NOT NULL,
     payload TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS recorded_alerts (   -- record-only alerts: never traded
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    received_at TEXT NOT NULL,
+    tag TEXT,
+    payload TEXT NOT NULL
+);
 """
 
 
@@ -49,6 +55,20 @@ class Store:
             cur = self.db.execute("INSERT INTO alerts (received_at, payload) VALUES (?, ?)", (when, payload))
             self.db.commit()
             return cur.lastrowid
+
+    def record_alert(self, when, tag, payload):
+        with self.lock:
+            self.db.execute("INSERT INTO recorded_alerts (received_at, tag, payload) VALUES (?, ?, ?)", (when, tag, payload))
+            self.db.commit()
+
+    def recorded_on(self, day, tag=None):
+        with self.lock:
+            q = "SELECT received_at, tag, payload FROM recorded_alerts WHERE received_at LIKE ?"
+            args = [f"{day}%"]
+            if tag:
+                q += " AND tag = ?"
+                args.append(tag)
+            return [tuple(r) for r in self.db.execute(q + " ORDER BY id", args)]
 
     def alerts_before(self, alert_id, limit=20):
         """Most recent alerts logged before alert_id: [(received_at, payload_json)], newest first."""

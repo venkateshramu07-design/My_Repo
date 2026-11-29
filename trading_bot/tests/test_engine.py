@@ -468,3 +468,25 @@ def test_manual_exit_closes_all_open_trades(monkeypatch):
     b.at("9:45"); b.alert("A1,A2")
     assert b.client.post(f"/exit/{SECRET}").get_json() == {"ok": True}
     assert b.store.active_trades() == []
+
+
+def test_record_only_alerts_never_trade_and_can_be_downloaded(bot):
+    bot.at("10:05")
+    r = bot.client.post(f"/record/{SECRET}?tag=5min", json={"stocks": "INFY,TCS", "trigger_prices": "1000,2000", "scan_name": "Short scan"})
+    assert r.get_json() == {"ok": True}
+    assert bot.broker.orders == [] and bot.active is None
+    csv_text = bot.client.get(f"/recorded/{SECRET}?day={DAY}&tag=5min").get_data(as_text=True)
+    assert csv_text.splitlines() == [
+        "received_at,tag,scan_name,stock,price",
+        "2026-11-27T10:05:00+05:30,5min,Short scan,INFY,1000.0",
+        "2026-11-27T10:05:00+05:30,5min,Short scan,TCS,2000.0",
+    ]
+    assert bot.client.post("/record/wrong", json={"stocks": "INFY"}).status_code == 404
+
+
+def test_recorded_alerts_do_not_affect_fresh_signals(monkeypatch):
+    b = Bot(monkeypatch, entry_start=t("09:40"), entry_end=t("11:30"), fresh_signal_only=True, max_prior_move_pct=0)
+    b.at("10:10")
+    b.client.post(f"/record/{SECRET}?tag=5min", json={"stocks": "INFY", "scan_name": "Short scan"})
+    b.at("10:15")
+    assert "entered SELL INFY" in b.alert("INFY")   # the recorded 5-min alert doesn't make INFY "old"

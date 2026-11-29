@@ -85,6 +85,8 @@ Then run `sudo systemctl enable --now tradebot`. Logs: `journalctl -u tradebot -
 | `GET /status/<secret>` | Paper/live mode, the active trade, today's trades with entry/exit and reason |
 | `POST /exit/<secret>` | Panic button: close all open trades now (`curl -X POST ...`) |
 | `GET /health` | Returns `ok` |
+| `POST /record/<secret>?tag=5min` | **Record only:** saves an alert with its exact time and never trades on it |
+| `GET /recorded/<secret>?day=YYYY-MM-DD&tag=5min` | Downloads that day's recorded alerts as a CSV file |
 
 ## Settings (`.env`)
 | Setting | Default | Meaning |
@@ -110,3 +112,9 @@ Then run `sudo systemctl enable --now tradebot`. Logs: `journalctl -u tradebot -
 3. Then set `MARGIN_PER_TRADE` to your real amount.
 
 If an exit order fails, the bot keeps retrying every 5 seconds and sends you an URGENT message once. If the server is down, Groww's own intraday auto square-off is the last backstop.
+
+## Record-only alerts (for testing a 5-minute alert)
+Add a second Chartink alert on the same scan, set to run every **5 minutes**, with the webhook URL
+`http://<server-ip>:8000/record/<WEBHOOK_SECRET>?tag=5min`. The bot saves every alert with its exact
+time in a separate table and never trades on it; it doesn't affect the fresh-signal check of the real
+15-minute alert. Download a day's recordings from `/recorded/<WEBHOOK_SECRET>?day=YYYY-MM-DD&tag=5min`.

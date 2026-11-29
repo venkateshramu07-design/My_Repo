@@ -9,7 +9,7 @@ import logging
 import threading
 import time
 
-from flask import Flask, abort, jsonify, request
+from flask import Flask, Response, abort, jsonify, request
 
 from broker import make_broker, now_ist
 from config import Config
@@ -43,6 +43,33 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
             threading.Thread(target=_safe, args=(engine.handle_alert, payload, alert_id), daemon=True).start()
             return jsonify(ok=True)
         return jsonify(ok=True, result=engine.handle_alert(payload, alert_id))
+
+    @app.post("/record/<secret>")
+    def record(secret):
+        """Record-only webhook: saves the alert with its exact time and NEVER trades on it.
+        Optional ?tag=5min to label the source."""
+        check_secret(secret)
+        payload = request.get_json(silent=True)
+        if payload is None:
+            payload = request.form.to_dict() or {}
+        tag = (request.args.get("tag") or "record")[:20]
+        store.record_alert(engine.now().isoformat(timespec="seconds"), tag, json.dumps(payload))
+        log.info("Recorded (%s) %s: %s", tag, payload.get("scan_name"), payload.get("stocks"))
+        return jsonify(ok=True)
+
+    @app.get("/recorded/<secret>")
+    def recorded(secret):
+        """Download one day's recorded alerts as CSV: /recorded/<secret>?day=2026-11-30&tag=5min"""
+        check_secret(secret)
+        day = request.args.get("day") or engine.now().date().isoformat()
+        lines = ["received_at,tag,scan_name,stock,price"]
+        for received_at, tag, raw in store.recorded_on(day, request.args.get("tag")):
+            p = json.loads(raw)
+            for sym, price in engine.parse_alert(p):
+                scan = str(p.get("scan_name") or "").replace(",", " ")
+                lines.append(f"{received_at},{tag},{scan},{sym},{'' if price is None else price}")
+        return Response("\n".join(lines) + "\n", mimetype="text/csv",
+                        headers={"Content-Disposition": f"attachment; filename=recorded_{day}.csv"})
 
     @app.get("/status/<secret>")
     def status(secret):
