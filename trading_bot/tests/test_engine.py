@@ -567,3 +567,40 @@ def test_second_long_only_after_a_winning_long(monkeypatch):
     b2.store.db.execute("UPDATE trades SET exit_price = 1010 WHERE symbol='A'"); b2.store.db.commit()
     b2.at("10:45"); b2.along("B"); b2.at("11:00")
     assert "entered BUY B" in b2.along("B")
+
+
+def test_dashboard_page_and_numbers(bot):
+    assert bot.client.get("/dashboard/wrong").status_code == 404
+    assert bot.client.get("/api/dashboard/wrong").status_code == 404
+    page = bot.client.get(f"/dashboard/{SECRET}")
+    assert page.status_code == 200 and b"Trade Bot" in page.data
+
+    bot.at("11:05")
+    bot.alert("ADANIGREEN", "1000")
+    d = bot.client.get(f"/api/dashboard/{SECRET}").get_json()
+    assert d["dry_run"] is True and d["today"]["open"] == 1
+    assert d["open_trades"][0]["symbol"] == "ADANIGREEN" and d["open_trades"][0]["stop"] == 1020
+    assert d["alerts"][0]["stocks"] == "ADANIGREEN" and d["alerts"][0]["result"].startswith("entered SELL")
+
+    bot.broker.ltp = lambda sym: 990.0  # live price, as Groww gives it when keys are set
+    d = bot.client.get(f"/api/dashboard/{SECRET}").get_json()
+    assert d["open_trades"][0]["live_price"] == 990 and d["today"]["unrealized"] > 0
+
+    bot.at("11:20")
+    bot.alert("INFY", "990")  # ADANIGREEN drops out -> closed at 990
+    d = bot.client.get(f"/api/dashboard/{SECRET}").get_json()
+    row = d["closed_today"][0]
+    assert row["symbol"] == "ADANIGREEN" and row["charges"] > 0
+    assert row["net"] == round(row["gross"] - row["charges"], 2)
+    assert d["history"][-1]["day"] == DAY and d["history"][-1]["trades"] == 1
+    assert d["today"]["realized"] == row["net"]
+
+
+def test_dashboard_charges_match_groww_formula():
+    import dashboard
+    # short 100 @ 1000, cover @ 990: brokerage 20+20, STT 0.025% of 1,00,000, stamp 0.003% of 99,000
+    c = dashboard.charges("SELL", 1000, 990, 100)
+    turnover = 199000
+    expected = 40 + 0.0000297 * turnover + turnover * 1e-6 + 25 + 2.97 + 0.18 * (40 + 0.0000297 * turnover + turnover * 1e-6)
+    assert abs(c - expected) < 0.01
+    assert dashboard.gross("SELL", 1000, 990, 100) == 1000

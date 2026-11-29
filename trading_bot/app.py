@@ -13,6 +13,8 @@ from flask import Flask, Response, abort, jsonify, request
 
 from broker import make_broker, now_ist
 from config import Config
+import dashboard
+from pathlib import Path
 from engine import Engine
 from store import Store
 
@@ -40,10 +42,14 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
             payload = request.form.to_dict() or {}
         alert_id = store.log_alert(engine.now().isoformat(timespec="seconds"), json.dumps(payload), book)
         log.info("Alert [%s] %s: %s", book, payload.get("scan_name"), payload.get("stocks"))
+        def run():
+            result = engine.handle_alert(payload, alert_id, book)
+            store.set_alert_result(alert_id, result)
+            return result
         if background:  # answer Chartink immediately, trade in the background
-            threading.Thread(target=_safe, args=(engine.handle_alert, payload, alert_id, book), daemon=True).start()
+            threading.Thread(target=_safe, args=(run,), daemon=True).start()
             return jsonify(ok=True)
-        return jsonify(ok=True, result=engine.handle_alert(payload, alert_id, book))
+        return jsonify(ok=True, result=run())
 
     @app.post("/webhook/<secret>")
     def webhook(secret):
@@ -101,6 +107,18 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
         with engine.lock:
             ok = all([engine.exit(t, "manual exit") for t in store.active_trades()])
         return jsonify(ok=ok)
+
+    @app.get("/dashboard/<secret>")
+    def dashboard_page(secret):
+        """The trade-tracking dashboard (HTML). It loads its numbers from /api/dashboard/<secret>."""
+        check_secret(secret)
+        html = (Path(__file__).parent / "templates" / "dashboard.html").read_text(encoding="utf-8")
+        return Response(html, mimetype="text/html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/dashboard/<secret>")
+    def dashboard_api(secret):
+        check_secret(secret)
+        return jsonify(dashboard.build(engine, store, cfg))
 
     @app.get("/health")
     def health():

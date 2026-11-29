@@ -353,7 +353,13 @@ class Engine:
                 self._warned_exit_fail.add(trade["id"])
                 self.notify(f"URGENT: could not exit {symbol} ({e}). Retrying; close it in the Groww app if needed.")
             return False
-        self._close(trade, reason, avg or (prices or {}).get(symbol))
+        price = avg or (prices or {}).get(symbol)
+        if not price:  # paper mode / unknown fill: record Groww's live price so P&L can be shown
+            try:
+                price = self.broker.ltp(symbol)
+            except Exception:
+                price = None
+        self._close(trade, reason, price)
         return True
 
     def _close(self, trade, reason, exit_price):

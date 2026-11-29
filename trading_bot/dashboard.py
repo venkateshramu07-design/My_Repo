@@ -1,0 +1,117 @@
+"""Numbers for the dashboard page: P&L after charges, open trades, history and recent alerts."""
+import json
+from datetime import datetime, time
+
+
+def charges(side, entry, exit_price, qty):
+    """Approximate Groww intraday (MIS) charges for one round trip, in rupees."""
+    if not (entry and exit_price and qty):
+        return 0.0
+    buy, sell = (exit_price * qty, entry * qty) if side == "SELL" else (entry * qty, exit_price * qty)
+    brokerage = min(20, 0.001 * buy) + min(20, 0.001 * sell)
+    exchange = 0.0000297 * (buy + sell)
+    sebi = (buy + sell) * 1e-6
+    stt = 0.00025 * sell
+    stamp = 0.00003 * buy
+    gst = 0.18 * (brokerage + exchange + sebi)
+    return brokerage + exchange + sebi + stt + stamp + gst
+
+
+def gross(side, entry, price, qty):
+    if not (entry and price and qty):
+        return 0.0
+    return (entry - price) * qty if side == "SELL" else (price - entry) * qty
+
+
+def phase(cfg, now):
+    if now.weekday() >= 5:
+        return "closed", "Weekend: market closed"
+    t = now.time()
+    if t < time(9, 15):
+        return "pre", "Pre-market: waiting for the open"
+    if t < cfg.entry_start:
+        return "open", "Market open: entries start at 9:45"
+    if t < cfg.entry_end:
+        return "entry", f"Entry window open until {cfg.entry_end:%H:%M}"
+    if t < cfg.square_off_time:
+        return "manage", f"No new entries: managing open trades until {cfg.square_off_time:%H:%M}"
+    if t < time(15, 30):
+        return "closing", "Square-off done: market closing"
+    return "closed", "Market closed for the day"
+
+
+def _trade_row(t, live=None):
+    side = t["side"]
+    exit_price = t.get("exit_price")
+    price = exit_price if t["status"] == "CLOSED" else live
+    g = gross(side, t.get("entry_price"), price, t.get("qty"))
+    c = charges(side, t.get("entry_price"), price, t.get("qty")) if price else 0.0
+    return dict(
+        id=t["id"], book=t.get("book") or "main", side=side, symbol=t["symbol"], qty=t["qty"],
+        entry_time=(t.get("entry_time") or "")[11:16], exit_time=(t.get("exit_time") or "")[11:16],
+        entry_price=t.get("entry_price"), exit_price=exit_price, live_price=live,
+        stop=t.get("sl_price"), last_signal=(t.get("last_signal_at") or "")[11:16],
+        status=t["status"], reason=t.get("exit_reason") or t.get("note") or "",
+        gross=round(g, 2), charges=round(c, 2), net=round(g - c, 2) if price else None,
+        margin=round((t.get("entry_price") or 0) * (t.get("qty") or 0), 2),
+    )
+
+
+def build(engine, store, cfg):
+    now = engine.now()
+    today = now.date().isoformat()
+    code, label = phase(cfg, now)
+
+    open_rows = []
+    for t in store.active_trades():
+        live = None
+        try:
+            live = engine.broker.ltp(t["symbol"])
+        except Exception:
+            live = None
+        open_rows.append(_trade_row(t, live))
+
+    todays = [_trade_row(t) for t in store.trades_on(today) if t["status"] == "CLOSED"]
+    failed = [dict(symbol=t["symbol"], time=(t.get("entry_time") or "")[11:16], note=t.get("note") or "")
+              for t in store.trades_on(today) if t["status"] == "FAILED"]
+
+    realized = sum(r["net"] or 0 for r in todays)
+    unrealized = sum(r["net"] or 0 for r in open_rows if r["net"] is not None)
+    wins = sum(1 for r in todays if (r["net"] or 0) > 0)
+
+    history = []
+    for day, trades in sorted(store.daily_closed(30).items()):
+        rows = [_trade_row(t) for t in trades]
+        history.append(dict(day=day, net=round(sum(r["net"] or 0 for r in rows), 2), trades=len(rows),
+                            wins=sum(1 for r in rows if (r["net"] or 0) > 0)))
+    cum = 0.0
+    for h in history:
+        cum += h["net"]
+        h["cumulative"] = round(cum, 2)
+
+    alerts = []
+    for a in store.recent_alerts(40):
+        try:
+            p = json.loads(a["payload"])
+        except ValueError:
+            p = {}
+        alerts.append(dict(time=a["received_at"][11:19], day=a["received_at"][:10], book=a["book"],
+                           scan=str(p.get("scan_name") or ""), stocks=str(p.get("stocks") or ""),
+                           result=a.get("result") or ""))
+
+    margin_in_use = sum(r["margin"] for r in open_rows) / (cfg.leverage or 1)
+    return dict(
+        now=now.isoformat(timespec="seconds"), phase=code, phase_label=label,
+        dry_run=cfg.dry_run, trading_enabled=cfg.trading_enabled,
+        margin_per_trade=cfg.margin_per_trade, leverage=cfg.leverage,
+        today=dict(realized=round(realized, 2), unrealized=round(unrealized, 2),
+                   total=round(realized + unrealized, 2), closed=len(todays), wins=wins,
+                   losses=len(todays) - wins, open=len(open_rows), margin_in_use=round(margin_in_use, 2)),
+        open_trades=open_rows, closed_today=todays, failed_today=failed, history=history, alerts=alerts,
+        rules=dict(
+            window=f"{cfg.entry_start:%H:%M}–{cfg.entry_end:%H:%M}", square_off=f"{cfg.square_off_time:%H:%M}",
+            stop_loss_pct=cfg.stop_loss_pct, fresh_only=cfg.fresh_signal_only,
+            books={n: dict(side=b.side, max_open=b.max_open, max_per_day=b.max_per_day, confirm=b.confirm)
+                   for n, b in engine.books.items()},
+        ),
+    )

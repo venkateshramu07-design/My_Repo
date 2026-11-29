@@ -47,7 +47,8 @@ class Store:
         self.db.executescript(SCHEMA)
         # databases created by an older version of the bot get the new columns
         for table, col, typ in (("trades", "sl_order_id", "TEXT"), ("trades", "sl_price", "REAL"),
-                                ("trades", "book", "TEXT DEFAULT 'main'"), ("alerts", "book", "TEXT DEFAULT 'main'")):
+                                ("trades", "book", "TEXT DEFAULT 'main'"), ("alerts", "book", "TEXT DEFAULT 'main'"),
+                                ("alerts", "result", "TEXT")):
             cols = {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}
             if col not in cols:
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
@@ -59,6 +60,28 @@ class Store:
             cur = self.db.execute("INSERT INTO alerts (received_at, payload, book) VALUES (?, ?, ?)", (when, payload, book))
             self.db.commit()
             return cur.lastrowid
+
+    def set_alert_result(self, alert_id, result):
+        with self.lock:
+            self.db.execute("UPDATE alerts SET result = ? WHERE id = ?", (str(result)[:500], alert_id))
+            self.db.commit()
+
+    def recent_alerts(self, limit=40):
+        with self.lock:
+            return [dict(r) for r in self.db.execute(
+                "SELECT id, received_at, payload, COALESCE(book,'main') AS book, result FROM alerts "
+                "ORDER BY id DESC LIMIT ?", (limit,))]
+
+    def daily_closed(self, limit_days=30):
+        """Closed trades of the most recent days that had trades: {day: [trade, ...]}."""
+        with self.lock:
+            days = [r[0] for r in self.db.execute(
+                "SELECT DISTINCT day FROM trades WHERE status = 'CLOSED' ORDER BY day DESC LIMIT ?", (limit_days,))]
+            out = {}
+            for d in days:
+                out[d] = [dict(r) for r in self.db.execute(
+                    "SELECT * FROM trades WHERE day = ? AND status = 'CLOSED' ORDER BY id", (d,))]
+            return out
 
     def record_alert(self, when, tag, payload):
         with self.lock:

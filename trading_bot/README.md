@@ -82,6 +82,7 @@ Then run `sudo systemctl enable --now tradebot`. Logs: `journalctl -u tradebot -
 ## Useful URLs
 | URL | What it does |
 |---|---|
+| `GET /dashboard/<secret>` | **Dashboard** (open in a browser or phone): today's P&L after charges, open trades with live P&L, closed trades, daily P&L chart, every alert and what the bot did with it. Refreshes every 20 s |
 | `GET /status/<secret>` | Paper/live mode, the active trade, today's trades with entry/exit and reason |
 | `POST /exit/<secret>` | Panic button: close all open trades now (`curl -X POST ...`) |
 | `GET /health` | Returns `ok` |
