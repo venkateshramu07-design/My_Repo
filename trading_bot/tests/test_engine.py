@@ -490,3 +490,80 @@ def test_recorded_alerts_do_not_affect_fresh_signals(monkeypatch):
     b.client.post(f"/record/{SECRET}?tag=5min", json={"stocks": "INFY", "scan_name": "Short scan"})
     b.at("10:15")
     assert "entered SELL INFY" in b.alert("INFY")   # the recorded 5-min alert doesn't make INFY "old"
+
+
+# ---------------- long book (current short bot + long scan) ----------------
+def both(monkeypatch, **over):
+    kw = dict(entry_start=t("09:40"), entry_end=t("11:30"), max_trades_per_day=4, max_open_trades=2,
+              fresh_signal_only=True, max_prior_move_pct=0, long_enabled=True, long_confirm_alerts=3,
+              long_max_open=1, long_max_per_day=1)
+    kw.update(over)
+    b = Bot(monkeypatch, **kw)
+    def along(stocks, prices=None, scan="Long scan"):
+        prices = prices or ",".join("1000" for _ in stocks.split(",")) if stocks else ""
+        r = b.client.post(f"/webhook-long/{SECRET}", json={"stocks": stocks, "trigger_prices": prices, "scan_name": scan})
+        return r.get_json()["result"]
+    b.along = along
+    return b
+
+
+def test_long_webhook_is_off_unless_enabled(bot):
+    assert bot.client.post(f"/webhook-long/{SECRET}", json={"stocks": "INFY"}).status_code == 404
+
+
+def test_long_enters_only_after_30_minutes(monkeypatch):
+    b = both(monkeypatch)
+    b.at("10:00"); assert "for 3 alerts in a row" in b.along("DABUR")
+    b.at("10:15"); assert "for 3 alerts in a row" in b.along("DABUR")
+    b.at("10:30"); assert "entered BUY DABUR" in b.along("DABUR")
+    tr = b.store.active_trades("long")[0]
+    assert tr["side"] == "BUY" and tr["sl_price"] == 980.0          # stop-loss 2% BELOW the buy price
+    b.at("10:45"); assert "holding DABUR" in b.along("DABUR")
+    b.at("11:00"); r = b.along("OTHER")
+    assert "exited DABUR" in r
+    assert ("SELL", "DABUR", 100) in b.sides
+
+
+def test_long_streak_must_start_fresh_and_be_unbroken(monkeypatch):
+    b = both(monkeypatch)
+    b.at("9:30"); b.along("A"); b.at("9:45"); b.along("A")
+    b.at("10:00"); assert "entered BUY A" in b.along("A")   # 3 alerts in a row (9:30, 9:45, 10:00)
+    b = both(monkeypatch, entry_start=t("10:10"))
+    b.at("9:30"); b.along("A"); b.at("9:45"); b.along("A"); b.at("10:00"); b.along("A")  # 3rd alert before the window
+    b.at("10:15"); assert "no entry" in b.along("A")         # 4th alert in a row: no longer a fresh streak
+    b.at("10:15"); b.along("B")
+    b.at("10:30"); b.along("X")           # B missing: streak broken
+    b.at("10:45"); assert "no entry" in b.along("B")
+    assert b.store.active_trades("long") == []
+
+
+def test_long_and_short_are_independent(monkeypatch):
+    b = both(monkeypatch)
+    b.at("9:45"); b.along("DABUR"); assert "entered SELL INFY" in b.alert("INFY,TCS")
+    b.at("10:00"); b.along("DABUR"); b.alert("INFY,TCS,WIPRO")
+    b.at("10:15"); assert "entered BUY DABUR" in b.along("DABUR")
+    assert len(b.store.active_trades("main")) == 2 and len(b.store.active_trades("long")) == 1
+    b.at("10:30"); b.alert("INFY,TCS")      # short alert without DABUR must NOT close the long
+    assert len(b.store.active_trades("long")) == 1
+
+
+def test_only_one_long_a_day_by_default(monkeypatch):
+    b = both(monkeypatch)
+    for tm in ("9:45", "10:00", "10:15"): b.at(tm); b.along("A")
+    b.at("10:30"); b.along("B")             # A exits (profit or not), B first seen
+    b.at("10:45"); b.along("B"); b.at("11:00"); assert "already took 1 trade(s) today" in b.along("B")
+
+
+def test_second_long_only_after_a_winning_long(monkeypatch):
+    b = both(monkeypatch, long_max_per_day=2, long_second_only_after_win=True)
+    for tm in ("9:45", "10:00", "10:15"): b.at(tm); b.along("A", "1000")
+    b.at("10:30"); b.along("B", "990")      # A sold; paper fill uses alert price -> loss
+    b.store.db.execute("UPDATE trades SET exit_price = 990 WHERE symbol='A'"); b.store.db.commit()
+    b.at("10:45"); b.along("B"); b.at("11:00")
+    assert "did not close in profit" in b.along("B")
+    b2 = both(monkeypatch, long_max_per_day=2, long_second_only_after_win=True)
+    for tm in ("9:45", "10:00", "10:15"): b2.at(tm); b2.along("A", "1000")
+    b2.at("10:30"); b2.along("B")
+    b2.store.db.execute("UPDATE trades SET exit_price = 1010 WHERE symbol='A'"); b2.store.db.commit()
+    b2.at("10:45"); b2.along("B"); b2.at("11:00")
+    assert "entered BUY B" in b2.along("B")

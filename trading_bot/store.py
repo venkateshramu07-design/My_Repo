@@ -20,12 +20,14 @@ CREATE TABLE IF NOT EXISTS trades (
     status TEXT NOT NULL,   -- OPEN, CLOSED, FAILED
     note TEXT,
     sl_order_id TEXT,
-    sl_price REAL
+    sl_price REAL,
+    book TEXT DEFAULT 'main'
 );
 CREATE TABLE IF NOT EXISTS alerts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     received_at TEXT NOT NULL,
-    payload TEXT NOT NULL
+    payload TEXT NOT NULL,
+    book TEXT DEFAULT 'main'
 );
 CREATE TABLE IF NOT EXISTS recorded_alerts (   -- record-only alerts: never traded
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -43,16 +45,18 @@ class Store:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
-        cols = {r[1] for r in self.db.execute("PRAGMA table_info(trades)")}
-        for col, typ in (("sl_order_id", "TEXT"), ("sl_price", "REAL")):
-            if col not in cols:  # database created by an older version of the bot
-                self.db.execute(f"ALTER TABLE trades ADD COLUMN {col} {typ}")
+        # databases created by an older version of the bot get the new columns
+        for table, col, typ in (("trades", "sl_order_id", "TEXT"), ("trades", "sl_price", "REAL"),
+                                ("trades", "book", "TEXT DEFAULT 'main'"), ("alerts", "book", "TEXT DEFAULT 'main'")):
+            cols = {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}
+            if col not in cols:
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
         self.db.commit()
         self.lock = threading.RLock()
 
-    def log_alert(self, when, payload):
+    def log_alert(self, when, payload, book="main"):
         with self.lock:
-            cur = self.db.execute("INSERT INTO alerts (received_at, payload) VALUES (?, ?)", (when, payload))
+            cur = self.db.execute("INSERT INTO alerts (received_at, payload, book) VALUES (?, ?, ?)", (when, payload, book))
             self.db.commit()
             return cur.lastrowid
 
@@ -70,11 +74,12 @@ class Store:
                 args.append(tag)
             return [tuple(r) for r in self.db.execute(q + " ORDER BY id", args)]
 
-    def alerts_before(self, alert_id, limit=20):
-        """Most recent alerts logged before alert_id: [(received_at, payload_json)], newest first."""
+    def alerts_before(self, alert_id, book="main", limit=20):
+        """Most recent alerts of one book logged before alert_id: [(received_at, payload_json)], newest first."""
         with self.lock:
             return [tuple(r) for r in self.db.execute(
-                "SELECT received_at, payload FROM alerts WHERE id < ? ORDER BY id DESC LIMIT ?", (alert_id, limit))]
+                "SELECT received_at, payload FROM alerts WHERE id < ? AND COALESCE(book,'main') = ? "
+                "ORDER BY id DESC LIMIT ?", (alert_id, book, limit))]
 
     def add_trade(self, **f):
         with self.lock:
@@ -95,15 +100,34 @@ class Store:
             row = self.db.execute("SELECT * FROM trades WHERE status = 'OPEN' ORDER BY id DESC LIMIT 1").fetchone()
             return dict(row) if row else None
 
-    def active_trades(self):
+    def get_trade(self, trade_id):
         with self.lock:
-            return [dict(r) for r in self.db.execute("SELECT * FROM trades WHERE status = 'OPEN' ORDER BY id")]
+            row = self.db.execute("SELECT * FROM trades WHERE id = ?", (trade_id,)).fetchone()
+            return dict(row) if row else None
 
-    def count_trades(self, day):
+    def active_trades(self, book=None):
+        with self.lock:
+            if book is None:
+                return [dict(r) for r in self.db.execute("SELECT * FROM trades WHERE status = 'OPEN' ORDER BY id")]
+            return [dict(r) for r in self.db.execute(
+                "SELECT * FROM trades WHERE status = 'OPEN' AND COALESCE(book,'main') = ? ORDER BY id", (book,))]
+
+    def count_trades(self, day, book=None):
         """Trades actually entered on this day (failed orders don't count)."""
         with self.lock:
-            row = self.db.execute("SELECT COUNT(*) FROM trades WHERE day = ? AND status != 'FAILED'", (day,)).fetchone()
-            return row[0]
+            q = "SELECT COUNT(*) FROM trades WHERE day = ? AND status != 'FAILED'"
+            args = [day]
+            if book is not None:
+                q += " AND COALESCE(book,'main') = ?"
+                args.append(book)
+            return self.db.execute(q, args).fetchone()[0]
+
+    def last_closed(self, day, book):
+        with self.lock:
+            row = self.db.execute(
+                "SELECT * FROM trades WHERE day = ? AND status = 'CLOSED' AND COALESCE(book,'main') = ? "
+                "ORDER BY exit_time DESC, id DESC LIMIT 1", (day, book)).fetchone()
+            return dict(row) if row else None
 
     def trades_on(self, day):
         with self.lock:

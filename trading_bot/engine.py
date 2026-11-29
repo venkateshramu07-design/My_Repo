@@ -12,7 +12,17 @@
 * At SQUARE_OFF_TIME, exit no matter what.
 * Emergency stop-loss: right after entry, a stop-loss order sits at STOP_LOSS_PCT against
   the entry price. It is cancelled before any normal exit, so shares are never bought back twice.
+
+Two independent "books" share these rules:
+* main: the original scan (SIDE, MAX_OPEN_TRADES, MAX_TRADES_PER_DAY), entering on the first
+  fresh alert. Alerts arrive at /webhook/<secret>.
+* long (LONG_ENABLED): a second scan that BUYS. It enters only once a fresh stock has stayed in
+  LONG_CONFIRM_ALERTS alerts in a row (3 = 30 minutes), at most LONG_MAX_OPEN open and
+  LONG_MAX_PER_DAY a day; with LONG_SECOND_ONLY_AFTER_WIN a further long needs the previous long
+  of the day to have closed in profit. Alerts arrive at /webhook-long/<secret>.
+Each book only looks at its own alerts and its own trades.
 """
+from dataclasses import dataclass
 import json
 import logging
 import math
@@ -28,6 +38,16 @@ from broker import DEAD, FILLED, now_ist
 log = logging.getLogger("engine")
 
 
+@dataclass
+class Book:
+    name: str
+    side: str
+    max_open: int
+    max_per_day: int
+    confirm: int = 1
+    second_only_after_win: bool = False
+
+
 class Engine:
     def __init__(self, cfg, broker, store):
         self.cfg = cfg
@@ -38,6 +58,10 @@ class Engine:
         self._warned_stop_fail = set()
         self._pending_exit = {}  # trade id -> reason, for exits that failed and must be retried
         self._last_stop_check = {}  # trade id -> monotonic seconds of the last stop-loss check
+        self.books = {"main": Book("main", cfg.side, cfg.max_open_trades, cfg.max_trades_per_day)}
+        if cfg.long_enabled:
+            self.books["long"] = Book("long", "BUY", cfg.long_max_open, cfg.long_max_per_day,
+                                      cfg.long_confirm_alerts, cfg.long_second_only_after_win)
 
     @staticmethod
     def now():
@@ -69,37 +93,50 @@ class Engine:
             out.append((sym, price))
         return out
 
-    def previous_symbols(self, alert_id, scan, now):
-        """Stocks in the previous alert of the same scan, if it came within the last candle.
+    def earlier_alerts(self, alert_id, book, scan, now, count):
+        """Stocks in this book's alerts 1, 2 ... `count` candles (15 min each) before now.
 
-        Chartink sends nothing when a scan run finds no stocks, so if the previous alert is
-        older than one candle (+ a few minutes), the previous candle had no stocks."""
+        Chartink sends nothing when a scan run finds no stocks, so a candle with no alert
+        counts as an empty set."""
+        out = [set() for _ in range(count)]
         if alert_id is None:
-            return set()
-        window = timedelta(minutes=self.cfg.signal_timeout_minutes + 4)
-        for received_at, raw in self.store.alerts_before(alert_id):
+            return out
+        step = timedelta(minutes=15)
+        for received_at, raw in self.store.alerts_before(alert_id, book, limit=40):
             try:
                 when = datetime.fromisoformat(received_at)
                 old = json.loads(raw)
             except ValueError:
                 continue
-            if now - when > window:
-                return set()
             old_scan = str(old.get("scan_name") or old.get("alert_name") or "")
-            if not scan or not old_scan or old_scan == scan:
-                return {s for s, _ in self.parse_alert(old)}
-        return set()
+            if scan and old_scan and old_scan != scan:
+                continue
+            k = round((now - when) / step)          # how many candles ago
+            if k < 1 or abs((now - when) - k * step) > timedelta(minutes=7):
+                continue
+            if k > count:
+                break
+            if not out[k - 1]:
+                out[k - 1] = {s for s, _ in self.parse_alert(old)}
+        return out
+
+    def previous_symbols(self, alert_id, scan, now, book="main"):
+        """Stocks in the previous alert (one candle earlier) of the same book and scan."""
+        return self.earlier_alerts(alert_id, book, scan, now, 1)[0]
 
     # ---------- alerts ----------
-    def handle_alert(self, payload, alert_id=None):
+    def handle_alert(self, payload, alert_id=None, book="main"):
         now = now_ist()
         scan = str(payload.get("scan_name") or payload.get("alert_name") or "")
         signals = self.parse_alert(payload)
         symbols = [s for s, _ in signals]
+        B = self.books.get(book)
+        if B is None:
+            return f"ignored: {book} book is not enabled"
 
         with self.lock:
             results = []
-            open_trades = self.store.active_trades()
+            open_trades = self.store.active_trades(book)
             mine = [t for t in open_trades if not t["scan_name"] or not scan or t["scan_name"] == scan]
             if open_trades and not mine:
                 return f"ignored: alert from another scan ({scan})"
@@ -120,50 +157,69 @@ class Engine:
                     results.append(msg)
                 return "; ".join(results) if results else "nothing to do"
 
-            open_now = self.store.active_trades()
-            if len(open_now) >= self.cfg.max_open_trades:
+            open_now = self.store.active_trades(book)
+            if len(open_now) >= B.max_open:
                 return done(None if results else "no entry: max open trades reached")
-            reason = self._entry_blocked(now)
+            reason = self._entry_blocked(now, B)
             if reason:
                 return done(f"no entry: {reason}")
             if not signals:
                 return done("no stocks in alert")
-            held = {t["symbol"] for t in open_now}
+            held = {t["symbol"] for t in self.store.active_trades()}
             candidates = [(s, p) for s, p in signals if s not in held]
-            if self.cfg.fresh_signal_only:
-                before = self.previous_symbols(alert_id, scan, now)
-                candidates = [(s, p) for s, p in candidates if s not in before]
+            if self.cfg.fresh_signal_only or B.confirm > 1:
+                # the stock must be in the last `confirm` alerts in a row and NOT in the one before
+                hist = self.earlier_alerts(alert_id, book, scan, now, B.confirm)
+                candidates = [(s, p) for s, p in candidates
+                              if all(s in hist[k] for k in range(B.confirm - 1))
+                              and (s not in hist[B.confirm - 1] or not self.cfg.fresh_signal_only)]
                 if not candidates:
+                    if B.confirm > 1:
+                        return done(f"no entry: no stock has been a fresh signal for {B.confirm} alerts in a row yet")
                     return done("no entry: no fresh signal (all stocks were already in the previous alert)")
             skipped = []
             entered = 0
             for symbol, price in candidates:  # first eligible stocks, in the alert's order
-                if len(self.store.active_trades()) >= self.cfg.max_open_trades:
+                if len(self.store.active_trades(book)) >= B.max_open:
                     break
-                if self._entry_blocked(now):  # daily limit reached after an entry
+                if self._entry_blocked(now, B):  # daily limit reached after an entry
                     break
-                reason = self._already_moved(symbol)
+                reason = self._already_moved(symbol, B.side)
                 if reason:
                     skipped.append(f"{symbol} ({reason})")
                     continue
-                results.append(self.enter(symbol, price, scan, now))
+                results.append(self.enter(symbol, price, scan, now, B))
                 entered += 1
             if not entered and skipped:
                 results.append("no entry: skipped " + ", ".join(skipped))
             return done()
 
-    def _entry_blocked(self, now):
+    def _entry_blocked(self, now, B=None):
+        B = B or self.books["main"]
         if not self.cfg.trading_enabled:
             return "trading disabled"
         if now.weekday() >= 5:
             return "weekend"
         if not (self.cfg.entry_start <= now.time() < self.cfg.entry_end):
             return f"outside entry window {self.cfg.entry_start:%H:%M}-{self.cfg.entry_end:%H:%M}"
-        if self.store.count_trades(now.date().isoformat()) >= self.cfg.max_trades_per_day:
-            return f"already took {self.cfg.max_trades_per_day} trade(s) today"
+        day = now.date().isoformat()
+        taken = self.store.count_trades(day, B.name)
+        if taken >= B.max_per_day:
+            return f"already took {B.max_per_day} trade(s) today"
+        if taken and B.second_only_after_win:
+            last = self.store.last_closed(day, B.name)
+            if not last or not self._won(last):
+                return f"previous {B.name} trade today did not close in profit"
         return None
 
-    def _already_moved(self, symbol):
+    @staticmethod
+    def _won(trade):
+        if not trade.get("exit_price") or not trade.get("entry_price"):
+            return False
+        sign = -1 if trade["side"] == "SELL" else 1
+        return sign * (trade["exit_price"] - trade["entry_price"]) > 0
+
+    def _already_moved(self, symbol, side=None):
         """Reason to skip if the stock already moved too far our way today, else None."""
         limit = self.cfg.max_prior_move_pct
         if not limit:
@@ -176,9 +232,10 @@ class Engine:
         if change is None:
             log.warning("Can't check the %g%% rule for %s (no previous close); trading it anyway", limit, symbol)
             return None
-        moved = -change if self.cfg.side == "SELL" else change
+        side = side or self.cfg.side
+        moved = -change if side == "SELL" else change
         if moved > limit:
-            word = "fallen" if self.cfg.side == "SELL" else "risen"
+            word = "fallen" if side == "SELL" else "risen"
             return f"already {word} {abs(change):.1f}% today"
         return None
 
@@ -216,8 +273,9 @@ class Engine:
         trade.update(sl_order_id=oid, sl_price=trigger)
         return True
 
-    def enter(self, symbol, alert_price, scan, now):
-        side = self.cfg.side
+    def enter(self, symbol, alert_price, scan, now, B=None):
+        B = B or self.books["main"]
+        side = B.side
         try:
             price = self.broker.ltp(symbol) or alert_price
         except Exception as e:
@@ -235,7 +293,7 @@ class Engine:
             self.store.add_trade(
                 day=now.date().isoformat(), symbol=symbol, side=side, qty=qty, scan_name=scan,
                 entry_time=now.isoformat(timespec="seconds"), last_signal_at=now.isoformat(timespec="seconds"),
-                status="FAILED", note=str(e)[:500],
+                status="FAILED", note=str(e)[:500], book=B.name,
             )
             self.notify(f"Entry FAILED for {symbol}: {e}")
             return f"entry failed: {e}"
@@ -243,9 +301,9 @@ class Engine:
         trade_id = self.store.add_trade(
             day=now.date().isoformat(), symbol=symbol, side=side, qty=filled, scan_name=scan,
             entry_time=now.isoformat(timespec="seconds"), entry_price=entry,
-            last_signal_at=now.isoformat(timespec="seconds"), status="OPEN",
+            last_signal_at=now.isoformat(timespec="seconds"), status="OPEN", book=B.name,
         )
-        trade = self.store.active_trade()
+        trade = self.store.get_trade(trade_id)
         self.place_stop(trade)
         word = "SHORT SOLD" if side == "SELL" else "BOUGHT"
         margin = entry * filled / self.cfg.leverage

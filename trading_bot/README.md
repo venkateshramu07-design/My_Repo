@@ -118,3 +118,18 @@ Add a second Chartink alert on the same scan, set to run every **5 minutes**, wi
 `http://<server-ip>:8000/record/<WEBHOOK_SECRET>?tag=5min`. The bot saves every alert with its exact
 time in a separate table and never trades on it; it doesn't affect the fresh-signal check of the real
 15-minute alert. Download a day's recordings from `/recorded/<WEBHOOK_SECRET>?day=YYYY-MM-DD&tag=5min`.
+
+## Long side (current short bot + 1 long a day)
+Turn on with `LONG_ENABLED=true` and add a **second Chartink alert** on your long scan
+(every 15 minutes, "Duplicate", webhook `http://<server-ip>:8000/webhook-long/<WEBHOOK_SECRET>`).
+
+| Rule | Long side |
+|---|---|
+| Entry | A fresh stock that stays in **3 long alerts in a row (30 minutes)**; bought at the 3rd, between 9:45 and 11:30 |
+| Limits | 1 long open, 1 long a day (`LONG_MAX_OPEN`, `LONG_MAX_PER_DAY`) |
+| Exit | As soon as a long alert arrives without the stock, or none for 16 min; 2% stop-loss **below** the buy price; 3:15 PM |
+| Independence | Long trades only react to long alerts; short trades only to short alerts. The short rules are unchanged. |
+
+Backtest, 60 days (31 Aug – 27 Nov), ₹25k margin per trade: short side +₹26,181, long side +₹7,926,
+**together +₹34,107**, worst drop −₹1,429. Replaying all 60 days of both scans' signals through the bot
+gives exactly the same 102 trades (89 short, 13 long). Up to ₹75,000 margin in use (2 short + 1 long).

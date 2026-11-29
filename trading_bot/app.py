@@ -31,18 +31,28 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
         if not hmac.compare_digest(secret, cfg.webhook_secret):
             abort(404)
 
-    @app.post("/webhook/<secret>")
-    def webhook(secret):
+    def receive(secret, book):
         check_secret(secret)
+        if book not in engine.books:
+            abort(404)
         payload = request.get_json(silent=True)
         if payload is None:  # some senders post form data
             payload = request.form.to_dict() or {}
-        alert_id = store.log_alert(engine.now().isoformat(timespec="seconds"), json.dumps(payload))
-        log.info("Alert %s: %s", payload.get("scan_name"), payload.get("stocks"))
+        alert_id = store.log_alert(engine.now().isoformat(timespec="seconds"), json.dumps(payload), book)
+        log.info("Alert [%s] %s: %s", book, payload.get("scan_name"), payload.get("stocks"))
         if background:  # answer Chartink immediately, trade in the background
-            threading.Thread(target=_safe, args=(engine.handle_alert, payload, alert_id), daemon=True).start()
+            threading.Thread(target=_safe, args=(engine.handle_alert, payload, alert_id, book), daemon=True).start()
             return jsonify(ok=True)
-        return jsonify(ok=True, result=engine.handle_alert(payload, alert_id))
+        return jsonify(ok=True, result=engine.handle_alert(payload, alert_id, book))
+
+    @app.post("/webhook/<secret>")
+    def webhook(secret):
+        return receive(secret, "main")
+
+    @app.post("/webhook-long/<secret>")
+    def webhook_long(secret):
+        """Alerts of the long scan (only when LONG_ENABLED=true)."""
+        return receive(secret, "long")
 
     @app.post("/record/<secret>")
     def record(secret):
@@ -77,6 +87,8 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
         return jsonify(
             dry_run=cfg.dry_run,
             trading_enabled=cfg.trading_enabled,
+            books={n: dict(side=b.side, max_open=b.max_open, max_per_day=b.max_per_day, confirm_alerts=b.confirm,
+                           second_only_after_win=b.second_only_after_win) for n, b in engine.books.items()},
             now=now_ist().isoformat(timespec="seconds"),
             open_trades=store.active_trades(),
             trades_today=store.trades_on(now_ist().date().isoformat()),

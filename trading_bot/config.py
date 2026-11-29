@@ -45,6 +45,11 @@ class Config:
     telegram_bot_token: str
     telegram_chat_id: str
     db_path: str
+    long_enabled: bool = False
+    long_confirm_alerts: int = 3
+    long_max_open: int = 1
+    long_max_per_day: int = 1
+    long_second_only_after_win: bool = True
 
     @classmethod
     def from_env(cls):
@@ -74,6 +79,11 @@ class Config:
             telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN", ""),
             telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID", ""),
             db_path=db,
+            long_enabled=_bool("LONG_ENABLED", False),
+            long_confirm_alerts=int(os.getenv("LONG_CONFIRM_ALERTS", "3")),
+            long_max_open=int(os.getenv("LONG_MAX_OPEN", "1")),
+            long_max_per_day=int(os.getenv("LONG_MAX_PER_DAY", "1")),
+            long_second_only_after_win=_bool("LONG_SECOND_ONLY_AFTER_WIN", True),
         )
         cfg.validate()
         return cfg
@@ -93,6 +103,8 @@ class Config:
             raise ValueError("MAX_OPEN_TRADES must be at least 1")
         if self.max_trades_per_day < 1:
             raise ValueError("MAX_TRADES_PER_DAY must be at least 1")
+        if self.long_confirm_alerts < 1 or self.long_max_open < 1 or self.long_max_per_day < 1:
+            raise ValueError("LONG_CONFIRM_ALERTS, LONG_MAX_OPEN and LONG_MAX_PER_DAY must be at least 1")
         if self.signal_timeout_minutes <= 0:
             raise ValueError("SIGNAL_TIMEOUT_MINUTES must be positive")
         if not self.dry_run and not self.groww_api_key:
