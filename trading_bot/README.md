@@ -103,6 +103,7 @@ Then run `sudo systemctl enable --now tradebot`. Logs: `journalctl -u tradebot -
 | `MAX_TRADES_PER_DAY` | 4 | Trades per day in total |
 | `STOP_LOSS_PCT` | 2 | Emergency stop-loss % against the entry price (0 = off) |
 | `SQUARE_OFF_TIME` | 15:15 | Forced exit |
+| `DAILY_LOSS_LIMIT` | 12% of `MARGIN_PER_TRADE` | ₹ loss for the day (booked + open, after charges) at which the bot closes everything and stops until tomorrow; 0 = off |
 | `SIGNAL_TIMEOUT_MINUTES` | 16 | Exit if the stock isn't re-sent within this time |
 | `TRADING_ENABLED` | true | false = log alerts only (kill switch) |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | – | Optional: a message on every entry, exit and error |

@@ -248,6 +248,7 @@
     <span class="pill" id="pMode">…</span>
     <span class="pill" id="pTrading">…</span>
     <span class="pill hide-sm" id="pFeed">…</span>
+    <span class="pill live" id="pLoss" style="display:none"><span class="dot"></span>DAILY LOSS LIMIT HIT · STOPPED</span>
     <span class="spacer"></span>
     <span class="sync" id="sync"><span class="dot pulse"></span><span id="syncTxt">connecting…</span></span>
     <span class="clock mono" id="clock">--:--:--</span>
@@ -447,7 +448,8 @@
     $("pTrading").innerHTML = `<span class="dot ${d.trading_enabled ? "pulse" : ""}"></span>TRADING ${d.trading_enabled ? "ON" : "OFF"}`;
     const feed = {groww: ["ok", "GROWW LIVE PRICES"], "groww-ready": ["ok", "GROWW CONNECTED"], chartink: ["paper", "CHARTINK PRICES (FALLBACK)"], none: ["", "NO PRICE FEED"]}[d.price_feed] || ["", d.price_feed];
     $("pFeed").className = "pill hide-sm " + feed[0]; $("pFeed").innerHTML = `<span class="dot"></span>${feed[1]}`;
-    $("phase").textContent = d.phase_label;
+    $("phase").textContent = d.loss_limit && d.loss_limit.hit ? "Daily loss limit hit: all trades closed, no new trades today" : d.phase_label;
+    $("pLoss").style.display = d.loss_limit && d.loss_limit.hit ? "" : "none";
     document.title = `${t.total > 0 ? "▲" : t.total < 0 ? "▼" : "•"} ${sgn(t.total)} · Trade Bot`;
 
     // KPIs
@@ -582,6 +584,7 @@
       <dt>Entry window</dt><dd>${esc(r.window)}${r.fresh_only ? " · fresh signals only" : ""}</dd>` +
       Object.entries(r.books).map(([n, b]) => `<dt>${n === "long" ? "Long side" : "Short side"}</dt><dd>${b.side === "SELL" ? "Short sell" : "Buy"} · max ${b.max_open} open · ${b.max_per_day} a day · ${b.confirm > 1 ? `enters after ${b.confirm} alerts in a row (${(b.confirm - 1) * 15} min)` : "enters on the first fresh alert"}</dd>`).join("") +
       `<dt>Exit</dt><dd>When Chartink stops sending the stock · ${r.timeout_min}-min signal timeout · ${r.stop_loss_pct}% stop-loss · all closed at ${esc(r.square_off)}</dd>
+      <dt>Daily loss limit</dt><dd>${D.loss_limit && D.loss_limit.limit ? `Stop for the day at −${inr(D.loss_limit.limit)} (booked + open, after charges): close everything, no new trades` : "Off"}</dd>
       <dt>Size</dt><dd>${inr(D.margin_per_trade)} margin × ${D.leverage} per trade</dd>`;
   }
 

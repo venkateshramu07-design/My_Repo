@@ -238,7 +238,7 @@ def groww_account(engine, bot_symbols):
 
 # ---------- performance ----------
 REASONS = (("stop-loss", "Stop-loss"), ("square-off", "3:15 square-off"), ("no signal", "Signal timeout"),
-           ("no longer", "Signal stopped"), ("manual", "Manual"))
+           ("no longer", "Signal stopped"), ("manual", "Manual"), ("loss limit", "Daily loss limit"))
 
 
 def _reason_group(reason):
@@ -382,6 +382,8 @@ def build(engine, store, cfg):
         open_trades=open_rows, closed_today=todays, failed_today=failed, events=events,
         history=history[-30:], stats=stats(all_rows, history), alerts=alerts[:40],
         groww=groww_account(engine, {t["symbol"] for t in trades_today}),
+        loss_limit=dict(limit=cfg.daily_loss_limit, hit=engine._loss_limit_hit(now) is not None
+                        or bool(engine._loss_hit and engine._loss_hit[0] == today)),
         rules=dict(
             window=f"{cfg.entry_start:%H:%M}–{cfg.entry_end:%H:%M}", square_off=f"{cfg.square_off_time:%H:%M}",
             stop_loss_pct=cfg.stop_loss_pct, fresh_only=cfg.fresh_signal_only,

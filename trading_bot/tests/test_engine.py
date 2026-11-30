@@ -799,3 +799,47 @@ def test_explains_skip_when_slots_fill_during_alert(monkeypatch):
     b.at("11:00")
     res = b.alert("AAA,BBB,CCC", "100,100,100")
     assert res.count("entered SELL") == 2 and "skipped CCC: max 2 open trades reached" in res
+
+
+def test_daily_loss_limit_closes_everything_and_stops(monkeypatch):
+    b = Bot(monkeypatch, max_open_trades=2, daily_loss_limit=1000)
+    b.at("11:05")
+    b.alert("AAA,BBB", "1000,1000")                 # 2 shorts of 100 shares
+    b.broker.ltp = lambda s: 1004.0                 # each -400 gross: about -₹980 with charges, not yet
+    b.tick()
+    assert len(b.store.active_trades()) == 2
+    b.broker.ltp = lambda s: 1006.0                 # about -₹1,380: limit hit
+    b.at("11:06")
+    b.tick()
+    assert b.store.active_trades() == []
+    assert {t["exit_reason"] for t in b.store.trades_on(DAY)} == {"daily loss limit"}
+    b.at("11:20")
+    res = b.alert("CCC", "1000")
+    assert "daily loss limit hit" in res and not any(o["symbol"] == "CCC" for o in b.broker.orders)
+    d = b.client.get(f"/api/dashboard/{SECRET}").get_json()
+    assert d["loss_limit"] == {"limit": 1000, "hit": True}
+
+
+def test_daily_loss_limit_survives_restart(monkeypatch):
+    b = Bot(monkeypatch, daily_loss_limit=500)
+    b.at("11:05")
+    b.alert("AAA", "1000")
+    b.at("11:20")
+    b.alert("BBB", "1010")  # AAA drops out and is closed
+    t = b.store.trades_on(DAY)[0]
+    b.store.update_trade(t["id"], exit_price=1010.0)    # record it as closed at 1010: booked loss about -₹1,090
+    cfg = b.app.engine.cfg
+    b.broker = PaperBroker(cfg)
+    b.app = create_app(cfg, b.broker, b.store, start_timer=False, background=False)
+    b.client = b.app.test_client()
+    b.at("11:35")
+    assert "daily loss limit hit" in b.alert("CCC", "1000")
+
+
+def test_daily_loss_limit_default_is_12_percent_of_margin(monkeypatch):
+    monkeypatch.setenv("WEBHOOK_SECRET", SECRET)
+    monkeypatch.setenv("MARGIN_PER_TRADE", "25000")
+    monkeypatch.delenv("DAILY_LOSS_LIMIT", raising=False)
+    assert Config.from_env().daily_loss_limit == 3000
+    monkeypatch.setenv("DAILY_LOSS_LIMIT", "0")
+    assert Config.from_env().daily_loss_limit == 0

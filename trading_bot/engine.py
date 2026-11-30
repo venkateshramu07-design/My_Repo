@@ -64,6 +64,7 @@ class Engine:
         self._warned_exit_fail = set()
         self._warned_stop_fail = set()
         self._pending_exit = {}  # trade id -> reason, for exits that failed and must be retried
+        self._loss_hit = None  # (day, P&L) once today's loss limit was hit
         self._last_stop_check = {}  # trade id -> monotonic seconds of the last stop-loss check
         if hasattr(broker, "restore"):  # paper mode: rebuild pretend orders after a restart
             broker.restore(store.active_trades())
@@ -244,6 +245,9 @@ class Engine:
         if not (self.cfg.entry_start <= now.time() < self.cfg.entry_end):
             return f"outside entry window {self.cfg.entry_start:%H:%M}-{self.cfg.entry_end:%H:%M}"
         day = now.date().isoformat()
+        hit = self._loss_limit_hit(now)
+        if hit is not None:
+            return f"daily loss limit hit (today ₹{hit:,.0f}, limit −₹{self.cfg.daily_loss_limit:,.0f})"
         taken = self.store.count_trades(day, B.name)
         if taken >= B.max_per_day:
             return f"already took {B.max_per_day} trade(s) today"
@@ -426,11 +430,63 @@ class Engine:
             pnl = f" | P&L ~ ₹{sign * (exit_price - trade['entry_price']) * trade['qty']:.0f}"
         self.notify(f"EXITED {symbol} ({reason}){pnl}" + (" [PAPER]" if self.cfg.dry_run else ""))
 
+    # ---------- daily loss limit ----------
+    def day_pnl(self, now=None, live=True):
+        """Today's P&L after estimated charges: closed trades + (if live) open trades at the current price."""
+        from dashboard import charges
+        now = now or self.now()
+        total = 0.0
+        for t in self.store.trades_on(now.date().isoformat()):
+            if t["status"] == "CLOSED":
+                price = t.get("exit_price")
+            elif t["status"] == "OPEN" and live:
+                try:
+                    price = self.broker.ltp(t["symbol"])
+                except Exception:
+                    price = None
+            else:
+                continue
+            if not (price and t.get("entry_price")):
+                continue
+            sign = -1 if t["side"] == "SELL" else 1
+            total += sign * (price - t["entry_price"]) * t["qty"] - charges(t["side"], t["entry_price"], price, t["qty"])
+        return total
+
+    def _loss_limit_hit(self, now):
+        """Today's P&L if the daily loss limit has been hit, else None. Survives restarts (booked losses count)."""
+        limit = self.cfg.daily_loss_limit
+        if not limit:
+            return None
+        day = now.date().isoformat()
+        if self._loss_hit and self._loss_hit[0] == day:
+            return self._loss_hit[1]
+        booked = self.day_pnl(now, live=False)
+        return booked if booked <= -limit else None
+
+    def check_loss_limit(self):
+        """Close everything and stop for the day once today's P&L (booked + open) reaches −DAILY_LOSS_LIMIT."""
+        limit = self.cfg.daily_loss_limit
+        now = self.now()
+        if not limit or (self._loss_hit and self._loss_hit[0] == now.date().isoformat()):
+            return False
+        pnl = self.day_pnl(now)
+        if pnl > -limit:
+            return False
+        self._loss_hit = (now.date().isoformat(), pnl)
+        open_trades = self.store.active_trades()
+        self.notify(f"DAILY LOSS LIMIT hit: today ₹{pnl:,.0f} (limit −₹{limit:,.0f}). "
+                    f"Closing {len(open_trades)} open trade(s); no new trades today.")
+        for t in open_trades:
+            self.exit(t, "daily loss limit")
+        return True
+
     def tick(self):
-        """Run every few seconds for every open trade: stop-loss, timeout, end-of-day exit."""
+        """Run every few seconds for every open trade: stop-loss, timeout, end-of-day exit, daily loss limit."""
         with self.lock:
             for active in self.store.active_trades():
                 self._tick_one(active)
+            if self.store.active_trades():
+                self.check_loss_limit()
 
     def _tick_one(self, active):
         now = self.now()
