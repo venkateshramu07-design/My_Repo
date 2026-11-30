@@ -417,7 +417,7 @@ def test_two_fresh_signals_open_at_the_same_time(monkeypatch):
     b = two_four(monkeypatch)
     b.at("9:45")
     r = b.alert("EXIDEIND,MEDANTA,TCS")
-    assert "entered SELL EXIDEIND" in r and "entered SELL MEDANTA" in r and "TCS" not in r
+    assert "entered SELL EXIDEIND" in r and "entered SELL MEDANTA" in r and "skipped TCS: max 2 open trades reached" in r
     assert len(b.store.active_trades()) == 2
     stops = [s for s in b.broker.stops.values() if s["status"] == "OPEN"]
     assert {s["symbol"] for s in stops} == {"EXIDEIND", "MEDANTA"}   # each has its own stop-loss
@@ -448,7 +448,7 @@ def test_no_third_trade_while_two_are_open(monkeypatch):
     b = two_four(monkeypatch)
     b.at("9:45"); b.alert("A1,A2")
     b.at("10:00"); r = b.alert("A1,A2,A3")   # both still held, A3 fresh but 2 already open
-    assert "A3" not in r
+    assert "entered SELL A3" not in r and "fresh signal A3 was skipped" in r
     assert len(b.store.active_trades()) == 2
 
 
@@ -780,3 +780,20 @@ def test_simulator_replays_logged_alerts(bot):
     assert res["every"]["peak_open"] >= 2 and res["every"]["trades"] > res["current"]["trades"]
     assert len(bot.store.trades_on(DAY)) == len(real)  # the simulation added nothing to the real bot's trades
     assert bot.client.post(f"/api/simulate/{SECRET}", json={"start": "12:00", "stop": "11:00"}).status_code == 400
+
+
+def test_explains_fresh_signal_skipped_when_slots_full(monkeypatch):
+    b = Bot(monkeypatch, max_open_trades=2, fresh_signal_only=True)
+    b.at("11:00")
+    b.alert("LTFOODS,KARURVYSYA", "400,360")
+    b.at("11:15")
+    res = b.alert("LTFOODS,HOMEFIRST,KARURVYSYA", "400,1200,360")
+    assert "holding LTFOODS" in res and "2 trade(s) already open (max 2), so fresh signal HOMEFIRST was skipped" in res
+    assert [o["symbol"] for o in b.broker.orders] == ["LTFOODS", "KARURVYSYA"]  # decisions unchanged
+
+
+def test_explains_skip_when_slots_fill_during_alert(monkeypatch):
+    b = Bot(monkeypatch, max_open_trades=2, fresh_signal_only=True)
+    b.at("11:00")
+    res = b.alert("AAA,BBB,CCC", "100,100,100")
+    assert res.count("entered SELL") == 2 and "skipped CCC: max 2 open trades reached" in res

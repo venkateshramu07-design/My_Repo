@@ -182,7 +182,9 @@ class Engine:
 
             open_now = self.store.active_trades(book)
             if len(open_now) >= B.max_open:
-                return done(None if results else "no entry: max open trades reached")
+                missed = self._fresh_now(signals, alert_id, book, scan, now, B)
+                note = f"no entry: {len(open_now)} trade(s) already open (max {B.max_open})"
+                return done(note + (f", so fresh signal {', '.join(missed)} was skipped" if missed else ""))
             reason = self._entry_blocked(now, B)
             if reason:
                 return done(f"no entry: {reason}")
@@ -202,10 +204,13 @@ class Engine:
                     return done("no entry: no fresh signal (all stocks were already in the previous alert)")
             skipped = []
             entered = 0
-            for symbol, price in candidates:  # first eligible stocks, in the alert's order
+            for n, (symbol, price) in enumerate(candidates):  # first eligible stocks, in the alert's order
+                rest = [s for s, _ in candidates[n:]]
                 if len(self.store.active_trades(book)) >= B.max_open:
+                    results.append(f"skipped {', '.join(rest)}: max {B.max_open} open trades reached")
                     break
                 if self._entry_blocked(now, B):  # daily limit reached after an entry
+                    results.append(f"skipped {', '.join(rest)}: {self._entry_blocked(now, B)}")
                     break
                 reason = self._already_moved(symbol, B.side)
                 if reason:
@@ -216,6 +221,19 @@ class Engine:
             if not entered and skipped:
                 results.append("no entry: skipped " + ", ".join(skipped))
             return done()
+
+    def _fresh_now(self, signals, alert_id, book, scan, now, B):
+        """Stocks in this alert that would qualify for entry by the signal rules (only used to explain a skip)."""
+        try:
+            held = {t["symbol"] for t in self.store.active_trades()}
+            cands = [s for s, _ in signals if s not in held]
+            if self.cfg.fresh_signal_only or B.confirm > 1:
+                hist = self.earlier_alerts(alert_id, book, scan, now, B.confirm)
+                cands = [s for s in cands if all(s in hist[k] for k in range(B.confirm - 1))
+                         and (s not in hist[B.confirm - 1] or not self.cfg.fresh_signal_only)]
+            return cands
+        except Exception:
+            return []
 
     def _entry_blocked(self, now, B=None):
         B = B or self.books["main"]
