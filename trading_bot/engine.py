@@ -49,7 +49,14 @@ class Book:
 
 
 class Engine:
-    def __init__(self, cfg, broker, store):
+    def __init__(self, cfg, broker, store, clock=None, quiet=False):
+        """clock: optional function returning the current time (used by the simulator).
+        quiet: no messages and no INFO logging (used by the simulator, so it never mixes with the real bot)."""
+        self._clock = clock
+        self.quiet = quiet
+        self.log = logging.getLogger("engine.sim") if quiet else log
+        if quiet:
+            self.log.setLevel(logging.ERROR)
         self.cfg = cfg
         self.broker = broker
         self.store = store
@@ -78,11 +85,12 @@ class Engine:
                 pass
         return None
 
-    @staticmethod
-    def now():
-        return now_ist()
+    def now(self):
+        return self._clock() if self._clock else now_ist()
 
     def notify(self, text):
+        if self.quiet:
+            return
         log.info(text)
         if self.cfg.telegram_bot_token and self.cfg.telegram_chat_id:
             try:
@@ -92,7 +100,7 @@ class Engine:
                     timeout=5,
                 )
             except requests.RequestException as e:
-                log.warning("Telegram failed: %s", e)
+                self.log.warning("Telegram failed: %s", e)
 
     @staticmethod
     def parse_alert(payload):
@@ -141,7 +149,7 @@ class Engine:
 
     # ---------- alerts ----------
     def handle_alert(self, payload, alert_id=None, book="main"):
-        now = now_ist()
+        now = self.now()
         scan = str(payload.get("scan_name") or payload.get("alert_name") or "")
         signals = self.parse_alert(payload)
         symbols = [s for s, _ in signals]
@@ -243,9 +251,9 @@ class Engine:
             change = self.broker.day_change_pct(symbol)
         except Exception as e:
             change = None
-            log.warning("Day change unavailable for %s: %s", symbol, e)
+            self.log.warning("Day change unavailable for %s: %s", symbol, e)
         if change is None:
-            log.warning("Can't check the %g%% rule for %s (no previous close); trading it anyway", limit, symbol)
+            self.log.warning("Can't check the %g%% rule for %s (no previous close); trading it anyway", limit, symbol)
             return None
         side = side or self.cfg.side
         moved = -change if side == "SELL" else change
@@ -278,7 +286,7 @@ class Engine:
         try:
             oid = self.broker.stop_loss_order(trade["symbol"], exit_side, trade["qty"], trigger, uuid.uuid4().hex[:12])
         except Exception as e:
-            log.exception("Stop-loss order failed for %s", trade["symbol"])
+            self.log.exception("Stop-loss order failed for %s", trade["symbol"])
             if trade["id"] not in self._warned_stop_fail:
                 self._warned_stop_fail.add(trade["id"])
                 self.notify(f"WARNING: stop-loss order for {trade['symbol']} failed ({e}). Retrying; "
@@ -294,7 +302,7 @@ class Engine:
         try:
             price = self.broker.ltp(symbol) or alert_price
         except Exception as e:
-            log.warning("Live price failed for %s (%s); using Chartink price", symbol, e)
+            self.log.warning("Live price failed for %s (%s); using Chartink price", symbol, e)
             price = alert_price
         if not price:
             return f"no entry: no price for {symbol}"
@@ -305,7 +313,7 @@ class Engine:
         try:
             free = self.broker.available_margin()
         except Exception as e:  # can't read it: let Groww decide
-            log.warning("Margin check failed (%s); placing the order anyway", e)
+            self.log.warning("Margin check failed (%s); placing the order anyway", e)
             free = None
         if free is not None and free < need:
             self.notify(f"SKIPPED {symbol}: not enough margin in Groww (needs ~₹{need:,.0f}, free ₹{free:,.0f})")
@@ -371,7 +379,7 @@ class Engine:
                 order_id = self.broker.market_order(symbol, exit_side, qty, uuid.uuid4().hex[:12])
                 _, avg = self.broker.wait_for_fill(order_id)
         except Exception as e:
-            log.exception("Exit failed for %s", symbol)
+            self.log.exception("Exit failed for %s", symbol)
             self._pending_exit[trade["id"]] = reason
             if trade["id"] not in self._warned_exit_fail:
                 self._warned_exit_fail.add(trade["id"])
@@ -391,7 +399,7 @@ class Engine:
     def _close(self, trade, reason, exit_price):
         symbol, side = trade["symbol"], trade["side"]
         self.store.update_trade(
-            trade["id"], status="CLOSED", exit_time=now_ist().isoformat(timespec="seconds"),
+            trade["id"], status="CLOSED", exit_time=self.now().isoformat(timespec="seconds"),
             exit_price=exit_price, exit_reason=reason,
         )
         pnl = ""
@@ -407,14 +415,14 @@ class Engine:
                 self._tick_one(active)
 
     def _tick_one(self, active):
-        now = now_ist()
+        now = self.now()
         if active.get("sl_order_id") and time.monotonic() - self._last_stop_check.get(active["id"], float("-inf")) >= 15:
             self._last_stop_check[active["id"]] = time.monotonic()
             try:
                 if self._stop_hit(active):
                     return
             except Exception as e:
-                log.warning("Could not check stop-loss for %s: %s", active["symbol"], e)
+                self.log.warning("Could not check stop-loss for %s: %s", active["symbol"], e)
         elif not active.get("sl_order_id"):
             self.place_stop(active)  # retry if placing it failed at entry
         if active["id"] in self._pending_exit:  # an earlier exit failed: keep trying

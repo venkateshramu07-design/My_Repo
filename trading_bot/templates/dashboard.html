@@ -190,6 +190,36 @@
   dl.rules { display: grid; grid-template-columns: 160px 1fr; gap: 8px 16px; margin: 0; }
   dl.rules dt { color: var(--text-3); } dl.rules dd { margin: 0; }
 
+  /* simulator */
+  .simbar { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; }
+  .simbar label { display: grid; gap: 4px; font-size: 10.5px; color: var(--text-3); text-transform: uppercase; letter-spacing: .6px; font-weight: 600; }
+  .simbar input { height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text);
+                  font: 13px "JetBrains Mono", monospace; color-scheme: inherit; }
+  .btn { height: 34px; padding: 0 16px; border-radius: 8px; border: 0; background: var(--accent); color: #fff; font: 600 13px Inter, sans-serif; cursor: pointer; }
+  .btn:disabled { opacity: .55; cursor: progress; }
+  .presets { display: flex; gap: 6px; flex-wrap: wrap; }
+  .presets button { height: 26px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--panel); color: var(--text-2); font-size: 11.5px; cursor: pointer; }
+  .presets button:hover { color: var(--text); }
+  .simmsg { font-size: 12px; color: var(--text-2); display: flex; align-items: center; gap: 8px; min-height: 34px; }
+  .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--accent); animation: sp .8s linear infinite; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+  .cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
+  .vcard { border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: var(--panel-2); position: relative; }
+  .vcard::before { content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 2px; background: var(--vc); }
+  .vcard .h { display: flex; gap: 8px; align-items: center; font-weight: 600; }
+  .vcard .h .sw { width: 10px; height: 10px; border-radius: 3px; background: var(--vc); }
+  .vcard .net { font-size: 28px; font-weight: 600; margin: 8px 0 10px; }
+  .vcard dl { display: grid; grid-template-columns: 1fr auto; gap: 5px 10px; margin: 0; font-size: 12.5px; }
+  .vcard dt { color: var(--text-2); } .vcard dd { margin: 0; text-align: right; }
+  .win-badge { margin-left: auto; font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; color: var(--up); background: var(--up-bg); }
+  .v-cur { --vc: var(--accent); } .v-all { --vc: var(--warn); }
+  .legend2 { display: flex; gap: 14px; font-size: 12px; color: var(--text-2); margin-bottom: 6px; }
+  .legend2 i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+  details.trades { margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; }
+  details.trades summary { cursor: pointer; padding: 10px 12px; font-weight: 600; }
+  details.trades .scroll { max-height: 420px; overflow: auto; }
+  @media (max-width: 760px) { .cmp { grid-template-columns: 1fr; } }
+
   /* toasts */
   #toasts { position: fixed; right: 16px; bottom: 16px; display: grid; gap: 8px; z-index: 50; width: min(360px, calc(100vw - 32px)); }
   .toast { background: var(--panel); border: 1px solid var(--line-2); border-left: 3px solid var(--accent); border-radius: 10px;
@@ -268,6 +298,7 @@
       <button class="tab" role="tab" data-tab="blotter">Trade blotter<span class="count" id="cBlot">0</span></button>
       <button class="tab" role="tab" data-tab="perf">Performance</button>
       <button class="tab" role="tab" data-tab="alerts">Signals &amp; decisions<span class="count" id="cAl">0</span></button>
+      <button class="tab" role="tab" data-tab="sim">Simulator</button>
       <button class="tab" role="tab" data-tab="groww">Groww account</button>
       <button class="tab" role="tab" data-tab="rules">Rules</button>
     </div>
@@ -292,6 +323,19 @@
     </div>
 
     <div class="pane pb" id="pane-alerts"><div class="feed" id="feed"></div></div>
+
+    <div class="pane pb" id="pane-sim">
+      <div class="simbar">
+        <label>Day<input type="date" id="simDay"></label>
+        <label>Every signal from<input type="time" id="simStart" value="10:00"></label>
+        <label>to<input type="time" id="simStop" value="14:30"></label>
+        <button class="btn" id="simRun" type="button">▶ Run simulation</button>
+        <div class="presets"><button type="button" data-p="09:45,11:15">Morning 9:45–11:15</button><button type="button" data-p="10:00,12:00">10:00–12:00</button>
+          <button type="button" data-p="10:00,14:30">10:00–2:30</button><button type="button" data-p="09:45,15:00">Whole day</button></div>
+      </div>
+      <div class="simmsg" id="simMsg"><span class="muted">Replays that day's real Chartink alerts through the bot's own code with Groww 1-minute prices: your current rules vs taking every fresh signal in the window (no trade limits; same exits, stop-loss and 3:15 square-off). Paper only.</span></div>
+      <div id="simOut"></div>
+    </div>
 
     <div class="pane pb" id="pane-groww">
       <div class="muted" id="gwNote" style="font-size:12px;margin-bottom:10px"></div>
@@ -336,6 +380,7 @@
   // ---------- server-synced IST clock ----------
   let offset = 0, D = null, lastOk = 0, firstLoad = true;
   const seen = new Set(), prevLtp = {};
+  let simTimer = null, simShown = null;
   const nowMs = () => Date.now() + offset;
   const istDate = () => D ? D.now.slice(0, 10) : "";
   const at = (hhmm) => Date.parse(`${istDate()}T${hhmm.length === 5 ? hhmm + ":00" : hhmm}+05:30`);
@@ -372,7 +417,7 @@
     if (!$("pane-" + name)) name = "blotter";
     document.querySelectorAll(".tab").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === name));
     document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === "pane-" + name));
-    store.set("tb-tab", name); if (name === "perf" && D) drawPerf();
+    store.set("tb-tab", name); if (name === "perf" && D) drawPerf(); if (name === "sim" && simShown) simChart(simShown.current, simShown.every);
   }
   $("tabs").addEventListener("click", (e) => { const b = e.target.closest(".tab"); if (b) showTab(b.dataset.tab); });
   showTab(store.get("tb-tab") || "blotter");
@@ -672,6 +717,92 @@
     });
   }
 
+  // ---------- simulator ----------
+  const SIM = location.pathname.replace("/dashboard/", "/api/simulate/");
+  $("simRun").onclick = async () => {
+    $("simRun").disabled = true;
+    try {
+      const res = await fetch(SIM, {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({day: $("simDay").value, start: $("simStart").value, stop: $("simStop").value})});
+      simShow(await res.json());
+    } catch (e) { $("simMsg").innerHTML = `<span class="down">Couldn't start the simulation.</span>`; $("simRun").disabled = false; }
+  };
+  document.querySelectorAll(".presets button").forEach(b => b.onclick = () => { const [a, z] = b.dataset.p.split(","); $("simStart").value = a; $("simStop").value = z; });
+  async function simPoll() { try { const r = await fetch(SIM, {cache: "no-store"}); simShow(await r.json()); } catch (e) {} }
+  function simShow(j) {
+    clearTimeout(simTimer);
+    if (j.state === "running") {
+      $("simRun").disabled = true;
+      $("simMsg").innerHTML = `<span class="spin"></span>${esc(j.progress || "Running…")} <span class="muted">(first run of a day takes about a minute)</span>`;
+      simTimer = setTimeout(simPoll, 1500); return;
+    }
+    $("simRun").disabled = false;
+    if (j.state === "error") { $("simMsg").innerHTML = `<span class="down">${esc(j.error)}</span>`; return; }
+    if (j.state === "done" && j.result) { $("simMsg").innerHTML = `<span class="muted">Finished ${esc(j.finished || "")}</span>`; simRender(j.result); }
+  }
+  function simRender(R) {
+    simShown = R;
+    const A = R.current, B = R.every, diff = B.net - A.net, better = diff >= 0 ? "all" : "cur";
+    const dl = (v) => `<dl>
+      <dt>Trades</dt><dd class="num">${v.trades}</dd>
+      <dt>Won / lost</dt><dd class="num">${v.wins} / ${v.losses}${v.win_rate != null ? ` <span class="muted">(${v.win_rate}%)</span>` : ""}</dd>
+      <dt>Gross</dt><dd class="num">${money(v.gross)}</dd><dt>Charges</dt><dd class="num dim">${inr(v.charges)}</dd>
+      <dt>Best / worst trade</dt><dd class="num">${money(v.best)} / ${money(v.worst)}</dd>
+      <dt>Most open at once</dt><dd class="num">${v.peak_open}</dd>
+      <dt>Margin needed</dt><dd class="num">${inr(v.margin_needed)}</dd></dl>`;
+    const card = (v, k, name) => `<div class="vcard ${k === "cur" ? "v-cur" : "v-all"}"><div class="h"><span class="sw"></span>${esc(v.label)}${better === k && Math.abs(diff) >= 1 ? `<span class="win-badge">▲ ${inr(Math.abs(diff))} more</span>` : ""}</div>
+      <div class="net num">${money(v.net)}</div>${dl(v)}</div>`;
+    const hrs = [...new Set([...Object.keys(A.by_hour), ...Object.keys(B.by_hour)])].sort();
+    const mx = Math.max(1, ...hrs.flatMap(h => [Math.abs((A.by_hour[h] || {}).net || 0), Math.abs((B.by_hour[h] || {}).net || 0)]));
+    const hb = (x, col) => x ? `<div class="hbar"><i style="${x.net >= 0 ? "left:50%" : "right:50%"};width:${Math.abs(x.net) / mx * 50}%;background:${col}"></i></div>` : "";
+    const tbl = (v) => `<div class="scroll"><table><thead><tr><th>Side</th><th>Stock</th><th class="r">Qty</th><th>In</th><th>Out</th><th class="r">Entry</th><th class="r">Exit</th><th class="r">Move</th><th class="r">Net</th><th>Reason</th></tr></thead><tbody>
+      ${v.trades_list.map(r => `<tr><td>${sideTag(r.side)}</td><td><b>${esc(r.symbol)}</b></td><td class="r num">${r.qty}</td><td class="num">${esc(r.entry_time)}</td><td class="num">${esc(r.exit_time) || "–"}</td>
+        <td class="r num">${px(r.entry_price)}</td><td class="r num">${px(r.exit_price)}</td><td class="r num ${cls(r.move_pct)}">${pct(r.move_pct)}</td><td class="r num"><b>${money(r.net)}</b></td><td class="dim">${esc(r.reason)}</td></tr>`).join("")
+        || `<tr><td colspan="10" class="empty">No trades</td></tr>`}</tbody></table></div>`;
+    $("simOut").innerHTML = `
+      <div class="muted" style="font-size:12px">${esc(R.day)} · ${R.alerts.short} short-scan and ${R.alerts.long} long-scan alerts · ${inr(R.margin_per_trade)} margin a trade · Groww 1-minute prices · paper only</div>
+      <div class="cmp">${card(A, "cur")}${card(B, "all")}</div>
+      <div class="perf-charts">
+        <div class="sub"><h3>Running net P&amp;L through the day</h3>
+          <div class="legend2"><span><i style="background:var(--accent)"></i>Current rules</span><span><i style="background:var(--warn)"></i>Every signal</span></div>
+          <div class="chart-box" id="simBox"><svg id="simChart" viewBox="0 0 600 240"></svg><div class="tip" id="simTip"></div></div></div>
+        <div class="sub"><h3>Net by entry hour</h3><table class="brk"><thead><tr><th>Hour</th><th class="r">Current</th><th class="barcell hide-sm"></th><th class="r">Every signal</th><th class="barcell hide-sm"></th></tr></thead><tbody>
+          ${hrs.map(h => { const a = A.by_hour[h], b = B.by_hour[h]; return `<tr><td class="num">${h}</td>
+            <td class="r num">${a ? money(a.net) + `<div class="muted" style="font-size:10.5px">${a.trades} tr · ${a.wins} won</div>` : '<span class="muted">–</span>'}</td><td class="barcell hide-sm">${hb(a, "var(--accent)")}</td>
+            <td class="r num">${b ? money(b.net) + `<div class="muted" style="font-size:10.5px">${b.trades} tr · ${b.wins} won</div>` : '<span class="muted">–</span>'}</td><td class="barcell hide-sm">${hb(b, "var(--warn)")}</td></tr>`; }).join("")
+            || `<tr><td class="muted">No trades</td></tr>`}</tbody></table></div>
+      </div>
+      <details class="trades"><summary>Every-signal trades (${B.trades})</summary>${tbl(B)}</details>
+      <details class="trades"><summary>Current-rules trades (${A.trades})</summary>${tbl(A)}</details>`;
+    simChart(A, B);
+  }
+  function simChart(A, B) {
+    const svg = $("simChart"), tip = $("simTip"), [W, H] = dims(svg), L = 60, R = 10, T = 10, B_ = 26;
+    const toS = (t) => { const [h, m] = t.split(":").map(Number); return h * 3600 + m * 60; };
+    const S0 = toS("09:15"), S1 = toS("15:30");
+    const all = [...A.curve, ...B.curve].map(p => p.v); let hi = Math.max(0, ...all), lo = Math.min(0, ...all);
+    if (hi === lo) { hi += 500; lo -= 500; } const p = (hi - lo) * .1; hi += p; lo -= p;
+    const x = s => L + (s - S0) / (S1 - S0) * (W - L - R), y = v => T + (hi - v) / (hi - lo) * (H - T - B_);
+    let g = axis(lo, hi, y, L, W, R);
+    for (const h of (W < 500 ? ["09:15", "11:00", "13:00", "15:30"] : ["09:15", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "15:30"]))
+      g += `<text x="${x(toS(h))}" y="${H - 8}" text-anchor="${h === "09:15" ? "start" : h === "15:30" ? "end" : "middle"}" font-size="10" fill="var(--text-3)" class="mono">${h}</text>`;
+    const path = (c) => { let d = ""; c.forEach((pt, i) => { const xx = x(toS(pt.t)).toFixed(1), yy = y(pt.v).toFixed(1); d += i ? `H${xx}V${yy}` : `M${xx},${yy}`; }); return d + `H${x(S1 - 900)}`; };
+    g += `<path d="${path(A.curve)}" fill="none" stroke="var(--accent)" stroke-width="2"/><path d="${path(B.curve)}" fill="none" stroke="var(--warn)" stroke-width="2"/>`;
+    const endA = A.curve[A.curve.length - 1], endB = B.curve[B.curve.length - 1];
+    g += `<circle cx="${x(S1 - 900)}" cy="${y(endA.v)}" r="4" fill="var(--accent)" stroke="var(--panel)" stroke-width="2"/><circle cx="${x(S1 - 900)}" cy="${y(endB.v)}" r="4" fill="var(--warn)" stroke="var(--panel)" stroke-width="2"/>`;
+    g += `<line id="sX" y1="${T}" y2="${H - B_}" stroke="var(--text-2)" visibility="hidden"/><rect id="sHit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B_}" fill="transparent"/>`;
+    svg.innerHTML = g;
+    const at_ = (c, s) => { let v = 0; for (const pt of c) if (toS(pt.t) <= s) v = pt.v; return v; };
+    const mv = (ev) => { const r = svg.getBoundingClientRect(), cx = ((ev.touches ? ev.touches[0].clientX : ev.clientX) - r.left) / r.width * W;
+      const s = Math.round((S0 + (cx - L) / (W - L - R) * (S1 - S0)) / 60) * 60; if (s < S0 || s > S1) return;
+      const hh = `${String(Math.floor(s / 3600)).padStart(2, "0")}:${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}`;
+      $("sX").setAttribute("x1", x(s)); $("sX").setAttribute("x2", x(s)); $("sX").setAttribute("visibility", "visible");
+      tip.innerHTML = `<b class="mono">${hh}</b><span style="color:var(--accent)">■</span> Current <span class="num">${sgn(at_(A.curve, s))}</span><br><span style="color:var(--warn)">■</span> Every signal <span class="num">${sgn(at_(B.curve, s))}</span>`;
+      tip.style.display = "block"; tip.style.left = Math.min(Math.max(0, x(s) / W * r.width + 12), r.width - 190) + "px"; tip.style.top = "6px"; };
+    $("sHit").addEventListener("mousemove", mv); $("sHit").addEventListener("touchstart", mv, {passive: true}); $("sHit").addEventListener("touchmove", mv, {passive: true});
+    $("sHit").addEventListener("mouseleave", () => { tip.style.display = "none"; $("sX").setAttribute("visibility", "hidden"); });
+  }
+
   // ---------- every second: clock, countdowns, session ----------
   function tick() {
     const n = nowMs(); $("clock").textContent = istStr(n) + " IST";
@@ -724,7 +855,9 @@
   }
   async function loop() { await load(); const busy = D && (D.today.open || D.phase === "entry"); setTimeout(loop, busy ? 5000 : 15000); }
   setInterval(tick, 1000);
-  let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (D) { drawEquity(); if ($("pane-perf").classList.contains("on")) drawPerf(); } }, 150); });
+  $("simDay").value = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+  simPoll();
+  let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (D) { drawEquity(); if ($("pane-perf").classList.contains("on")) drawPerf(); } if (simShown && $("pane-sim").classList.contains("on")) simChart(simShown.current, simShown.every); }, 150); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
   loop();
 })();

@@ -741,3 +741,42 @@ def test_dashboard_live_samples_and_stats(bot):
     assert [e["kind"] for e in d["events"]][:3] == ["entry", "entry", "exit"] or {"entry", "exit"} <= {e["kind"] for e in d["events"]}
     assert d["session"]["entry_end"] == "15:00" and d["session"]["last_alert"]["main"].startswith("2026-11-27T11:20")
     dashboard._samples.update(day=None, equity=[], spark={}, last=-1e9)
+
+
+def test_simulator_replays_logged_alerts(bot):
+    import time as _t
+    import simulate_day
+    from datetime import datetime as _dt
+
+    class Client:
+        EXCHANGE_NSE, SEGMENT_CASH = "NSE", "CASH"
+        def get_historical_candle_data(self, trading_symbol, **k):
+            start = int(_dt(2026, 11, 27, 9, 15, tzinfo=IST).timestamp())
+            # falls 0.1% a minute until 11:30, so shorts win
+            return {"candles": [[start + 60 * i, 1000 * (1 - 0.001 * min(i, 135)), 0, 0, 1000 * (1 - 0.001 * min(i + 1, 135)), 1]
+                                for i in range(375)]}
+
+    class Data:
+        def ltp(self, s): return None
+        def client(self): return Client()
+    bot.broker.data = Data()
+    simulate_day._candles.clear()
+    for hhmm, stocks in (("11:00", "AAA"), ("11:15", "AAA,BBB"), ("11:30", "BBB,CCC"), ("11:45", "DDD"), ("12:00", "")):
+        bot.at(hhmm)
+        bot.alert(stocks, ",".join("1000" for _ in stocks.split(",")) if stocks else "")
+    r = bot.client.post(f"/api/simulate/{SECRET}", json={"day": DAY, "start": "11:00", "stop": "12:00"}).get_json()
+    for _ in range(100):
+        if r["state"] != "running":
+            break
+        _t.sleep(0.05)
+        r = bot.client.get(f"/api/simulate/{SECRET}").get_json()
+    assert r["state"] == "done", r
+    res = r["result"]
+    every = [t["symbol"] for t in res["every"]["trades_list"]]
+    assert every == ["AAA", "BBB", "CCC", "DDD"]                  # every fresh signal, no limits
+    real = [(t["symbol"], t["entry_time"][11:16]) for t in bot.store.trades_on(DAY) if t["status"] != "FAILED"]
+    # current rules in the simulator take exactly the trades the real bot took on the same alerts
+    assert [(t["symbol"], t["entry_time"]) for t in res["current"]["trades_list"]] == real
+    assert res["every"]["peak_open"] >= 2 and res["every"]["trades"] > res["current"]["trades"]
+    assert len(bot.store.trades_on(DAY)) == len(real)  # the simulation added nothing to the real bot's trades
+    assert bot.client.post(f"/api/simulate/{SECRET}", json={"start": "12:00", "stop": "11:00"}).status_code == 400

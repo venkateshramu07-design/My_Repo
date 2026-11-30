@@ -4,6 +4,7 @@ Run with ONE worker (the one-trade rule and the timers live in this process):
     gunicorn -w 1 --threads 8 -b 0.0.0.0:8000 'app:create_app()'
 """
 import hmac
+from datetime import datetime
 import json
 import logging
 import threading
@@ -14,6 +15,7 @@ from flask import Flask, Response, abort, jsonify, request
 from broker import make_broker, now_ist
 from config import Config
 import dashboard
+import simulate_day
 from pathlib import Path
 from engine import Engine
 from store import Store
@@ -119,6 +121,26 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
     def dashboard_api(secret):
         check_secret(secret)
         return jsonify(dashboard.build(engine, store, cfg))
+
+    @app.post("/api/simulate/<secret>")
+    def simulate_start(secret):
+        """Start a one-day replay in the background: {"day": "2026-11-30", "start": "10:00", "stop": "14:30"}."""
+        check_secret(secret)
+        p = request.get_json(silent=True) or {}
+        try:
+            day = datetime.strptime(p.get("day") or engine.now().date().isoformat(), "%Y-%m-%d").date()
+            start = datetime.strptime(p.get("start") or "10:00", "%H:%M").time()
+            stop = datetime.strptime(p.get("stop") or "14:30", "%H:%M").time()
+        except ValueError:
+            return jsonify(state="error", error="Use a date like 2026-11-30 and times like 10:00"), 400
+        if not (start < stop):
+            return jsonify(state="error", error="The start time must be before the end time"), 400
+        return jsonify(simulate_day.start_job(engine, store, day, start, stop))
+
+    @app.get("/api/simulate/<secret>")
+    def simulate_status(secret):
+        check_secret(secret)
+        return jsonify(simulate_day.job_status())
 
     @app.get("/health")
     def health():

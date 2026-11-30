@@ -72,6 +72,13 @@ class Store:
                 "SELECT id, received_at, payload, COALESCE(book,'main') AS book, result FROM alerts "
                 "ORDER BY id DESC LIMIT ?", (limit,))]
 
+    def alerts_on(self, day):
+        """All alerts of one day, oldest first: [(received_at, payload_json, book)]."""
+        with self.lock:
+            return [tuple(r) for r in self.db.execute(
+                "SELECT received_at, payload, COALESCE(book,'main') FROM alerts WHERE received_at LIKE ? ORDER BY id",
+                (f"{day}%",))]
+
     def daily_closed(self, limit_days=30):
         """Closed trades of the most recent days that had trades: {day: [trade, ...]}."""
         with self.lock:
