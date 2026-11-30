@@ -200,7 +200,7 @@
     $("kTotal").innerHTML = signed(t.total);
     $("kTotalSub").textContent = `Booked ${t.realized >= 0 ? "+" : "−"}${inr(t.realized)} · Open ${t.unrealized >= 0 ? "+" : "−"}${inr(t.unrealized)}`;
     $("kClosed").textContent = t.closed;
-    $("kClosedSub").textContent = t.closed ? `${t.wins} won · ${t.losses} lost` : "No closed trades yet";
+    $("kClosedSub").textContent = t.closed ? `${t.wins} won · ${t.losses} lost` + (t.closed > t.wins + t.losses ? ` · ${t.closed - t.wins - t.losses} no price` : "") : "No closed trades yet";
     $("kOpen").innerHTML = t.open ? signed(t.unrealized) : '<span class="muted">0 open</span>';
     $("kOpenSub").textContent = t.open ? `${t.open} open · margin in use ~${inr(t.margin_in_use)}` : `${inr(d.margin_per_trade)} margin per trade`;
     openCount = t.open;
@@ -216,7 +216,7 @@
 
     $("closedBody").innerHTML = d.closed_today.length ? d.closed_today.map(r => `<tr>
       <td class="head" colspan="2">${sideTag(r.side)} <b>${esc(r.symbol)}</b></td><td class="num" data-l="Qty">${r.qty}</td>
-      <td data-l="Time">${esc(r.entry_time)} → ${esc(r.exit_time)}</td><td class="num" data-l="Price">${price(r.entry_price)} → ${price(r.exit_price)}</td>
+      <td data-l="Time">${esc(r.entry_time)} → ${esc(r.exit_time)}</td><td class="num" data-l="Price">${price(r.entry_price)} → ${price(r.exit_price)}${r.price_source ? `<div class="muted" style="font-size:11px">${esc(r.price_source)}</div>` : ""}</td>
       <td class="num" data-l="Gross">${signed(r.gross)}</td><td class="num" data-l="Charges">${inr(r.charges)}</td><td class="num" data-l="Net"><b>${signed(r.net)}</b></td>
       <td class="muted" data-l="Why it closed">${esc(r.reason)}</td></tr>`).join("")
       : `<tr><td colspan="9" class="empty">No closed trades today</td></tr>`;

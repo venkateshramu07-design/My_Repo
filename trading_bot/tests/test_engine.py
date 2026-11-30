@@ -644,3 +644,28 @@ def test_paper_stop_fills_on_real_price(bot):
     bot.at("11:07"); bot.tick()
     t = bot.store.trades_on(DAY)[0]
     assert t["status"] == "CLOSED" and t["exit_reason"] == "2% stop-loss" and t["exit_price"] == 1021.0
+
+
+def test_exit_without_live_price_uses_last_chartink_price(bot):
+    bot.at("11:05")
+    bot.alert("ADANIGREEN", "1000")
+    bot.at("11:20")
+    bot.alert("ADANIGREEN", "985")
+    bot.at("11:35")
+    bot.alert("INFY", "500")  # ADANIGREEN drops out; no Groww price in tests
+    t = bot.store.trades_on(DAY)[0]
+    assert t["status"] == "CLOSED" and t["exit_price"] == 985
+    d = bot.client.get(f"/api/dashboard/{SECRET}").get_json()
+    assert d["closed_today"][0]["net"] > 0 and d["today"]["wins"] == 1 and d["today"]["losses"] == 0
+
+
+def test_dashboard_estimates_missing_exit_price(bot):
+    bot.at("11:05")
+    bot.alert("ADANIGREEN", "1000")
+    bot.at("11:20")
+    bot.alert("ADANIGREEN", "990")
+    tid = bot.active["id"]
+    bot.store.update_trade(tid, status="CLOSED", exit_time="2026-11-27T11:35:00+05:30", exit_price=None,
+                           exit_reason="signal no longer true")  # an old record with no exit price
+    row = bot.client.get(f"/api/dashboard/{SECRET}").get_json()["closed_today"][0]
+    assert row["exit_price"] == 990 and row["price_source"] == "estimated from Chartink" and row["net"] > 0

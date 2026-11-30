@@ -65,6 +65,19 @@ class Engine:
             self.books["long"] = Book("long", "BUY", cfg.long_max_open, cfg.long_max_per_day,
                                       cfg.long_confirm_alerts, cfg.long_second_only_after_win)
 
+    def last_alert_price(self, book, symbol, before=None):
+        """The most recent Chartink trigger price of a stock in this book's alerts (optionally before a time)."""
+        for a in self.store.recent_alerts(200):
+            if a["book"] != book or (before and a["received_at"] > before):
+                continue
+            try:
+                for sym, px in self.parse_alert(json.loads(a["payload"])):
+                    if sym == symbol and px:
+                        return px
+            except (ValueError, AttributeError):
+                pass
+        return None
+
     @staticmethod
     def now():
         return now_ist()
@@ -361,6 +374,8 @@ class Engine:
                 price = self.broker.ltp(symbol)
             except Exception:
                 price = None
+        if not price:  # no live price either: the stock's latest Chartink price
+            price = self.last_alert_price(trade.get("book") or "main", symbol)
         self._close(trade, reason, price)
         return True
 

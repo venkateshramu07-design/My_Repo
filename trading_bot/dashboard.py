@@ -40,9 +40,13 @@ def phase(cfg, now):
     return "closed", "Market closed for the day"
 
 
-def _trade_row(t, live=None, source=""):
+def _trade_row(t, live=None, source="", engine=None):
     side = t["side"]
     exit_price = t.get("exit_price")
+    if t["status"] == "CLOSED" and not exit_price and engine is not None:
+        # no exit price was recorded: estimate it from the stock's last Chartink price before the exit
+        exit_price = engine.last_alert_price(t.get("book") or "main", t["symbol"], t.get("exit_time"))
+        source = "estimated from Chartink" if exit_price else "exit price unknown"
     price = exit_price if t["status"] == "CLOSED" else live
     g = gross(side, t.get("entry_price"), price, t.get("qty"))
     c = charges(side, t.get("entry_price"), price, t.get("qty")) if price else 0.0
@@ -51,7 +55,7 @@ def _trade_row(t, live=None, source=""):
         entry_time=(t.get("entry_time") or "")[11:16], exit_time=(t.get("exit_time") or "")[11:16],
         entry_price=t.get("entry_price"), exit_price=exit_price, live_price=live,
         stop=t.get("sl_price"), last_signal=(t.get("last_signal_at") or "")[11:16],
-        price_source=source if t["status"] != "CLOSED" else "",
+        price_source=source,
         move_pct=round(((price - t["entry_price"]) / t["entry_price"] * 100) * (-1 if side == "SELL" else 1), 2)
         if price and t.get("entry_price") else None,
         status=t["status"], reason=t.get("exit_reason") or t.get("note") or "",
@@ -89,17 +93,18 @@ def build(engine, store, cfg):
                 live, source = px[0], f"Chartink {px[1]}"
         open_rows.append(_trade_row(t, live, source))
 
-    todays = [_trade_row(t) for t in store.trades_on(today) if t["status"] == "CLOSED"]
+    todays = [_trade_row(t, engine=engine) for t in store.trades_on(today) if t["status"] == "CLOSED"]
     failed = [dict(symbol=t["symbol"], time=(t.get("entry_time") or "")[11:16], note=t.get("note") or "")
               for t in store.trades_on(today) if t["status"] == "FAILED"]
 
     realized = sum(r["net"] or 0 for r in todays)
     unrealized = sum(r["net"] or 0 for r in open_rows if r["net"] is not None)
     wins = sum(1 for r in todays if (r["net"] or 0) > 0)
+    losses = sum(1 for r in todays if r["net"] is not None and r["net"] <= 0)
 
     history = []
     for day, trades in sorted(store.daily_closed(30).items()):
-        rows = [_trade_row(t) for t in trades]
+        rows = [_trade_row(t, engine=engine) for t in trades]
         history.append(dict(day=day, net=round(sum(r["net"] or 0 for r in rows), 2), trades=len(rows),
                             wins=sum(1 for r in rows if (r["net"] or 0) > 0)))
     cum = 0.0
@@ -124,7 +129,7 @@ def build(engine, store, cfg):
         margin_per_trade=cfg.margin_per_trade, leverage=cfg.leverage,
         today=dict(realized=round(realized, 2), unrealized=round(unrealized, 2),
                    total=round(realized + unrealized, 2), closed=len(todays), wins=wins,
-                   losses=len(todays) - wins, open=len(open_rows), margin_in_use=round(margin_in_use, 2)),
+                   losses=losses, open=len(open_rows), margin_in_use=round(margin_in_use, 2)),
         open_trades=open_rows, closed_today=todays, failed_today=failed, history=history, alerts=alerts,
         rules=dict(
             window=f"{cfg.entry_start:%H:%M}–{cfg.entry_end:%H:%M}", square_off=f"{cfg.square_off_time:%H:%M}",
