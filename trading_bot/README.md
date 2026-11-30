@@ -112,6 +112,10 @@ Then run `sudo systemctl enable --now tradebot`. Logs: `journalctl -u tradebot -
 2. `DRY_RUN=false` with a small `MARGIN_PER_TRADE` (e.g. 1000). Confirm in the Groww app that the short sell, the buy-back and the margin blocked look right.
 3. Then set `MARGIN_PER_TRADE` to your real amount.
 
+**Margin check (live mode):** before each entry the bot asks Groww how much intraday margin is free. If it's less than the trade needs (price × qty ÷ leverage), the trade is skipped with a message, and it doesn't count toward the day's trades. If Groww doesn't answer, the order is placed anyway.
+
+**Your Groww account on the dashboard:** the "Your Groww account today" section reads your real orders, positions, realised P&L and free margin straight from Groww, once a minute. In live mode, compare it with the bot's trades. In paper mode it only shows orders you placed yourself.
+
 If an exit order fails, the bot keeps retrying every 5 seconds and sends you an URGENT message once. If the server is down, Groww's own intraday auto square-off is the last backstop.
 
 ## Record-only alerts (for testing a 5-minute alert)

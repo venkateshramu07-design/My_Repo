@@ -1,6 +1,62 @@
 """Numbers for the dashboard page: P&L after charges, open trades, history and recent alerts."""
 import json
+import time as _time
 from datetime import datetime, time
+
+_groww_cache = {"at": -1e9, "data": None}
+GROWW_REFRESH_SECONDS = 60
+
+
+def _groww(engine):
+    """The broker that talks to Groww: the live broker, or the paper broker's price source."""
+    b = engine.broker
+    return b if hasattr(b, "orders_today") else getattr(b, "data", None)
+
+
+def _f(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def groww_account(engine, bot_symbols):
+    """Today's orders and positions straight from your Groww account (refreshed at most once a minute)."""
+    g = _groww(engine)
+    if g is None:
+        return dict(available=False, note="Groww keys aren't set, so your account can't be read.")
+    if _time.monotonic() - _groww_cache["at"] < GROWW_REFRESH_SECONDS and _groww_cache["data"]:
+        return _groww_cache["data"]
+    try:
+        orders = []
+        for o in g.orders_today():
+            t = str(o.get("exchange_time") or o.get("created_at") or "")
+            orders.append(dict(
+                time=t[11:16] if len(t) >= 16 else t, symbol=o.get("trading_symbol") or "",
+                side=o.get("transaction_type") or "", qty=o.get("quantity"), filled=o.get("filled_quantity"),
+                avg_price=_f(o.get("average_fill_price")), status=o.get("order_status") or "",
+                type=o.get("order_type") or "", product=o.get("product") or "",
+                bot=(o.get("trading_symbol") or "") in bot_symbols))
+        orders.sort(key=lambda o: o["time"], reverse=True)
+        positions, total = [], 0.0
+        for p in g.positions_today():
+            pnl = _f(p.get("realised_pnl")) or 0.0
+            total += pnl
+            positions.append(dict(
+                symbol=p.get("trading_symbol") or "", product=p.get("product") or "", net_qty=p.get("quantity"),
+                bought=p.get("credit_quantity"), buy_avg=_f(p.get("credit_price")),
+                sold=p.get("debit_quantity"), sell_avg=_f(p.get("debit_price")),
+                realised=round(pnl, 2), bot=(p.get("trading_symbol") or "") in bot_symbols))
+        try:
+            margin = g.available_margin()
+        except Exception:
+            margin = None
+        data = dict(available=True, orders=orders, positions=positions, realised_total=round(total, 2),
+                    margin_free=margin, fetched_at=engine.now().strftime("%H:%M:%S"))
+    except Exception as e:
+        data = dict(available=False, note=f"Couldn't read your Groww account: {str(e)[:120]}")
+    _groww_cache.update(at=_time.monotonic(), data=data)
+    return data
 
 
 def charges(side, entry, exit_price, qty):
@@ -130,6 +186,7 @@ def build(engine, store, cfg):
         today=dict(realized=round(realized, 2), unrealized=round(unrealized, 2),
                    total=round(realized + unrealized, 2), closed=len(todays), wins=wins,
                    losses=losses, open=len(open_rows), margin_in_use=round(margin_in_use, 2)),
+        groww=groww_account(engine, {t["symbol"] for t in store.trades_on(today)}),
         open_trades=open_rows, closed_today=todays, failed_today=failed, history=history, alerts=alerts,
         rules=dict(
             window=f"{cfg.entry_start:%H:%M}–{cfg.entry_end:%H:%M}", square_off=f"{cfg.square_off_time:%H:%M}",

@@ -69,6 +69,26 @@ class GrowwBroker:
         value = data.get(key) if isinstance(data, dict) else None
         return float(value) if value else None
 
+    def available_margin(self):
+        """Margin free for intraday (MIS) equity trades, in rupees, or None if Groww doesn't say."""
+        m = self.client().get_available_margin_details(timeout=5) or {}
+        v = (m.get("equity_margin_details") or {}).get("mis_balance_available")
+        return float(v) if v is not None else None
+
+    def orders_today(self):
+        """Today's cash-segment orders in your Groww account."""
+        g, out = self.client(), []
+        for page in range(10):
+            batch = (g.get_order_list(page=page, page_size=25, segment=g.SEGMENT_CASH, timeout=10) or {}).get("order_list") or []
+            out += batch
+            if len(batch) < 25:
+                break
+        return out
+
+    def positions_today(self):
+        g = self.client()
+        return (g.get_positions_for_user(segment=g.SEGMENT_CASH, timeout=10) or {}).get("positions") or []
+
     def day_change_pct(self, symbol):
         """% change from yesterday's close to now, or None if it can't be read."""
         g = self.client()
@@ -203,6 +223,9 @@ class PaperBroker:
             except Exception as e:
                 log.warning("[PAPER] quote failed for %s: %s", symbol, e)
         return None
+
+    def available_margin(self):
+        return None  # paper trades use no real margin, so the check is skipped
 
     def market_order(self, symbol, side, qty, ref):
         oid = f"PAPER-{len(self.orders) + 1}"

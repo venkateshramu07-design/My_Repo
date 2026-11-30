@@ -301,6 +301,15 @@ class Engine:
         qty = self.quantity(price)
         if qty < 1:
             return f"no entry: margin too small for 1 share of {symbol} @ {price}"
+        need = price * qty / self.cfg.leverage
+        try:
+            free = self.broker.available_margin()
+        except Exception as e:  # can't read it: let Groww decide
+            log.warning("Margin check failed (%s); placing the order anyway", e)
+            free = None
+        if free is not None and free < need:
+            self.notify(f"SKIPPED {symbol}: not enough margin in Groww (needs ~₹{need:,.0f}, free ₹{free:,.0f})")
+            return f"no entry: not enough margin for {symbol} (needs ~₹{need:,.0f}, free ₹{free:,.0f})"
         try:
             order_id = self.broker.market_order(symbol, side, qty, uuid.uuid4().hex[:12])
             filled, avg = self.broker.wait_for_fill(order_id)

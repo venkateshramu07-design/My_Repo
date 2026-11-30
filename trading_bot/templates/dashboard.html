@@ -138,6 +138,19 @@
     <div id="failed" class="muted" style="margin-top:8px;font-size:12px"></div>
   </div>
 
+  <div class="card section">
+    <h2>Your Groww account today</h2>
+    <div class="muted" id="gwNote" style="font-size:12px;margin-bottom:8px"></div>
+    <div class="grid kpis" id="gwKpis" style="margin-bottom:10px"></div>
+    <div class="scroll"><table class="cards">
+      <thead><tr><th>Time</th><th>Stock</th><th>Side</th><th class="num">Filled</th><th class="num">Avg price</th><th>Type</th><th>Status</th></tr></thead>
+      <tbody id="gwOrders"></tbody>
+    </table></div>
+    <details style="margin-top:6px"><summary>Positions (realised P&amp;L per stock)</summary>
+      <div class="scroll"><table><thead><tr><th>Stock</th><th class="num">Bought</th><th class="num">Sold</th><th class="num">Net qty</th><th class="num">Realised</th></tr></thead><tbody id="gwPos"></tbody></table></div>
+    </details>
+  </div>
+
   <div class="grid two section">
     <div class="card">
       <h2>Daily P&amp;L: last 30 trading days</h2>
@@ -227,6 +240,7 @@
       <td class="num">${h.wins}</td><td class="num">${signed(h.net)}</td><td class="num">${signed(h.cumulative)}</td></tr>`).join("")
       || `<tr><td colspan="5" class="empty">No history yet</td></tr>`;
     drawChart(d.history);
+    renderGroww(d.groww || {}, d.dry_run);
 
     $("feed").innerHTML = d.alerts.length ? d.alerts.map(a => `<div class="alert">
       <div class="top">${sideTag(a.book === "long" ? "BUY" : "SELL")}<span>${esc(a.day)} ${esc(a.time)}</span><span>${esc(a.scan)}</span></div>
@@ -240,6 +254,30 @@
     $("rules").innerHTML = `<dt>Entry window</dt><dd>${esc(r.window)}${r.fresh_only ? " · fresh signals only" : ""}</dd>${books}
       <dt>Exits</dt><dd>Signal stops · ${r.stop_loss_pct}% stop-loss · close all at ${esc(r.square_off)}</dd>
       <dt>Size</dt><dd>${inr(d.margin_per_trade)} margin × ${d.leverage} per trade</dd>`;
+  }
+
+  function renderGroww(g, paper) {
+    const botTag = (b) => b ? ' <span class="badge" style="padding:1px 6px;font-size:10px">BOT</span>' : "";
+    if (!g.available) {
+      $("gwNote").textContent = g.note || "Not available.";
+      $("gwKpis").innerHTML = ""; $("gwOrders").innerHTML = ""; $("gwPos").innerHTML = ""; return;
+    }
+    $("gwNote").textContent = (paper ? "Paper mode: the bot's trades are NOT sent to Groww, so these are only orders you placed yourself. " : "Straight from Groww: compare with the bot's trades above. ")
+      + `Read at ${g.fetched_at}, refreshed once a minute. Groww's realised P&L is before charges.`;
+    $("gwKpis").innerHTML = `
+      <div class="card kpi"><div class="label">Realised P&amp;L (Groww, before charges)</div><div class="value">${signed(g.realised_total)}</div></div>
+      <div class="card kpi"><div class="label">Intraday margin free</div><div class="value">${g.margin_free == null ? "–" : inr(g.margin_free)}</div></div>
+      <div class="card kpi"><div class="label">Orders today</div><div class="value">${g.orders.length}</div><div class="sub">${g.orders.filter(o => o.bot).length} in stocks the bot traded</div></div>`;
+    $("gwOrders").innerHTML = g.orders.length ? g.orders.map(o => `<tr>
+      <td data-l="Time">${esc(o.time)}</td><td class="head" colspan="1"><b>${esc(o.symbol)}</b>${botTag(o.bot)}</td>
+      <td data-l="Side">${esc(o.side)}</td><td class="num" data-l="Filled">${o.filled ?? "–"} / ${o.qty ?? "–"}</td>
+      <td class="num" data-l="Avg price">${price(o.avg_price)}</td><td data-l="Type">${esc(o.type)} ${esc(o.product)}</td>
+      <td data-l="Status">${esc(o.status)}</td></tr>`).join("")
+      : `<tr><td colspan="7" class="empty">No orders in your Groww account today</td></tr>`;
+    $("gwPos").innerHTML = g.positions.length ? g.positions.map(p => `<tr><td><b>${esc(p.symbol)}</b>${botTag(p.bot)}</td>
+      <td class="num">${p.bought ?? 0} @ ${price(p.buy_avg)}</td><td class="num">${p.sold ?? 0} @ ${price(p.sell_avg)}</td>
+      <td class="num">${p.net_qty ?? 0}</td><td class="num">${signed(p.realised)}</td></tr>`).join("")
+      : `<tr><td colspan="5" class="empty">No positions today</td></tr>`;
   }
 
   function drawChart(h) {

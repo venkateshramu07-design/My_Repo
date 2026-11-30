@@ -669,3 +669,49 @@ def test_dashboard_estimates_missing_exit_price(bot):
                            exit_reason="signal no longer true")  # an old record with no exit price
     row = bot.client.get(f"/api/dashboard/{SECRET}").get_json()["closed_today"][0]
     assert row["exit_price"] == 990 and row["price_source"] == "estimated from Chartink" and row["net"] > 0
+
+
+def test_skips_entry_when_groww_margin_is_short(bot):
+    bot.broker.available_margin = lambda: 5000.0  # needs ~₹20,000 for 100 x ₹1000 at 5x
+    bot.at("11:05")
+    res = bot.alert("ADANIGREEN", "1000")
+    assert res.startswith("no entry: not enough margin for ADANIGREEN") and bot.broker.orders == []
+    assert bot.store.count_trades(DAY) == 0  # a skip doesn't use up a trade of the day
+    bot.broker.available_margin = lambda: 50000.0
+    bot.at("11:20")
+    assert bot.alert("INFY", "1000") == "entered SELL INFY x100"
+
+
+def test_margin_check_failure_still_trades(bot):
+    def boom():
+        raise RuntimeError("timeout")
+    bot.broker.available_margin = boom
+    bot.at("11:05")
+    assert bot.alert("ADANIGREEN", "1000") == "entered SELL ADANIGREEN x100"
+
+
+def test_dashboard_shows_groww_account(bot):
+    import dashboard
+    dashboard._groww_cache.update(at=-1e9, data=None)
+
+    class Data:
+        def ltp(self, s): return None
+        def available_margin(self): return 164427.0
+        def orders_today(self):
+            return [dict(trading_symbol="ADANIGREEN", transaction_type="SELL", quantity=100, filled_quantity=100,
+                         average_fill_price=1000.5, order_status="EXECUTED", order_type="MARKET", product="MIS",
+                         exchange_time="2026-11-27T11:05:02"),
+                    dict(trading_symbol="SBIN", transaction_type="BUY", quantity=10, filled_quantity=10,
+                         average_fill_price=800, order_status="EXECUTED", order_type="LIMIT", product="CNC",
+                         created_at="2026-11-27T10:00:00")]
+        def positions_today(self):
+            return [dict(trading_symbol="ADANIGREEN", quantity=0, credit_quantity=100, credit_price=995,
+                         debit_quantity=100, debit_price=1000.5, realised_pnl=550, product="MIS")]
+    bot.broker.data = Data()
+    bot.at("11:05")
+    bot.alert("ADANIGREEN", "1000")
+    g = bot.client.get(f"/api/dashboard/{SECRET}").get_json()["groww"]
+    assert g["available"] and g["margin_free"] == 164427 and g["realised_total"] == 550
+    assert [o["symbol"] for o in g["orders"]] == ["ADANIGREEN", "SBIN"] and g["orders"][0]["bot"] is True
+    assert g["orders"][1]["bot"] is False and g["positions"][0]["realised"] == 550
+    dashboard._groww_cache.update(at=-1e9, data=None)
