@@ -40,7 +40,7 @@ def phase(cfg, now):
     return "closed", "Market closed for the day"
 
 
-def _trade_row(t, live=None):
+def _trade_row(t, live=None, source=""):
     side = t["side"]
     exit_price = t.get("exit_price")
     price = exit_price if t["status"] == "CLOSED" else live
@@ -51,6 +51,9 @@ def _trade_row(t, live=None):
         entry_time=(t.get("entry_time") or "")[11:16], exit_time=(t.get("exit_time") or "")[11:16],
         entry_price=t.get("entry_price"), exit_price=exit_price, live_price=live,
         stop=t.get("sl_price"), last_signal=(t.get("last_signal_at") or "")[11:16],
+        price_source=source if t["status"] != "CLOSED" else "",
+        move_pct=round(((price - t["entry_price"]) / t["entry_price"] * 100) * (-1 if side == "SELL" else 1), 2)
+        if price and t.get("entry_price") else None,
         status=t["status"], reason=t.get("exit_reason") or t.get("note") or "",
         gross=round(g, 2), charges=round(c, 2), net=round(g - c, 2) if price else None,
         margin=round((t.get("entry_price") or 0) * (t.get("qty") or 0), 2),
@@ -62,14 +65,29 @@ def build(engine, store, cfg):
     today = now.date().isoformat()
     code, label = phase(cfg, now)
 
+    raw_alerts = store.recent_alerts(40)
+    alert_price = {}  # (book, symbol) -> latest Chartink price, newest alert first
+    for a in raw_alerts:
+        try:
+            for sym, px in engine.parse_alert(json.loads(a["payload"])):
+                if px:
+                    alert_price.setdefault((a["book"], sym), (px, a["received_at"][11:16]))
+        except (ValueError, AttributeError):
+            pass
+
     open_rows = []
     for t in store.active_trades():
-        live = None
+        live, source = None, ""
         try:
             live = engine.broker.ltp(t["symbol"])
+            source = "live" if live else ""
         except Exception:
             live = None
-        open_rows.append(_trade_row(t, live))
+        if not live:  # no Groww price: use the latest Chartink price for the stock
+            px = alert_price.get((t.get("book") or "main", t["symbol"]))
+            if px:
+                live, source = px[0], f"Chartink {px[1]}"
+        open_rows.append(_trade_row(t, live, source))
 
     todays = [_trade_row(t) for t in store.trades_on(today) if t["status"] == "CLOSED"]
     failed = [dict(symbol=t["symbol"], time=(t.get("entry_time") or "")[11:16], note=t.get("note") or "")
@@ -90,7 +108,7 @@ def build(engine, store, cfg):
         h["cumulative"] = round(cum, 2)
 
     alerts = []
-    for a in store.recent_alerts(40):
+    for a in raw_alerts:
         try:
             p = json.loads(a["payload"])
         except ValueError:

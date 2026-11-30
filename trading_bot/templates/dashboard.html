@@ -63,6 +63,7 @@
        letter-spacing: .3px; padding: 6px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
   td { padding: 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
   tr:last-child td { border-bottom: 0; }
+  td.pnl b { font-size: 16px; }
   td.num, th.num { text-align: right; }
   .scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .side { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 6px; color: #fff; }
@@ -115,15 +116,15 @@
 
   <div class="grid kpis">
     <div class="card kpi"><div class="label">Today's P&amp;L (after charges)</div><div class="value" id="kTotal">–</div><div class="sub" id="kTotalSub"></div></div>
+    <div class="card kpi"><div class="label">Open trades: running P&amp;L</div><div class="value" id="kOpen">–</div><div class="sub" id="kOpenSub"></div></div>
     <div class="card kpi"><div class="label">Closed trades today</div><div class="value" id="kClosed">–</div><div class="sub" id="kClosedSub"></div></div>
-    <div class="card kpi"><div class="label">Open trades</div><div class="value" id="kOpen">–</div><div class="sub" id="kOpenSub"></div></div>
     <div class="card kpi"><div class="label">All-time P&amp;L (logged days)</div><div class="value" id="kAll">–</div><div class="sub" id="kAllSub"></div></div>
   </div>
 
   <div class="card section">
     <h2>Open trades</h2>
     <div class="scroll"><table class="cards">
-      <thead><tr><th>Side</th><th>Stock</th><th class="num">Qty</th><th>In</th><th class="num">Entry</th><th class="num">Live</th><th class="num">Stop-loss</th><th class="num">P&amp;L now</th><th>Last signal</th></tr></thead>
+      <thead><tr><th>Side</th><th>Stock</th><th class="num">Qty</th><th>In</th><th class="num">Entry</th><th class="num">Price now</th><th class="num">Stop-loss</th><th class="num">Running P&amp;L</th><th>Last signal</th></tr></thead>
       <tbody id="openBody"></tbody>
     </table></div>
   </div>
@@ -159,7 +160,7 @@
     <h2>Active rules</h2>
     <dl id="rules"></dl>
   </div>
-  <p class="muted" style="font-size:12px">Auto-refreshes every 20 seconds. P&amp;L includes estimated Groww intraday charges; slippage isn't included. Live prices need Groww keys in <code>.env</code>.</p>
+  <p class="muted" style="font-size:12px">Refreshes every 5 seconds while a trade is open, otherwise every 20. P&amp;L includes estimated Groww intraday charges; slippage isn't included. Live prices need Groww keys in <code>.env</code>.</p>
 </div>
 
 <script>
@@ -200,16 +201,17 @@
     $("kTotalSub").textContent = `Booked ${t.realized >= 0 ? "+" : "−"}${inr(t.realized)} · Open ${t.unrealized >= 0 ? "+" : "−"}${inr(t.unrealized)}`;
     $("kClosed").textContent = t.closed;
     $("kClosedSub").textContent = t.closed ? `${t.wins} won · ${t.losses} lost` : "No closed trades yet";
-    $("kOpen").textContent = t.open;
-    $("kOpenSub").textContent = `Margin in use ~${inr(t.margin_in_use)} · ${inr(d.margin_per_trade)} per trade`;
+    $("kOpen").innerHTML = t.open ? signed(t.unrealized) : '<span class="muted">0 open</span>';
+    $("kOpenSub").textContent = t.open ? `${t.open} open · margin in use ~${inr(t.margin_in_use)}` : `${inr(d.margin_per_trade)} margin per trade`;
+    openCount = t.open;
     const all = d.history.length ? d.history[d.history.length - 1].cumulative : 0;
     $("kAll").innerHTML = signed(all);
     $("kAllSub").textContent = `${d.history.length} trading day(s) logged`;
 
     $("openBody").innerHTML = d.open_trades.length ? d.open_trades.map(r => `<tr>
       <td class="head" colspan="2">${sideTag(r.side)} <b>${esc(r.symbol)}</b></td><td class="num" data-l="Qty">${r.qty}</td><td data-l="Entered">${esc(r.entry_time)}</td>
-      <td class="num" data-l="Entry price">${price(r.entry_price)}</td><td class="num" data-l="Live price">${price(r.live_price)}</td><td class="num" data-l="Stop-loss">${price(r.stop)}</td>
-      <td class="num" data-l="P&amp;L now (after charges)">${signed(r.net)}</td><td data-l="Last signal">${esc(r.last_signal)}</td></tr>`).join("")
+      <td class="num" data-l="Entry price">${price(r.entry_price)}</td><td class="num" data-l="Price now">${price(r.live_price)}${r.price_source && r.price_source !== "live" ? `<div class="muted" style="font-size:11px">${esc(r.price_source)}</div>` : ""}</td><td class="num" data-l="Stop-loss">${price(r.stop)}</td>
+      <td class="num pnl" data-l="Running P&amp;L (after charges)">${r.net === null ? '<span class="muted">waiting for price</span>' : `<b>${signed(r.net)}</b><div class="muted" style="font-size:11px">${Math.abs(r.move_pct)}% ${r.move_pct >= 0 ? "in your favour" : "against you"}</div>`}</td><td data-l="Last signal">${esc(r.last_signal)}</td></tr>`).join("")
       : `<tr><td colspan="9" class="empty">No open trades</td></tr>`;
 
     $("closedBody").innerHTML = d.closed_today.length ? d.closed_today.map(r => `<tr>
@@ -286,7 +288,10 @@
       render(await res.json()); $("err").style.display = "none";
     } catch (e) { $("err").style.display = "block"; }
   }
-  load(); setInterval(load, 20000);
+  // every 5 s while a trade is open, every 20 s otherwise
+  let openCount = 0;
+  async function loop() { await load(); setTimeout(loop, openCount ? 5000 : 20000); }
+  loop();
 })();
 </script>
 </body>

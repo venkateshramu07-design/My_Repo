@@ -582,9 +582,13 @@ def test_dashboard_page_and_numbers(bot):
     assert d["open_trades"][0]["symbol"] == "ADANIGREEN" and d["open_trades"][0]["stop"] == 1020
     assert d["alerts"][0]["stocks"] == "ADANIGREEN" and d["alerts"][0]["result"].startswith("entered SELL")
 
+    row = d["open_trades"][0]  # no Groww price in tests: falls back to the latest Chartink price
+    assert row["live_price"] == 1000 and row["price_source"].startswith("Chartink") and row["net"] < 0
     bot.broker.ltp = lambda sym: 990.0  # live price, as Groww gives it when keys are set
     d = bot.client.get(f"/api/dashboard/{SECRET}").get_json()
-    assert d["open_trades"][0]["live_price"] == 990 and d["today"]["unrealized"] > 0
+    row = d["open_trades"][0]
+    assert row["live_price"] == 990 and row["price_source"] == "live" and row["move_pct"] == 1.0
+    assert d["today"]["unrealized"] == row["net"] > 0
 
     bot.at("11:20")
     bot.alert("INFY", "990")  # ADANIGREEN drops out -> closed at 990
