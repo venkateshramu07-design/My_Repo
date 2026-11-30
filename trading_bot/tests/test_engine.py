@@ -715,3 +715,29 @@ def test_dashboard_shows_groww_account(bot):
     assert [o["symbol"] for o in g["orders"]] == ["ADANIGREEN", "SBIN"] and g["orders"][0]["bot"] is True
     assert g["orders"][1]["bot"] is False and g["positions"][0]["realised"] == 550
     dashboard._groww_cache.update(at=-1e9, data=None)
+
+
+def test_dashboard_live_samples_and_stats(bot):
+    import dashboard
+    dashboard._samples.update(day=None, equity=[], spark={}, last=-1e9)
+    bot.broker.ltp = lambda s: 1000.0
+    bot.at("11:05")
+    bot.alert("ADANIGREEN", "1000")
+    for hhmm, price in (("11:06", 995.0), ("11:07", 990.0), ("11:08", 1004.0)):
+        bot.broker.ltp = lambda s, p=price: p
+        bot.at(hhmm)
+        dashboard.sample(bot.app.engine, force=True)
+    d = bot.client.get(f"/api/dashboard/{SECRET}").get_json()
+    row = d["open_trades"][0]
+    assert [p["p"] for p in row["spark"]] == [1000.0, 995.0, 990.0, 1004.0]  # entry, then the samples
+    assert row["timeout_at"].startswith("2026-11-27T11:21") and row["risk_used_pct"] == 20.0  # 4 of the 20-rupee stop
+    vals = [p["v"] for p in d["equity"]]
+    assert vals[0] == 0 and vals[-1] == row["net"] and max(vals) > 0
+    bot.at("11:20")
+    bot.alert("INFY", "1000")  # ADANIGREEN drops out at 1004 -> a loss
+    d = bot.client.get(f"/api/dashboard/{SECRET}").get_json()
+    s = d["stats"]
+    assert s["trades"] == 1 and s["losses"] == 1 and s["max_drawdown"] < 0 and "Signal stopped" in s["by_reason"]
+    assert [e["kind"] for e in d["events"]][:3] == ["entry", "entry", "exit"] or {"entry", "exit"} <= {e["kind"] for e in d["events"]}
+    assert d["session"]["entry_end"] == "15:00" and d["session"]["last_alert"]["main"].startswith("2026-11-27T11:20")
+    dashboard._samples.update(day=None, equity=[], spark={}, last=-1e9)

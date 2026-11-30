@@ -142,6 +142,10 @@ def _timer_loop(engine):
             engine.tick()
         except Exception:
             log.exception("Timer error")
+        try:
+            dashboard.sample(engine)  # price history for the dashboard's live charts
+        except Exception:
+            log.exception("Dashboard sampling error")
         time.sleep(5)
 
 

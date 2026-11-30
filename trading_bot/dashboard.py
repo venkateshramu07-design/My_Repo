@@ -1,16 +1,37 @@
-"""Numbers for the dashboard page: P&L after charges, open trades, history and recent alerts."""
+"""Numbers for the dashboard: live P&L after charges, price history, session timing, performance stats."""
 import json
+import threading
 import time as _time
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
+
+MARKET_OPEN, MARKET_CLOSE = time(9, 15), time(15, 30)
+SAMPLE_SECONDS = 15          # how often the timer records prices for the charts
+GROWW_REFRESH_SECONDS = 60   # how often the Groww account section is re-read
 
 _groww_cache = {"at": -1e9, "data": None}
-GROWW_REFRESH_SECONDS = 60
+_samples = {"day": None, "equity": [], "spark": {}, "last": -1e9}
+_lock = threading.Lock()
 
 
-def _groww(engine):
-    """The broker that talks to Groww: the live broker, or the paper broker's price source."""
-    b = engine.broker
-    return b if hasattr(b, "orders_today") else getattr(b, "data", None)
+# ---------- money ----------
+def charges(side, entry, exit_price, qty):
+    """Approximate Groww intraday (MIS) charges for one round trip, in rupees."""
+    if not (entry and exit_price and qty):
+        return 0.0
+    buy, sell = (exit_price * qty, entry * qty) if side == "SELL" else (entry * qty, exit_price * qty)
+    brokerage = min(20, 0.001 * buy) + min(20, 0.001 * sell)
+    exchange = 0.0000297 * (buy + sell)
+    sebi = (buy + sell) * 1e-6
+    stt = 0.00025 * sell
+    stamp = 0.00003 * buy
+    gst = 0.18 * (brokerage + exchange + sebi)
+    return brokerage + exchange + sebi + stt + stamp + gst
+
+
+def gross(side, entry, price, qty):
+    if not (entry and price and qty):
+        return 0.0
+    return (entry - price) * qty if side == "SELL" else (price - entry) * qty
 
 
 def _f(v):
@@ -18,6 +39,162 @@ def _f(v):
         return float(v)
     except (TypeError, ValueError):
         return None
+
+
+def _hms(iso):
+    return (iso or "")[11:19]
+
+
+# ---------- session ----------
+def phase(cfg, now):
+    if now.weekday() >= 5:
+        return "closed", "Weekend: market closed"
+    t = now.time()
+    if t < MARKET_OPEN:
+        return "pre", "Pre-market: waiting for the open"
+    if t < cfg.entry_start:
+        return "open", f"Market open: entries start at {cfg.entry_start:%H:%M}"
+    if t < cfg.entry_end:
+        return "entry", f"Entry window open until {cfg.entry_end:%H:%M}"
+    if t < cfg.square_off_time:
+        return "manage", f"No new entries: managing open trades until {cfg.square_off_time:%H:%M}"
+    if t < MARKET_CLOSE:
+        return "closing", "Square-off done: market closing"
+    return "closed", "Market closed for the day"
+
+
+# ---------- prices ----------
+def _alert_prices(engine, raw_alerts):
+    """(book, symbol) -> (latest Chartink price, HH:MM) from the newest alerts."""
+    out = {}
+    for a in raw_alerts:
+        try:
+            for sym, px in engine.parse_alert(json.loads(a["payload"])):
+                if px:
+                    out.setdefault((a["book"], sym), (px, a["received_at"][11:16]))
+        except (ValueError, AttributeError, TypeError):
+            pass
+    return out
+
+
+def _price(engine, t, alert_price):
+    """Live Groww price for an open trade, else its latest Chartink price. Returns (price, source)."""
+    try:
+        live = engine.broker.ltp(t["symbol"])
+    except Exception:
+        live = None
+    if live:
+        return live, "live"
+    px = alert_price.get((t.get("book") or "main", t["symbol"]))
+    if px:
+        return px[0], f"Chartink {px[1]}"
+    return None, ""
+
+
+def _trade_row(t, live=None, source="", engine=None, cfg=None):
+    side = t["side"]
+    exit_price = t.get("exit_price")
+    if t["status"] == "CLOSED" and not exit_price and engine is not None:
+        # no exit price was recorded: estimate it from the stock's last Chartink price before the exit
+        exit_price = engine.last_alert_price(t.get("book") or "main", t["symbol"], t.get("exit_time"))
+        source = "estimated from Chartink" if exit_price else "exit price unknown"
+    price = exit_price if t["status"] == "CLOSED" else live
+    entry = t.get("entry_price")
+    g = gross(side, entry, price, t.get("qty"))
+    c = charges(side, entry, price, t.get("qty")) if price else 0.0
+    row = dict(
+        id=t["id"], book=t.get("book") or "main", side=side, symbol=t["symbol"], qty=t["qty"],
+        scan=t.get("scan_name") or "",
+        entry_time=_hms(t.get("entry_time"))[:5], exit_time=_hms(t.get("exit_time"))[:5],
+        entry_at=t.get("entry_time"), exit_at=t.get("exit_time"), last_signal_at=t.get("last_signal_at"),
+        entry_price=entry, exit_price=exit_price, live_price=live, price_source=source,
+        stop=t.get("sl_price"), last_signal=_hms(t.get("last_signal_at"))[:5],
+        status=t["status"], reason=t.get("exit_reason") or t.get("note") or "",
+        gross=round(g, 2), charges=round(c, 2), net=round(g - c, 2) if price else None,
+        move_pct=round((price - entry) / entry * 100 * (-1 if side == "SELL" else 1), 2) if price and entry else None,
+        margin=round((entry or 0) * (t.get("qty") or 0), 2),
+    )
+    if t.get("entry_time") and t.get("exit_time"):
+        try:
+            row["held_min"] = round((datetime.fromisoformat(t["exit_time"]) -
+                                     datetime.fromisoformat(t["entry_time"])).total_seconds() / 60)
+        except ValueError:
+            pass
+    if cfg is not None and t["status"] == "OPEN" and t.get("last_signal_at"):
+        try:
+            row["timeout_at"] = (datetime.fromisoformat(t["last_signal_at"]) +
+                                 timedelta(minutes=cfg.signal_timeout_minutes)).isoformat(timespec="seconds")
+        except ValueError:
+            pass
+    if row["stop"] and entry and price:  # share of the stop-loss distance already used (0 = at entry, 100 = stopped)
+        dist = abs(row["stop"] - entry)
+        adverse = (price - entry) if side == "SELL" else (entry - price)
+        row["risk_used_pct"] = round(max(0.0, adverse) / dist * 100, 1) if dist else None
+        row["to_stop_pct"] = round(abs(row["stop"] - price) / price * 100, 2)
+    return row
+
+
+# ---------- live sampling (called by the bot's 5-second timer) ----------
+def sample(engine, force=False):
+    """Record each open trade's price and today's total P&L, every SAMPLE_SECONDS, for the live charts."""
+    with _lock:
+        if not force and _time.monotonic() - _samples["last"] < SAMPLE_SECONDS:
+            return
+        _samples["last"] = _time.monotonic()
+    cfg, store = engine.cfg, engine.store
+    now = engine.now()
+    day = now.date().isoformat()
+    if now.weekday() >= 5 or not (MARKET_OPEN <= now.time() <= MARKET_CLOSE):
+        return
+    alerts = _alert_prices(engine, store.recent_alerts(60))
+    realized = sum(r["net"] or 0 for r in (_trade_row(t, engine=engine) for t in store.trades_on(day))
+                   if r["status"] == "CLOSED")
+    unreal, stamp = 0.0, now.strftime("%H:%M:%S")
+    with _lock:
+        if _samples["day"] != day:
+            _samples.update(day=day, equity=[], spark={})
+        for t in store.active_trades():
+            px, _ = _price(engine, t, alerts)
+            if px:
+                _samples["spark"].setdefault(t["id"], []).append((stamp, px))
+                del _samples["spark"][t["id"]][:-1600]
+                r = _trade_row(t, px)
+                unreal += r["net"] or 0
+        _samples["equity"].append((stamp, round(realized + unreal, 2)))
+        del _samples["equity"][:-1800]
+
+
+def _equity_curve(day, closed_rows, total_now, now):
+    """Today's P&L through the day: realized steps at each exit, plus live samples (which include open P&L)."""
+    with _lock:
+        samples = list(_samples["equity"]) if _samples["day"] == day else []
+    pts, cum = [("09:15:00", 0.0)], 0.0
+    first = samples[0][0] if samples else "99"
+    for r in sorted((r for r in closed_rows if r["exit_at"]), key=lambda r: r["exit_at"]):
+        t = _hms(r["exit_at"])
+        cum += r["net"] or 0
+        if t < first:
+            pts.append((t, round(cum, 2)))
+    pts += samples
+    t_now = now.strftime("%H:%M:%S")
+    if MARKET_OPEN <= now.time() <= MARKET_CLOSE and (not pts or pts[-1][0] < t_now):
+        pts.append((t_now, round(total_now, 2)))
+    # hold the previous value until the next change, so the line steps instead of sloping across gaps
+    secs = lambda t: int(t[:2]) * 3600 + int(t[3:5]) * 60 + int(t[6:8])
+    out = []
+    for t, v in pts:
+        if out and v != out[-1][1] and secs(t) - secs(out[-1][0]) > 90:
+            s = secs(t) - 1
+            out.append((f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}", out[-1][1]))
+        out.append((t, v))
+    return [dict(t=t, v=v) for t, v in out]
+
+
+# ---------- Groww account ----------
+def _groww(engine):
+    """The broker that talks to Groww: the live broker, or the paper broker's price source."""
+    b = engine.broker
+    return b if hasattr(b, "orders_today") else getattr(b, "data", None)
 
 
 def groww_account(engine, bot_symbols):
@@ -59,138 +236,156 @@ def groww_account(engine, bot_symbols):
     return data
 
 
-def charges(side, entry, exit_price, qty):
-    """Approximate Groww intraday (MIS) charges for one round trip, in rupees."""
-    if not (entry and exit_price and qty):
-        return 0.0
-    buy, sell = (exit_price * qty, entry * qty) if side == "SELL" else (entry * qty, exit_price * qty)
-    brokerage = min(20, 0.001 * buy) + min(20, 0.001 * sell)
-    exchange = 0.0000297 * (buy + sell)
-    sebi = (buy + sell) * 1e-6
-    stt = 0.00025 * sell
-    stamp = 0.00003 * buy
-    gst = 0.18 * (brokerage + exchange + sebi)
-    return brokerage + exchange + sebi + stt + stamp + gst
+# ---------- performance ----------
+REASONS = (("stop-loss", "Stop-loss"), ("square-off", "3:15 square-off"), ("no signal", "Signal timeout"),
+           ("no longer", "Signal stopped"), ("manual", "Manual"))
 
 
-def gross(side, entry, price, qty):
-    if not (entry and price and qty):
-        return 0.0
-    return (entry - price) * qty if side == "SELL" else (price - entry) * qty
+def _reason_group(reason):
+    r = (reason or "").lower()
+    return next((label for key, label in REASONS if key in r), "Other")
 
 
-def phase(cfg, now):
-    if now.weekday() >= 5:
-        return "closed", "Weekend: market closed"
-    t = now.time()
-    if t < time(9, 15):
-        return "pre", "Pre-market: waiting for the open"
-    if t < cfg.entry_start:
-        return "open", "Market open: entries start at 9:45"
-    if t < cfg.entry_end:
-        return "entry", f"Entry window open until {cfg.entry_end:%H:%M}"
-    if t < cfg.square_off_time:
-        return "manage", f"No new entries: managing open trades until {cfg.square_off_time:%H:%M}"
-    if t < time(15, 30):
-        return "closing", "Square-off done: market closing"
-    return "closed", "Market closed for the day"
+def stats(rows, days):
+    """Performance over closed trades (rows in exit order) and days ([{day, net}])."""
+    done = [r for r in rows if r["net"] is not None]
+    wins = [r["net"] for r in done if r["net"] > 0]
+    losses = [r["net"] for r in done if r["net"] <= 0]
+    eq = peak = mdd = 0.0
+    for r in done:
+        eq += r["net"]
+        peak = max(peak, eq)
+        mdd = min(mdd, eq - peak)
+    streak, kind = 0, None
+    for r in reversed(done):
+        k = r["net"] > 0
+        if kind is None or k == kind:
+            kind, streak = k, streak + 1
+        else:
+            break
 
+    def group(key):
+        out = {}
+        for r in done:
+            g = out.setdefault(key(r), dict(trades=0, wins=0, net=0.0))
+            g["trades"] += 1
+            g["wins"] += r["net"] > 0
+            g["net"] = round(g["net"] + r["net"], 2)
+        return out
 
-def _trade_row(t, live=None, source="", engine=None):
-    side = t["side"]
-    exit_price = t.get("exit_price")
-    if t["status"] == "CLOSED" and not exit_price and engine is not None:
-        # no exit price was recorded: estimate it from the stock's last Chartink price before the exit
-        exit_price = engine.last_alert_price(t.get("book") or "main", t["symbol"], t.get("exit_time"))
-        source = "estimated from Chartink" if exit_price else "exit price unknown"
-    price = exit_price if t["status"] == "CLOSED" else live
-    g = gross(side, t.get("entry_price"), price, t.get("qty"))
-    c = charges(side, t.get("entry_price"), price, t.get("qty")) if price else 0.0
+    held = [r["held_min"] for r in done if r.get("held_min") is not None]
     return dict(
-        id=t["id"], book=t.get("book") or "main", side=side, symbol=t["symbol"], qty=t["qty"],
-        entry_time=(t.get("entry_time") or "")[11:16], exit_time=(t.get("exit_time") or "")[11:16],
-        entry_price=t.get("entry_price"), exit_price=exit_price, live_price=live,
-        stop=t.get("sl_price"), last_signal=(t.get("last_signal_at") or "")[11:16],
-        price_source=source,
-        move_pct=round(((price - t["entry_price"]) / t["entry_price"] * 100) * (-1 if side == "SELL" else 1), 2)
-        if price and t.get("entry_price") else None,
-        status=t["status"], reason=t.get("exit_reason") or t.get("note") or "",
-        gross=round(g, 2), charges=round(c, 2), net=round(g - c, 2) if price else None,
-        margin=round((t.get("entry_price") or 0) * (t.get("qty") or 0), 2),
+        trades=len(done), wins=len(wins), losses=len(losses),
+        win_rate=round(len(wins) / len(done) * 100, 1) if done else None,
+        net=round(sum(r["net"] for r in done), 2), charges=round(sum(r["charges"] for r in done), 2),
+        avg_win=round(sum(wins) / len(wins), 2) if wins else None,
+        avg_loss=round(sum(losses) / len(losses), 2) if losses else None,
+        profit_factor=round(sum(wins) / -sum(losses), 2) if losses and sum(losses) < 0 else None,
+        expectancy=round(sum(r["net"] for r in done) / len(done), 2) if done else None,
+        max_drawdown=round(mdd, 2), best_trade=max((r["net"] for r in done), default=None),
+        worst_trade=min((r["net"] for r in done), default=None),
+        streak=dict(n=streak, kind="win" if kind else "loss") if done else None,
+        avg_hold_min=round(sum(held) / len(held)) if held else None,
+        days=len(days), green_days=sum(1 for d in days if d["net"] > 0),
+        best_day=max(days, key=lambda d: d["net"]) if days else None,
+        worst_day=min(days, key=lambda d: d["net"]) if days else None,
+        by_book={("Long" if k == "long" else "Short"): v for k, v in group(lambda r: r["book"]).items()},
+        by_reason=group(lambda r: _reason_group(r["reason"])),
     )
 
 
+# ---------- everything for the page ----------
 def build(engine, store, cfg):
     now = engine.now()
     today = now.date().isoformat()
     code, label = phase(cfg, now)
-
-    raw_alerts = store.recent_alerts(40)
-    alert_price = {}  # (book, symbol) -> latest Chartink price, newest alert first
-    for a in raw_alerts:
-        try:
-            for sym, px in engine.parse_alert(json.loads(a["payload"])):
-                if px:
-                    alert_price.setdefault((a["book"], sym), (px, a["received_at"][11:16]))
-        except (ValueError, AttributeError):
-            pass
+    raw_alerts = store.recent_alerts(60)
+    alert_price = _alert_prices(engine, raw_alerts)
 
     open_rows = []
     for t in store.active_trades():
-        live, source = None, ""
-        try:
-            live = engine.broker.ltp(t["symbol"])
-            source = "live" if live else ""
-        except Exception:
-            live = None
-        if not live:  # no Groww price: use the latest Chartink price for the stock
-            px = alert_price.get((t.get("book") or "main", t["symbol"]))
-            if px:
-                live, source = px[0], f"Chartink {px[1]}"
-        open_rows.append(_trade_row(t, live, source))
+        live, source = _price(engine, t, alert_price)
+        row = _trade_row(t, live, source, cfg=cfg)
+        with _lock:
+            pts = list(_samples["spark"].get(t["id"], [])) if _samples["day"] == today else []
+        row["spark"] = [dict(t=_hms(t["entry_time"]), p=t["entry_price"])] + [dict(t=a, p=b) for a, b in pts]
+        open_rows.append(row)
 
-    todays = [_trade_row(t, engine=engine) for t in store.trades_on(today) if t["status"] == "CLOSED"]
-    failed = [dict(symbol=t["symbol"], time=(t.get("entry_time") or "")[11:16], note=t.get("note") or "")
-              for t in store.trades_on(today) if t["status"] == "FAILED"]
+    trades_today = store.trades_on(today)
+    todays = [_trade_row(t, engine=engine) for t in trades_today if t["status"] == "CLOSED"]
+    failed = [dict(symbol=t["symbol"], time=_hms(t.get("entry_time"))[:5], note=t.get("note") or "")
+              for t in trades_today if t["status"] == "FAILED"]
 
     realized = sum(r["net"] or 0 for r in todays)
     unrealized = sum(r["net"] or 0 for r in open_rows if r["net"] is not None)
     wins = sum(1 for r in todays if (r["net"] or 0) > 0)
     losses = sum(1 for r in todays if r["net"] is not None and r["net"] <= 0)
 
-    history = []
-    for day, trades in sorted(store.daily_closed(30).items()):
+    # history and performance over every logged day
+    history, all_rows = [], []
+    for day, trades in sorted(store.daily_closed(365).items()):
         rows = [_trade_row(t, engine=engine) for t in trades]
+        all_rows += rows
         history.append(dict(day=day, net=round(sum(r["net"] or 0 for r in rows), 2), trades=len(rows),
                             wins=sum(1 for r in rows if (r["net"] or 0) > 0)))
     cum = 0.0
     for h in history:
         cum += h["net"]
         h["cumulative"] = round(cum, 2)
+    all_rows.sort(key=lambda r: r["exit_at"] or "")
 
-    alerts = []
+    # alerts feed and when each scan last spoke
+    alerts, last_alert = [], {}
     for a in raw_alerts:
         try:
             p = json.loads(a["payload"])
         except ValueError:
             p = {}
-        alerts.append(dict(time=a["received_at"][11:19], day=a["received_at"][:10], book=a["book"],
-                           scan=str(p.get("scan_name") or ""), stocks=str(p.get("stocks") or ""),
+        last_alert.setdefault(a["book"], a["received_at"])
+        alerts.append(dict(at=a["received_at"], time=a["received_at"][11:19], day=a["received_at"][:10],
+                           book=a["book"], scan=str(p.get("scan_name") or ""), stocks=str(p.get("stocks") or ""),
                            result=a.get("result") or ""))
 
+    # today's events, for the timeline and the pop-up notices
+    events = []
+    for t in trades_today:
+        if t["status"] == "FAILED":
+            events.append(dict(key=f"f{t['id']}", at=t["entry_time"], kind="failed", symbol=t["symbol"],
+                               side=t["side"], text=f"Entry failed: {t['symbol']}"))
+            continue
+        events.append(dict(key=f"e{t['id']}", at=t["entry_time"], kind="entry", symbol=t["symbol"], side=t["side"],
+                           price=t.get("entry_price"), qty=t["qty"]))
+    for r in todays:
+        events.append(dict(key=f"x{r['id']}", at=r["exit_at"], kind="exit", symbol=r["symbol"], side=r["side"],
+                           price=r["exit_price"], qty=r["qty"], net=r["net"], reason=r["reason"]))
+    events.sort(key=lambda e: e["at"] or "")
+
     margin_in_use = sum(r["margin"] for r in open_rows) / (cfg.leverage or 1)
+    capacity = sum(b.max_open for b in engine.books.values()) * cfg.margin_per_trade
+    sources = {r["price_source"] for r in open_rows}
+    feed = ("groww" if "live" in sources else "chartink" if sources - {""} else
+            "groww-ready" if _groww(engine) is not None else "none")
+
     return dict(
         now=now.isoformat(timespec="seconds"), phase=code, phase_label=label,
-        dry_run=cfg.dry_run, trading_enabled=cfg.trading_enabled,
+        dry_run=cfg.dry_run, trading_enabled=cfg.trading_enabled, price_feed=feed,
         margin_per_trade=cfg.margin_per_trade, leverage=cfg.leverage,
+        session=dict(open="09:15", close="15:30", entry_start=f"{cfg.entry_start:%H:%M}",
+                     entry_end=f"{cfg.entry_end:%H:%M}", square_off=f"{cfg.square_off_time:%H:%M}",
+                     alert_every_min=15, last_alert=last_alert),
         today=dict(realized=round(realized, 2), unrealized=round(unrealized, 2),
-                   total=round(realized + unrealized, 2), closed=len(todays), wins=wins,
-                   losses=losses, open=len(open_rows), margin_in_use=round(margin_in_use, 2)),
-        groww=groww_account(engine, {t["symbol"] for t in store.trades_on(today)}),
-        open_trades=open_rows, closed_today=todays, failed_today=failed, history=history, alerts=alerts,
+                   total=round(realized + unrealized, 2), closed=len(todays), wins=wins, losses=losses,
+                   open=len(open_rows), margin_in_use=round(margin_in_use, 2), capacity=capacity,
+                   entered=sum(1 for t in trades_today if t["status"] != "FAILED"),
+                   charges=round(sum(r["charges"] for r in todays), 2)),
+        equity=_equity_curve(today, todays, realized + unrealized, now),
+        open_trades=open_rows, closed_today=todays, failed_today=failed, events=events,
+        history=history[-30:], stats=stats(all_rows, history), alerts=alerts[:40],
+        groww=groww_account(engine, {t["symbol"] for t in trades_today}),
         rules=dict(
             window=f"{cfg.entry_start:%H:%M}–{cfg.entry_end:%H:%M}", square_off=f"{cfg.square_off_time:%H:%M}",
             stop_loss_pct=cfg.stop_loss_pct, fresh_only=cfg.fresh_signal_only,
+            timeout_min=cfg.signal_timeout_minutes,
             books={n: dict(side=b.side, max_open=b.max_open, max_per_day=b.max_per_day, confirm=b.confirm)
                    for n, b in engine.books.items()},
         ),
