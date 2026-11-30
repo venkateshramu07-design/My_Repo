@@ -779,6 +779,8 @@ def test_simulator_replays_logged_alerts(bot):
     assert [(t["symbol"], t["entry_time"]) for t in res["current"]["trades_list"]] == real
     assert res["every"]["peak_open"] >= 2 and res["every"]["trades"] > res["current"]["trades"]
     assert len(bot.store.trades_on(DAY)) == len(real)  # the simulation added nothing to the real bot's trades
+    decs = res["current"]["decisions"]
+    assert [d["time"] for d in decs] == ["11:00", "11:15", "11:30", "11:45", "12:00"] and decs[0]["result"].startswith("entered SELL AAA")
     assert bot.client.post(f"/api/simulate/{SECRET}", json={"start": "12:00", "stop": "11:00"}).status_code == 400
 
 

@@ -99,7 +99,7 @@ def run_variant(cfg, alerts, prices, clock, day):
     eng = Engine(cfg, SimBroker(cfg, data=prices), store, clock=lambda: clock[0], quiet=True)
     t = datetime.combine(day, time(9, 15), tzinfo=IST)
     end = datetime.combine(day, time(15, 20), tzinfo=IST)
-    i = 0
+    i, decisions = 0, []
     while t <= end:
         while i < len(alerts) and alerts[i][0] <= t:
             when, book, payload = alerts[i]
@@ -108,15 +108,19 @@ def run_variant(cfg, alerts, prices, clock, day):
                 continue
             clock[0] = when
             aid = store.log_alert(when.isoformat(timespec="seconds"), json.dumps(payload), book)
-            eng.handle_alert(payload, aid, book)
+            res = eng.handle_alert(payload, aid, book)
+            decisions.append(dict(time=when.strftime("%H:%M"), book=book, stocks=str(payload.get("stocks") or ""),
+                                  result=str(res)))
         clock[0] = t
         eng._last_stop_check.clear()  # check stops every simulated minute
         eng.tick()
         t += timedelta(minutes=1)
-    return [dashboard._trade_row(x) for x in store.trades_on(day.isoformat()) if x["status"] != "FAILED"]
+    rows = [dashboard._trade_row(x) for x in store.trades_on(day.isoformat()) if x["status"] != "FAILED"]
+    return rows, decisions
 
 
-def summarize(rows, cfg):
+def summarize(result, cfg):
+    rows, decisions = result
     done = [r for r in rows if r["net"] is not None]
     wins = sum(1 for r in done if r["net"] > 0)
     peak = 0
@@ -140,7 +144,7 @@ def summarize(rows, cfg):
         best=max((r["net"] for r in done), default=None), worst=min((r["net"] for r in done), default=None),
         peak_open=peak, margin_needed=peak * cfg.margin_per_trade,
         by_hour=dict(sorted(hours.items())), curve=curve,
-        trades_list=sorted(rows, key=lambda r: (r["entry_time"], r["symbol"])),
+        trades_list=sorted(rows, key=lambda r: (r["entry_time"], r["symbol"])), decisions=decisions,
     )
 
 

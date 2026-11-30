@@ -759,6 +759,9 @@
       ${v.trades_list.map(r => `<tr><td>${sideTag(r.side)}</td><td><b>${esc(r.symbol)}</b></td><td class="r num">${r.qty}</td><td class="num">${esc(r.entry_time)}</td><td class="num">${esc(r.exit_time) || "–"}</td>
         <td class="r num">${px(r.entry_price)}</td><td class="r num">${px(r.exit_price)}</td><td class="r num ${cls(r.move_pct)}">${pct(r.move_pct)}</td><td class="r num"><b>${money(r.net)}</b></td><td class="dim">${esc(r.reason)}</td></tr>`).join("")
         || `<tr><td colspan="10" class="empty">No trades</td></tr>`}</tbody></table></div>`;
+    const dec = (v) => `<div class="scroll"><table><thead><tr><th>Time</th><th>Scan</th><th>Stocks in alert</th><th>Decision</th></tr></thead><tbody>
+      ${v.decisions.map(d => `<tr><td class="num">${esc(d.time)}</td><td>${sideTag(d.book === "long" ? "BUY" : "SELL")}</td><td style="white-space:normal">${esc(d.stocks) || '<span class="muted">(empty)</span>'}</td>
+        <td class="dec ${/entered/.test(d.result) ? "entered" : ""}" style="white-space:normal">${esc(d.result)}</td></tr>`).join("") || `<tr><td colspan="4" class="empty">No alerts</td></tr>`}</tbody></table></div>`;
     $("simOut").innerHTML = `
       <div class="muted" style="font-size:12px">${esc(R.day)} · ${R.alerts.short} short-scan and ${R.alerts.long} long-scan alerts · ${inr(R.margin_per_trade)} margin a trade · Groww 1-minute prices · paper only</div>
       <div class="cmp">${card(A, "cur")}${card(B, "all")}</div>
@@ -773,7 +776,9 @@
             || `<tr><td class="muted">No trades</td></tr>`}</tbody></table></div>
       </div>
       <details class="trades"><summary>Every-signal trades (${B.trades})</summary>${tbl(B)}</details>
-      <details class="trades"><summary>Current-rules trades (${A.trades})</summary>${tbl(A)}</details>`;
+      <details class="trades"><summary>Current-rules trades (${A.trades})</summary>${tbl(A)}</details>
+      <details class="trades"><summary>Why each signal was or wasn't traded, current rules (${A.decisions.length} alerts)</summary>${dec(A)}</details>
+      <details class="trades"><summary>Why each signal was or wasn't traded, every signal (${B.decisions.length} alerts)</summary>${dec(B)}</details>`;
     simChart(A, B);
   }
   function simChart(A, B) {
