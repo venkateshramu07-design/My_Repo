@@ -212,15 +212,35 @@ class PaperBroker:
         s.update(status="EXECUTED", price=price)
         self.positions[s["symbol"]] += s["qty"] if s["side"] == "BUY" else -s["qty"]
 
+    def restore(self, open_trades):
+        """After a restart: rebuild the pretend positions and stop-loss orders of trades still open."""
+        for t in open_trades:
+            qty = t["qty"] if t["side"] == "BUY" else -t["qty"]
+            self.positions[t["symbol"]] = self.positions.get(t["symbol"], 0) + qty
+            if t.get("sl_order_id"):
+                self.stops[t["sl_order_id"]] = {"symbol": t["symbol"], "side": "BUY" if t["side"] == "SELL" else "SELL",
+                                                "qty": t["qty"], "trigger": t.get("sl_price"), "status": "OPEN"}
+
     def order_state(self, order_id):
         s = self.stops.get(order_id)
         if s:
+            if s["status"] == "OPEN" and self.data and s.get("trigger"):
+                # pretend Groww's stop-loss: it fills once the real price crosses the trigger
+                try:
+                    px = self.data.ltp(s["symbol"])
+                except Exception:
+                    px = None
+                if px and (px >= s["trigger"] if s["side"] == "BUY" else px <= s["trigger"]):
+                    self.trigger_stop(order_id, px)
             return s["status"], (s["qty"] if s["status"] == "EXECUTED" else 0), s.get("price", 0.0)
+        if str(order_id).startswith("PAPER-SL"):
+            return "OPEN", 0, 0.0  # a stop the paper broker doesn't know: never pretend it filled
         return "EXECUTED", 0, 0.0
 
     def cancel(self, order_id):
-        if self.stops[order_id]["status"] == "OPEN":
-            self.stops[order_id]["status"] = "CANCELLED"
+        s = self.stops.setdefault(order_id, {"symbol": "", "side": "", "qty": 0, "status": "OPEN"})
+        if s["status"] == "OPEN":
+            s["status"] = "CANCELLED"
 
     def wait_for_fill(self, order_id, seconds=15):
         o = next(o for o in self.orders if o["id"] == order_id)

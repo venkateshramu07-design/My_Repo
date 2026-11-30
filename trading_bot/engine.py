@@ -58,6 +58,8 @@ class Engine:
         self._warned_stop_fail = set()
         self._pending_exit = {}  # trade id -> reason, for exits that failed and must be retried
         self._last_stop_check = {}  # trade id -> monotonic seconds of the last stop-loss check
+        if hasattr(broker, "restore"):  # paper mode: rebuild pretend orders after a restart
+            broker.restore(store.active_trades())
         self.books = {"main": Book("main", cfg.side, cfg.max_open_trades, cfg.max_trades_per_day)}
         if cfg.long_enabled:
             self.books["long"] = Book("long", "BUY", cfg.long_max_open, cfg.long_max_per_day,

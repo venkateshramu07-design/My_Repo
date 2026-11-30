@@ -608,3 +608,39 @@ def test_dashboard_charges_match_groww_formula():
     expected = 40 + 0.0000297 * turnover + turnover * 1e-6 + 25 + 2.97 + 0.18 * (40 + 0.0000297 * turnover + turnover * 1e-6)
     assert abs(c - expected) < 0.01
     assert dashboard.gross("SELL", 1000, 990, 100) == 1000
+
+
+def test_paper_restart_keeps_open_trades(bot):
+    """A restart must not fake a stop-loss fill: the paper broker forgets its orders on restart."""
+    bot.at("11:05")
+    bot.alert("ADANIGREEN", "1000")
+    cfg = bot.app.engine.cfg
+    bot.broker = PaperBroker(cfg)  # a fresh process: empty memory, same database
+    bot.app = create_app(cfg, bot.broker, bot.store, start_timer=False, background=False)
+    bot.client = bot.app.test_client()
+    bot.at("11:10")
+    bot.tick()
+    assert bot.active and bot.active["symbol"] == "ADANIGREEN"
+    bot.at("11:20")
+    assert "holding ADANIGREEN" in bot.alert("ADANIGREEN")
+    bot.at("11:35")
+    bot.alert("INFY", "1000")  # signal stops -> normal exit with a buy-back
+    closed = bot.store.trades_on(DAY)[0]
+    assert closed["status"] == "CLOSED" and closed["exit_reason"] != "2% stop-loss"
+    assert ("BUY", "ADANIGREEN", 100) in bot.sides
+
+
+def test_paper_stop_fills_on_real_price(bot):
+    class Data:
+        px = 1000.0
+        def ltp(self, s): return self.px
+    bot.broker.data = Data()
+    bot.at("11:05")
+    bot.alert("ADANIGREEN", "1000")  # stop at 1020
+    bot.at("11:06"); bot.tick()
+    assert bot.active
+    bot.broker.data.px = 1021.0  # above the 1020 stop
+    bot.app.engine._last_stop_check.clear()
+    bot.at("11:07"); bot.tick()
+    t = bot.store.trades_on(DAY)[0]
+    assert t["status"] == "CLOSED" and t["exit_reason"] == "2% stop-loss" and t["exit_price"] == 1021.0
