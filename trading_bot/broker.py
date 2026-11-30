@@ -26,6 +26,7 @@ class GrowwBroker:
         self._client = None
         self._token_day = None
         self._lock = threading.Lock()
+        self._ltp_cache = {}
 
     # Groww access tokens expire every day (around 6 AM), so log in again each trading day.
     def client(self):
@@ -50,8 +51,18 @@ class GrowwBroker:
                 log.info("Logged in to Groww")
             return self._client
 
+    LTP_CACHE_SECONDS = 15  # Groww allows 5,000 live-data calls a day; the dashboard and stop checks share this
+
     def ltp(self, symbol):
-        """Latest traded price on the configured exchange, or None."""
+        """Latest traded price on the configured exchange, or None (cached for a few seconds)."""
+        hit = self._ltp_cache.get(symbol)
+        if hit and time.monotonic() - hit[0] < self.LTP_CACHE_SECONDS:
+            return hit[1]
+        price = self._fetch_ltp(symbol)
+        self._ltp_cache[symbol] = (time.monotonic(), price)
+        return price
+
+    def _fetch_ltp(self, symbol):
         g = self.client()
         key = f"{self.cfg.exchange}_{symbol}"
         data = g.get_ltp(exchange_trading_symbols=(key,), segment=g.SEGMENT_CASH, timeout=5)
