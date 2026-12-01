@@ -389,7 +389,8 @@ def build(engine, store, cfg):
             stop_loss_pct=cfg.stop_loss_pct, fresh_only=cfg.fresh_signal_only,
             timeout_min=cfg.signal_timeout_minutes, alert_interval=cfg.alert_interval_minutes,
             decision_start=f"{cfg.decision_start:%H:%M}" if cfg.decision_start else None,
-            books={n: dict(side=b.side, max_open=b.max_open, max_per_day=b.max_per_day, confirm=b.confirm)
+            books={n: dict(side=b.side, max_open=b.max_open, max_per_day=b.max_per_day, confirm=b.confirm,
+                           second_only_after_win=b.second_only_after_win)
                    for n, b in engine.books.items()},
         ),
     )

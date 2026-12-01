@@ -68,7 +68,8 @@ class Engine:
         self._last_stop_check = {}  # trade id -> monotonic seconds of the last stop-loss check
         if hasattr(broker, "restore"):  # paper mode: rebuild pretend orders after a restart
             broker.restore(store.active_trades())
-        self.books = {"main": Book("main", cfg.side, cfg.max_open_trades, cfg.max_trades_per_day)}
+        self.books = {"main": Book("main", cfg.side, cfg.max_open_trades, cfg.max_trades_per_day,
+                                   second_only_after_win=getattr(cfg, "second_only_after_win", False))}
         if cfg.long_enabled:
             self.books["long"] = Book("long", "BUY", cfg.long_max_open, cfg.long_max_per_day,
                                       cfg.long_confirm_alerts, cfg.long_second_only_after_win)
@@ -259,7 +260,7 @@ class Engine:
         if taken and B.second_only_after_win:
             last = self.store.last_closed(day, B.name)
             if not last or not self._won(last):
-                return f"previous {B.name} trade today did not close in profit"
+                return f"previous {'long' if B.name == 'long' else 'short'} trade today did not close in profit"
         return None
 
     @staticmethod

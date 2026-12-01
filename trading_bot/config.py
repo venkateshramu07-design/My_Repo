@@ -51,6 +51,7 @@ class Config:
     long_max_per_day: int = 1
     long_second_only_after_win: bool = True
     daily_loss_limit: float = 0.0   # ₹; 0 = off
+    second_only_after_win: bool = False  # short side: a further short today only if the previous one closed in profit
     alert_interval_minutes: float = 15   # how often Chartink sends the alert
     decision_start: object = None        # alerts before this time are ignored for fresh / in-a-row checks
 
@@ -90,6 +91,7 @@ class Config:
         )
         # how often Chartink sends alerts; the signal timeout defaults to one interval + 1 minute
         cfg.alert_interval_minutes = float(os.getenv("ALERT_INTERVAL_MINUTES", "15"))
+        cfg.second_only_after_win = _bool("SECOND_ONLY_AFTER_WIN", False)
         cfg.decision_start = _time("DECISION_START", "00:00") if os.getenv("DECISION_START", "").strip() else None
         if not cfg.signal_timeout_minutes:
             cfg.signal_timeout_minutes = cfg.alert_interval_minutes + 1

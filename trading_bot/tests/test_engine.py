@@ -896,3 +896,25 @@ def test_decision_start_ignores_earlier_alerts(monkeypatch):
     b.at("10:16")
     r = b.client.post(f"/webhook-long/{SECRET}", json={"stocks": "LLL", "trigger_prices": "50", "scan_name": "L"}).get_json()["result"]
     assert r == "entered BUY LLL x2000"      # 10:00, 10:08, 10:16 in a row; 9:52 doesn't count
+
+
+def test_short_second_only_after_win(monkeypatch):
+    b = Bot(monkeypatch, fresh_signal_only=True, max_open_trades=1, max_trades_per_day=2, second_only_after_win=True)
+    b.at("11:00"); b.alert("AAA", "100")
+    b.at("11:15"); r = b.alert("AAA,BBB", "100,100")
+    assert "fresh signal BBB was skipped" in r                     # one at a time
+    b.broker.ltp = lambda s: 101.0                                  # AAA closes at a loss
+    b.at("11:30"); r = b.alert("CCC", "100")
+    assert "exited AAA" in r and "previous short trade today did not close in profit" in r
+    assert [o["symbol"] for o in b.broker.orders if o["side"] == "SELL"] == ["AAA"]
+
+
+def test_short_second_after_a_win(monkeypatch):
+    b = Bot(monkeypatch, fresh_signal_only=True, max_open_trades=1, max_trades_per_day=2, second_only_after_win=True)
+    b.at("11:00"); b.alert("AAA", "100")
+    b.broker.ltp = lambda s: 99.0                                   # AAA closes in profit
+    b.at("11:15"); r = b.alert("CCC", "100")
+    assert "exited AAA" in r and "entered SELL CCC" in r
+    b.broker.ltp = lambda s: 98.0
+    b.at("11:30"); r = b.alert("DDD", "100")                       # 2 a day used
+    assert "entered SELL DDD" not in r

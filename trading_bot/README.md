@@ -101,6 +101,7 @@ Then run `sudo systemctl enable --now tradebot`. Logs: `journalctl -u tradebot -
 | `MAX_PRIOR_MOVE_PCT` | 0 | Skip a stock already down more than this % since yesterday's close (0 = off) |
 | `MAX_OPEN_TRADES` | 2 | Trades open at the same time |
 | `MAX_TRADES_PER_DAY` | 4 | Trades per day in total |
+| `SECOND_ONLY_AFTER_WIN` | false | Short side: a further short today only if the previous one closed in profit |
 | `STOP_LOSS_PCT` | 2 | Emergency stop-loss % against the entry price (0 = off) |
 | `SQUARE_OFF_TIME` | 15:15 | Forced exit |
 | `DAILY_LOSS_LIMIT` | 12% of `MARGIN_PER_TRADE` | ₹ loss for the day (booked + open, after charges) at which the bot closes everything and stops until tomorrow; 0 = off |
