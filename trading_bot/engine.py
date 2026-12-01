@@ -134,6 +134,9 @@ class Engine:
                 old = json.loads(raw)
             except ValueError:
                 continue
+            start = getattr(self.cfg, "decision_start", None)
+            if start and when.time() < start:
+                break  # alerts before DECISION_START don't count (older ones even less)
             old_scan = str(old.get("scan_name") or old.get("alert_name") or "")
             if scan and old_scan and old_scan != scan:
                 continue

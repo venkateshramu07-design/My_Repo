@@ -879,3 +879,20 @@ def test_interval_defaults_timeout(monkeypatch):
     monkeypatch.delenv("SIGNAL_TIMEOUT_MINUTES", raising=False)
     cfg = Config.from_env()
     assert cfg.alert_interval_minutes == 8 and cfg.signal_timeout_minutes == 9
+
+
+def test_decision_start_ignores_earlier_alerts(monkeypatch):
+    b = Bot(monkeypatch, fresh_signal_only=True, max_open_trades=2, alert_interval_minutes=8, signal_timeout_minutes=9,
+            entry_start=t("10:15"), entry_end=t("12:45"), decision_start=t("10:00"), long_enabled=True)
+    b.at("09:52"); b.alert("AAA", "100")
+    b.at("10:00"); b.alert("AAA", "100")      # fresh at 10:00 (9:52 ignored) but before the 10:15 window
+    b.at("10:08"); b.alert("AAA", "100")
+    b.at("10:16"); r = b.alert("AAA,BBB", "100,100")
+    assert "entered SELL BBB" in r and "entered SELL AAA" not in r   # AAA was already in the 10:08 alert
+    # long: 3 alerts in a row counted only from 10:00
+    for hhmm in ("09:44", "09:52", "10:00", "10:08"):
+        b.at(hhmm)
+        b.client.post(f"/webhook-long/{SECRET}", json={"stocks": "LLL", "trigger_prices": "50", "scan_name": "L"})
+    b.at("10:16")
+    r = b.client.post(f"/webhook-long/{SECRET}", json={"stocks": "LLL", "trigger_prices": "50", "scan_name": "L"}).get_json()["result"]
+    assert r == "entered BUY LLL x2000"      # 10:00, 10:08, 10:16 in a row; 9:52 doesn't count

@@ -52,6 +52,7 @@ class Config:
     long_second_only_after_win: bool = True
     daily_loss_limit: float = 0.0   # ₹; 0 = off
     alert_interval_minutes: float = 15   # how often Chartink sends the alert
+    decision_start: object = None        # alerts before this time are ignored for fresh / in-a-row checks
 
     @classmethod
     def from_env(cls):
@@ -89,6 +90,7 @@ class Config:
         )
         # how often Chartink sends alerts; the signal timeout defaults to one interval + 1 minute
         cfg.alert_interval_minutes = float(os.getenv("ALERT_INTERVAL_MINUTES", "15"))
+        cfg.decision_start = _time("DECISION_START", "00:00") if os.getenv("DECISION_START", "").strip() else None
         if not cfg.signal_timeout_minutes:
             cfg.signal_timeout_minutes = cfg.alert_interval_minutes + 1
         # default: 12% of the margin per trade (₹3,000 at ₹25,000); DAILY_LOSS_LIMIT=0 turns it off
