@@ -118,14 +118,16 @@ class Engine:
         return out
 
     def earlier_alerts(self, alert_id, book, scan, now, count):
-        """Stocks in this book's alerts 1, 2 ... `count` candles (15 min each) before now.
+        """Stocks in this book's alerts 1, 2 ... `count` alerts (ALERT_INTERVAL_MINUTES apart) before now.
 
         Chartink sends nothing when a scan run finds no stocks, so a candle with no alert
         counts as an empty set."""
         out = [set() for _ in range(count)]
         if alert_id is None:
             return out
-        step = timedelta(minutes=15)
+        interval = getattr(self.cfg, "alert_interval_minutes", 15) or 15
+        step = timedelta(minutes=interval)
+        tolerance = timedelta(minutes=interval) * 0.47  # alerts can arrive a little early or late
         for received_at, raw in self.store.alerts_before(alert_id, book, limit=40):
             try:
                 when = datetime.fromisoformat(received_at)
@@ -135,8 +137,8 @@ class Engine:
             old_scan = str(old.get("scan_name") or old.get("alert_name") or "")
             if scan and old_scan and old_scan != scan:
                 continue
-            k = round((now - when) / step)          # how many candles ago
-            if k < 1 or abs((now - when) - k * step) > timedelta(minutes=7):
+            k = round((now - when) / step)          # how many alerts ago
+            if k < 1 or abs((now - when) - k * step) > tolerance:
                 continue
             if k > count:
                 break

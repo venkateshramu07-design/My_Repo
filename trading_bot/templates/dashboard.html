@@ -597,9 +597,10 @@
     const r = D.rules;
     $("rules").innerHTML = `<dt>Mode</dt><dd>${D.dry_run ? "Paper: no real orders" : "Live: real orders on Groww"}</dd>
       <dt>Entry window</dt><dd>${esc(r.window)}${r.fresh_only ? " · fresh signals only" : ""}</dd>` +
-      Object.entries(r.books).map(([n, b]) => `<dt>${n === "long" ? "Long side" : "Short side"}</dt><dd>${b.side === "SELL" ? "Short sell" : "Buy"} · max ${b.max_open} open · ${b.max_per_day} a day · ${b.confirm > 1 ? `enters after ${b.confirm} alerts in a row (${(b.confirm - 1) * 15} min)` : "enters on the first fresh alert"}</dd>`).join("") +
+      Object.entries(r.books).map(([n, b]) => `<dt>${n === "long" ? "Long side" : "Short side"}</dt><dd>${b.side === "SELL" ? "Short sell" : "Buy"} · max ${b.max_open} open · ${b.max_per_day} a day · ${b.confirm > 1 ? `enters after ${b.confirm} alerts in a row (${(b.confirm - 1) * (r.alert_interval || 15)} min)` : "enters on the first fresh alert"}</dd>`).join("") +
       `<dt>Exit</dt><dd>When Chartink stops sending the stock · ${r.timeout_min}-min signal timeout · ${r.stop_loss_pct}% stop-loss · all closed at ${esc(r.square_off)}</dd>
       <dt>Daily loss limit</dt><dd>${D.loss_limit && D.loss_limit.limit ? `Stop for the day at −${inr(D.loss_limit.limit)} (booked + open, after charges): close everything, no new trades` : "Off"}</dd>
+      <dt>Chartink alerts</dt><dd>every ${r.alert_interval || 15} minutes</dd>
       <dt>Size</dt><dd>${inr(D.margin_per_trade)} margin × ${D.leverage} per trade</dd>`;
   }
 

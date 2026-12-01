@@ -372,7 +372,7 @@ def build(engine, store, cfg):
         margin_per_trade=cfg.margin_per_trade, leverage=cfg.leverage,
         session=dict(open="09:15", close="15:30", entry_start=f"{cfg.entry_start:%H:%M}",
                      entry_end=f"{cfg.entry_end:%H:%M}", square_off=f"{cfg.square_off_time:%H:%M}",
-                     alert_every_min=15, last_alert=last_alert),
+                     alert_every_min=cfg.alert_interval_minutes, last_alert=last_alert),
         today=dict(realized=round(realized, 2), unrealized=round(unrealized, 2),
                    total=round(realized + unrealized, 2), closed=len(todays), wins=wins, losses=losses,
                    open=len(open_rows), margin_in_use=round(margin_in_use, 2), capacity=capacity,
@@ -387,7 +387,7 @@ def build(engine, store, cfg):
         rules=dict(
             window=f"{cfg.entry_start:%H:%M}–{cfg.entry_end:%H:%M}", square_off=f"{cfg.square_off_time:%H:%M}",
             stop_loss_pct=cfg.stop_loss_pct, fresh_only=cfg.fresh_signal_only,
-            timeout_min=cfg.signal_timeout_minutes,
+            timeout_min=cfg.signal_timeout_minutes, alert_interval=cfg.alert_interval_minutes,
             books={n: dict(side=b.side, max_open=b.max_open, max_per_day=b.max_per_day, confirm=b.confirm)
                    for n, b in engine.books.items()},
         ),

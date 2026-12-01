@@ -51,6 +51,7 @@ class Config:
     long_max_per_day: int = 1
     long_second_only_after_win: bool = True
     daily_loss_limit: float = 0.0   # ₹; 0 = off
+    alert_interval_minutes: float = 15   # how often Chartink sends the alert
 
     @classmethod
     def from_env(cls):
@@ -71,7 +72,7 @@ class Config:
             entry_start=_time("ENTRY_START", "09:40"),
             entry_end=_time("ENTRY_END", "11:30"),
             square_off_time=_time("SQUARE_OFF_TIME", "15:15"),
-            signal_timeout_minutes=float(os.getenv("SIGNAL_TIMEOUT_MINUTES", "16")),
+            signal_timeout_minutes=float(os.getenv("SIGNAL_TIMEOUT_MINUTES", "0") or 0),
             max_trades_per_day=int(os.getenv("MAX_TRADES_PER_DAY", "4")),
             max_open_trades=int(os.getenv("MAX_OPEN_TRADES", "2")),
             stop_loss_pct=float(os.getenv("STOP_LOSS_PCT", "2")),
@@ -86,6 +87,10 @@ class Config:
             long_max_per_day=int(os.getenv("LONG_MAX_PER_DAY", "1")),
             long_second_only_after_win=_bool("LONG_SECOND_ONLY_AFTER_WIN", True),
         )
+        # how often Chartink sends alerts; the signal timeout defaults to one interval + 1 minute
+        cfg.alert_interval_minutes = float(os.getenv("ALERT_INTERVAL_MINUTES", "15"))
+        if not cfg.signal_timeout_minutes:
+            cfg.signal_timeout_minutes = cfg.alert_interval_minutes + 1
         # default: 12% of the margin per trade (₹3,000 at ₹25,000); DAILY_LOSS_LIMIT=0 turns it off
         raw = os.getenv("DAILY_LOSS_LIMIT", "").strip()
         cfg.daily_loss_limit = float(raw) if raw else round(0.12 * cfg.margin_per_trade, 2)
@@ -111,6 +116,8 @@ class Config:
             raise ValueError("LONG_CONFIRM_ALERTS, LONG_MAX_OPEN and LONG_MAX_PER_DAY must be at least 1")
         if self.daily_loss_limit < 0:
             raise ValueError("DAILY_LOSS_LIMIT can't be negative (0 turns it off)")
+        if self.alert_interval_minutes < 1:
+            raise ValueError("ALERT_INTERVAL_MINUTES must be at least 1")
         if self.signal_timeout_minutes <= 0:
             raise ValueError("SIGNAL_TIMEOUT_MINUTES must be positive")
         if not self.dry_run and not self.groww_api_key:

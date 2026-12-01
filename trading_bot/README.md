@@ -104,7 +104,8 @@ Then run `sudo systemctl enable --now tradebot`. Logs: `journalctl -u tradebot -
 | `STOP_LOSS_PCT` | 2 | Emergency stop-loss % against the entry price (0 = off) |
 | `SQUARE_OFF_TIME` | 15:15 | Forced exit |
 | `DAILY_LOSS_LIMIT` | 12% of `MARGIN_PER_TRADE` | ₹ loss for the day (booked + open, after charges) at which the bot closes everything and stops until tomorrow; 0 = off |
-| `SIGNAL_TIMEOUT_MINUTES` | 16 | Exit if the stock isn't re-sent within this time |
+| `ALERT_INTERVAL_MINUTES` | 15 | How often the Chartink alerts run. A fresh signal = not in the alert one interval earlier; the long side's alerts in a row are this far apart |
+| `SIGNAL_TIMEOUT_MINUTES` | interval + 1 | Exit if the stock isn't re-sent within this time (16 for 15-minute alerts, 9 for 8-minute) |
 | `TRADING_ENABLED` | true | false = log alerts only (kill switch) |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | – | Optional: a message on every entry, exit and error |
 

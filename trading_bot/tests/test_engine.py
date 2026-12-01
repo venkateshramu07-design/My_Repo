@@ -858,3 +858,24 @@ def test_day_report_text(bot):
     assert "11:20 [short] INFY -> exited ADANIGREEN" in txt
     assert bot.client.get("/api/report/wrong").status_code == 404
     assert bot.client.get(f"/api/report/{SECRET}?day=nope").status_code == 400
+
+
+def test_eight_minute_alerts(monkeypatch):
+    b = Bot(monkeypatch, fresh_signal_only=True, max_open_trades=2, alert_interval_minutes=8, signal_timeout_minutes=9)
+    b.at("11:00"); b.alert("AAA", "100")                 # fresh: entered
+    b.at("11:08"); r = b.alert("AAA,BBB", "100,100")      # AAA held; BBB fresh (not in the 11:00 alert)
+    assert "holding AAA" in r and "entered SELL BBB" in r
+    b.at("11:16"); r = b.alert("AAA,BBB,CCC", "100,100,100")
+    assert "fresh signal CCC was skipped" in r            # 2 already open; CCC was fresh vs 11:08
+    b.at("11:24"); r = b.alert("CCC,BBB", "100,100")      # AAA gone -> exit; CCC no longer fresh (in 11:16)
+    assert "exited AAA" in r and "entered SELL CCC" not in r
+    b.at("11:34"); b.tick()                                # 10 min since BBB was last sent > 9-min timeout
+    assert not any(t["symbol"] == "BBB" for t in b.store.active_trades())
+
+
+def test_interval_defaults_timeout(monkeypatch):
+    monkeypatch.setenv("WEBHOOK_SECRET", SECRET)
+    monkeypatch.setenv("ALERT_INTERVAL_MINUTES", "8")
+    monkeypatch.delenv("SIGNAL_TIMEOUT_MINUTES", raising=False)
+    cfg = Config.from_env()
+    assert cfg.alert_interval_minutes == 8 and cfg.signal_timeout_minutes == 9
