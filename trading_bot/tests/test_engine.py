@@ -843,3 +843,18 @@ def test_daily_loss_limit_default_is_12_percent_of_margin(monkeypatch):
     assert Config.from_env().daily_loss_limit == 3000
     monkeypatch.setenv("DAILY_LOSS_LIMIT", "0")
     assert Config.from_env().daily_loss_limit == 0
+
+
+def test_day_report_text(bot):
+    bot.at("11:05")
+    bot.alert("ADANIGREEN", "1000")
+    bot.at("11:20")
+    bot.alert("INFY", "990")
+    r = bot.client.get(f"/api/report/{SECRET}?day={DAY}")
+    txt = r.get_data(as_text=True)
+    assert r.status_code == 200 and txt.startswith(f"TRADE BOT DAY REPORT {DAY} (PAPER)")
+    assert "SHORT ADANIGREEN 100 | 11:05 > 11:20" in txt and "SHORT INFY" in txt
+    assert "11:05 [short] ADANIGREEN -> entered SELL ADANIGREEN x100" in txt
+    assert "11:20 [short] INFY -> exited ADANIGREEN" in txt
+    assert bot.client.get("/api/report/wrong").status_code == 404
+    assert bot.client.get(f"/api/report/{SECRET}?day=nope").status_code == 400

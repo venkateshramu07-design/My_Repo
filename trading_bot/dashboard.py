@@ -392,3 +392,54 @@ def build(engine, store, cfg):
                    for n, b in engine.books.items()},
         ),
     )
+
+
+# ---------- plain-text day report (the dashboard's Report button) ----------
+def report_text(engine, store, cfg, day=None):
+    """Everything about one day in a compact text block, to copy and paste into a chat."""
+    now = engine.now()
+    day = day or now.date().isoformat()
+    trades = store.trades_on(day)
+    rows = []
+    for t in trades:
+        if t["status"] == "OPEN":
+            live, src = _price(engine, t, _alert_prices(engine, store.recent_alerts(60)))
+            rows.append(_trade_row(t, live, src))
+        elif t["status"] == "CLOSED":
+            rows.append(_trade_row(t, engine=engine))
+    done = [r for r in rows if r["net"] is not None]
+    net = sum(r["net"] for r in done)
+    wins = sum(1 for r in done if r["net"] > 0)
+    books = ", ".join(f"{'long' if n == 'long' else 'short'}: max {b.max_open} open / {b.max_per_day} a day"
+                      + (f" / {b.confirm} alerts in a row" if b.confirm > 1 else "") for n, b in engine.books.items())
+    out = [f"TRADE BOT DAY REPORT {day} ({'PAPER' if cfg.dry_run else 'LIVE'}) - made {now:%H:%M} IST",
+           f"Rules: window {cfg.entry_start:%H:%M}-{cfg.entry_end:%H:%M}, fresh only={cfg.fresh_signal_only}, {books}, "
+           f"SL {cfg.stop_loss_pct:g}%, timeout {cfg.signal_timeout_minutes:g} min, square-off {cfg.square_off_time:%H:%M}, "
+           f"margin Rs{cfg.margin_per_trade:,.0f} x{cfg.leverage:g}, daily loss limit Rs{cfg.daily_loss_limit:,.0f}",
+           f"RESULT: {len(rows)} trades, {wins} won, {len(done) - wins} lost, net after charges Rs{net:+,.0f}",
+           "", "TRADES (side symbol qty | in > out | entry > exit/now | gross charges NET | reason | price source)"]
+    for r in sorted(rows, key=lambda r: r["entry_time"]):
+        net_s = "" if r["net"] is None else f"{r['net']:+.0f}"
+        now_px = (r["exit_price"] if r["status"] == "CLOSED" else r["live_price"]) or 0
+        out.append(f"{'SHORT' if r['side'] == 'SELL' else 'LONG'} {r['symbol']} {r['qty']} | {r['entry_time']} > "
+                   f"{r['exit_time'] or 'open'} | {r['entry_price'] or 0:.2f} > "
+                   f"{now_px:.2f} | {r['gross']:+.0f} {r['charges']:.0f} {net_s} | "
+                   f"{r['reason'] or r['status']} | {r['price_source'] or 'fill'}")
+    for t in trades:
+        if t["status"] == "FAILED":
+            out.append(f"FAILED {t['symbol']} {_hms(t['entry_time'])[:5]}: {t.get('note') or ''}")
+    out += ["", "ALERTS & DECISIONS (time [scan] stocks -> what the bot did)"]
+    for when, payload, book, result in store.alerts_with_results(day):
+        try:
+            p = json.loads(payload)
+        except ValueError:
+            p = {}
+        out.append(f"{when[11:16]} [{'long' if book == 'long' else 'short'}] {p.get('stocks') or '(empty)'} -> "
+                   f"{result or 'no result saved'}")
+    g = groww_account(engine, {t["symbol"] for t in trades}) if day == now.date().isoformat() else {}
+    if g.get("available"):
+        out += ["", f"GROWW ACCOUNT: free intraday margin Rs{g['margin_free'] or 0:,.0f}, realised Rs{g['realised_total']:+,.0f}, "
+                    f"{len(g['orders'])} orders today"]
+        for o in g["orders"]:
+            out.append(f"  {o['time']} {o['side']} {o['symbol']} {o['filled']}/{o['qty']} @ {o['avg_price'] or 0} {o['status']}")
+    return "\n".join(out) + "\n"

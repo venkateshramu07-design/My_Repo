@@ -79,6 +79,13 @@ class Store:
                 "SELECT received_at, payload, COALESCE(book,'main') FROM alerts WHERE received_at LIKE ? ORDER BY id",
                 (f"{day}%",))]
 
+    def alerts_with_results(self, day):
+        """One day's alerts with the bot's saved decision: [(received_at, payload_json, book, result)]."""
+        with self.lock:
+            return [tuple(r) for r in self.db.execute(
+                "SELECT received_at, payload, COALESCE(book,'main'), result FROM alerts WHERE received_at LIKE ? ORDER BY id",
+                (f"{day}%",))]
+
     def daily_closed(self, limit_days=30):
         """Closed trades of the most recent days that had trades: {day: [trade, ...]}."""
         with self.lock:

@@ -142,6 +142,19 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
         check_secret(secret)
         return jsonify(simulate_day.job_status())
 
+    @app.get("/api/report/<secret>")
+    def day_report(secret):
+        """The day as plain text (the dashboard's Report button). ?day=YYYY-MM-DD for another day."""
+        check_secret(secret)
+        day = request.args.get("day") or None
+        if day:
+            try:
+                datetime.strptime(day, "%Y-%m-%d")
+            except ValueError:
+                abort(400)
+        return Response(dashboard.report_text(engine, store, cfg, day), mimetype="text/plain; charset=utf-8",
+                        headers={"Cache-Control": "no-store"})
+
     @app.get("/health")
     def health():
         return "ok"
