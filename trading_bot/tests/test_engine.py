@@ -1039,3 +1039,58 @@ def test_min_quality_score_setting(monkeypatch):
     monkeypatch.setenv("MIN_QUALITY_SCORE", "9")
     with pytest.raises(ValueError):
         Config.from_env()
+
+
+class _LongMarket(_Market):
+    def __init__(self, day=27):
+        super().__init__(day)
+        from datetime import datetime as _d
+        st = lambda hh, mm: _d(2026, 11, day, hh, mm, tzinfo=IST)
+        self.c = {  # (start, open, high, low, close, volume)
+            "LLL": [(st(10, 30), 100, 100.3, 99.9, 100.2, 1000), (st(10, 45), 100.2, 100.6, 100.1, 100.5, 900)],
+            "MMM": [(st(10, 30), 100, 100.1, 99.8, 99.9, 500), (st(10, 45), 99.9, 100.0, 99.5, 99.6, 300)],
+        }
+        self.nifty = 0.3
+    def avg_volume(self, s, now): return 1000.0
+    def index_change(self, minutes, now): return 0.1
+
+
+def _long_bot(monkeypatch, **kw):
+    import quality
+    monkeypatch.setattr(quality, "_CAPS", {"LLL": "Largecap", "MMM": "Midcap"})
+    b = Bot(monkeypatch, long_enabled=True, long_confirm_alerts=3, long_max_open=1, long_max_per_day=1, **kw)
+    b.broker.data = _LongMarket()
+    return b
+
+
+def _long_alert(b, hhmm, stocks):
+    b.at(hhmm)
+    return b.client.post(f"/webhook-long/{SECRET}", json={"stocks": stocks, "trigger_prices": ",".join("100" for _ in stocks.split(",")),
+                                                           "scan_name": "L"}).get_json()["result"]
+
+
+def test_long_quality_filter_buys_the_strong_one(monkeypatch):
+    b = _long_bot(monkeypatch, min_quality_score_long=5)
+    _long_alert(b, "10:30", "MMM,LLL"); _long_alert(b, "10:45", "MMM,LLL")
+    r = _long_alert(b, "11:00", "MMM,LLL")                  # 3rd alert in a row for both
+    assert "quality: MMM 2/6 ✗✗✗✗✓✓, LLL 6/6 ✓✓✓✓✓✓" in r
+    assert "skipped (quality below 5): MMM 2/6 (failed: rose 0.2%+ in 30 min, within 0.4% of day's high, volume 0.7x+ normal, large cap)" in r
+    assert "entered BUY LLL" in r and not any(o["symbol"] == "MMM" for o in b.broker.orders)
+    assert [t["note"] for t in b.store.active_trades("long")] == ["quality 6/6 ✓✓✓✓✓✓"]
+
+
+def test_long_quality_off_shows_scores_and_keeps_list_order(monkeypatch):
+    b = _long_bot(monkeypatch)
+    _long_alert(b, "10:30", "MMM,LLL"); _long_alert(b, "10:45", "MMM,LLL")
+    r = _long_alert(b, "11:00", "MMM,LLL")
+    assert "quality: MMM 2/6" in r and "entered BUY MMM" in r
+
+
+def test_long_quality_unknown_data_counts_as_passed(monkeypatch):
+    import quality
+    b = _long_bot(monkeypatch, min_quality_score_long=5)
+    monkeypatch.setattr(quality, "_CAPS", {})               # market cap unknown -> "?"
+    m = b.broker.data; m.index_change = lambda minutes, now: None
+    _long_alert(b, "10:30", "LLL"); _long_alert(b, "10:45", "LLL")
+    r = _long_alert(b, "11:00", "LLL")
+    assert "LLL 6/6 ✓✓✓??✓" in r and "entered BUY LLL" in r

@@ -155,6 +155,11 @@ def sample(engine, force=False):
     day = now.date().isoformat()
     if now.weekday() >= 5 or not (MARKET_OPEN <= now.time() <= MARKET_CLOSE):
         return
+    try:  # keep a record of Nifty through the day (for the long quality check "Nifty rising last 30 min")
+        if hasattr(engine.broker, "index_day_change"):
+            engine.broker.index_day_change()
+    except Exception:
+        pass
     alerts = _alert_prices(engine, store.recent_alerts(60))
     realized = sum(r["net"] or 0 for r in (_trade_row(t, engine=engine) for t in store.trades_on(day))
                    if r["status"] == "CLOSED")
@@ -398,6 +403,7 @@ def build(engine, store, cfg):
             stop_loss_pct=cfg.stop_loss_pct, fresh_only=cfg.fresh_signal_only,
             timeout_min=cfg.signal_timeout_minutes, alert_interval=cfg.alert_interval_minutes,
             min_quality_score=getattr(cfg, "min_quality_score", 0),
+            min_quality_score_long=getattr(cfg, "min_quality_score_long", 0),
             decision_start=f"{cfg.decision_start:%H:%M}" if cfg.decision_start else None,
             books={n: dict(side=b.side, max_open=b.max_open, max_per_day=b.max_per_day, confirm=b.confirm,
                            second_only_after_win=b.second_only_after_win)
@@ -446,7 +452,7 @@ def report_text(engine, store, cfg, day=None):
            f"Rules: window {cfg.entry_start:%H:%M}-{cfg.entry_end:%H:%M}, fresh only={cfg.fresh_signal_only}, {books}, "
            f"SL {cfg.stop_loss_pct:g}%, timeout {cfg.signal_timeout_minutes:g} min, square-off {cfg.square_off_time:%H:%M}, "
            f"margin Rs{cfg.margin_per_trade:,.0f} x{cfg.leverage:g}, daily loss limit Rs{cfg.daily_loss_limit:,.0f}, "
-           f"min quality {getattr(cfg, 'min_quality_score', 0)}/6",
+           f"min quality short {getattr(cfg, 'min_quality_score', 0)}/6, long {getattr(cfg, 'min_quality_score_long', 0)}/6",
            f"RESULT: {len(rows)} trades, {wins} won, {len(done) - wins} lost, net after charges Rs{net:+,.0f}",
            "", "TRADES (side symbol qty | in > out | entry > exit/now | gross charges NET | reason | price source)"]
     for r in sorted(rows, key=lambda r: r["entry_time"]):

@@ -209,12 +209,13 @@ class Engine:
                     if B.confirm > 1:
                         return done(f"no entry: no stock has been a fresh signal for {B.confirm} alerts in a row yet")
                     return done("no entry: no fresh signal (all stocks were already in the previous alert)")
-            # quality score (short side): rank the fresh signals, and skip weak ones if MIN_QUALITY_SCORE is set
+            # quality score: rank the signals, and skip weak ones if MIN_QUALITY_SCORE(_LONG) is set
             notes = {}
-            if B.name == "main" and getattr(self.cfg, "quality_scores", True):
+            if getattr(self.cfg, "quality_scores", True):
                 import quality
                 qs = {s: quality.score(self, s, book, alert_id, now, B.side) for s, _ in candidates}
-                need = getattr(self.cfg, "min_quality_score", 0) or 0
+                need = (getattr(self.cfg, "min_quality_score", 0) if B.name == "main"
+                        else getattr(self.cfg, "min_quality_score_long", 0)) or 0
                 if need or any(q["has_data"] for q in qs.values()):   # only show scores backed by market data
                     notes = {s: f"quality {q['text']}" for s, q in qs.items()}
                     results.append("quality: " + ", ".join(f"{s} {qs[s]['text']}" for s, _ in candidates))

@@ -72,7 +72,8 @@ class HistoryPrices:
                         t = t.astimezone(IST) if t.tzinfo else t.replace(tzinfo=IST)
                     else:
                         t = datetime.fromtimestamp(ts / 1000 if ts > 1e11 else ts, IST)
-                    rows[t.replace(second=0, microsecond=0)] = (float(c[1]), float(c[2]), float(c[3]), float(c[4]))
+                    rows[t.replace(second=0, microsecond=0)] = (float(c[1]), float(c[2]), float(c[3]), float(c[4]),
+                                                                float(c[5]) if len(c) > 5 and c[5] is not None else 0.0)
                 break
             except Exception:
                 _time.sleep(1.5)
@@ -113,16 +114,34 @@ class HistoryPrices:
             start = t.replace(minute=t.minute - t.minute % 15)
             if start + timedelta(minutes=15) > now:
                 break
-            o, h, l, c = rows[t]
+            o, h, l, c, v = rows[t]
             if start not in out:
-                out[start] = [start, o, h, l, c]
+                out[start] = [start, o, h, l, c, v]
             else:
                 k = out[start]
-                k[2], k[3], k[4] = max(k[2], h), min(k[3], l), c
+                k[2], k[3], k[4], k[5] = max(k[2], h), min(k[3], l), c, k[5] + v
         return [tuple(v) for v in out.values()]
 
     def index_day_change(self):
         return self.day_change_pct("NIFTY")
+
+    def index_change(self, minutes, now):
+        rows = self._load("NIFTY")
+        at = lambda t: next((rows[k][3] for k in sorted(rows, reverse=True) if k <= t), None)
+        a, b = at(now - timedelta(minutes=minutes)), at(now)
+        return (b / a - 1) * 100 if a and b else None
+
+    def avg_volume(self, sym, now):
+        """Average 15-minute volume over the previous trading days loaded (up to 5)."""
+        rows = self._load(sym)
+        buckets = {}
+        for t, r in rows.items():
+            if t.date() < self._date:
+                k = t.replace(minute=t.minute - t.minute % 15)
+                buckets[k] = buckets.get(k, 0.0) + r[4]
+        days = sorted({k.date() for k in buckets})[-5:]
+        vals = [v for k, v in buckets.items() if k.date() in days]
+        return sum(vals) / len(vals) if vals else None
 
 
 def run_variant(cfg, alerts, prices, clock, day):
@@ -204,14 +223,14 @@ def miss_reason(decision, entry_at, cfg):
 
 
 def _by_score(opps):
-    """How every short signal did, grouped by its quality score (signals without a score are left out)."""
+    """How every signal did, grouped by side and quality score (signals without a score are left out)."""
     g = defaultdict(list)
     for o in opps:
         if o.get("qscore") is not None:
-            g[o["qscore"]].append(o)
-    return [dict(score=k, taken=sum(1 for o in v if o["taken"]), **_sum(v),
+            g[(o["side"], o["qscore"])].append(o)
+    return [dict(side=k[0], score=k[1], taken=sum(1 for o in v if o["taken"]), **_sum(v),
                  avg=round(sum(o["net"] or 0 for o in v) / len(v), 2) if v else 0)
-            for k, v in sorted(g.items())]
+            for k, v in sorted(g.items(), key=lambda kv: (kv[0][0] != "SELL", kv[0][1]))]
 
 
 def _curve(rows):

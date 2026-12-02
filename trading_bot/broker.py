@@ -38,6 +38,7 @@ class GrowwBroker:
         self._token_day = None
         self._lock = threading.Lock()
         self._ltp_cache = {}
+        self._nifty_hist = []   # (time, Nifty price) seen today, for "Nifty's last 30 minutes"
 
     # Groww access tokens expire every day (around 6 AM), so log in again each trading day.
     def client(self):
@@ -94,9 +95,38 @@ class GrowwBroker:
         for c in (r or {}).get("candles") or []:
             t = _ts(c[0])
             if t and t + timedelta(minutes=15) <= now:
-                out.append((t, float(c[1]), float(c[2]), float(c[3]), float(c[4])))
+                out.append((t, float(c[1]), float(c[2]), float(c[3]), float(c[4]),
+                            float(c[5]) if len(c) > 5 and c[5] is not None else 0.0))
         self._ltp_cache[key] = (time.monotonic(), out)
         return out
+
+    def avg_volume(self, symbol, now):
+        """Average 15-minute volume over the previous 5 trading days (cached for the day)."""
+        key = ("v", symbol, now.date())
+        if key in self._ltp_cache:
+            return self._ltp_cache[key][1]
+        g = self.client()
+        r = g.get_historical_candle_data(
+            trading_symbol=symbol, exchange=self.cfg.exchange, segment=g.SEGMENT_CASH,
+            start_time=f"{now.date() - timedelta(days=9):%Y-%m-%d} 09:15:00",
+            end_time=f"{now.date() - timedelta(days=1):%Y-%m-%d} 15:30:00", interval_in_minutes=15, timeout=8)
+        rows = [(_ts(c[0]), c[5]) for c in (r or {}).get("candles") or [] if len(c) > 5 and c[5]]
+        days = sorted({t.date() for t, _ in rows if t})[-5:]
+        vols = [float(v) for t, v in rows if t and t.date() in days]
+        val = sum(vols) / len(vols) if vols else None
+        self._ltp_cache[key] = (time.monotonic(), val)
+        return val
+
+    def index_change(self, minutes, now):
+        """Nifty's % move over the last `minutes`, from the Nifty quotes the bot has seen (None if not enough)."""
+        self.index_day_change()
+        past = [(t, p) for t, p in self._nifty_hist if t <= now - timedelta(minutes=minutes)]
+        if not past or not self._nifty_hist:
+            return None
+        t0, p0 = past[-1]
+        if now - t0 > timedelta(minutes=minutes + 10):
+            return None
+        return (self._nifty_hist[-1][1] / p0 - 1) * 100
 
     def index_day_change(self):
         """Nifty 50's % change today, or None if Groww doesn't give it (cached for a minute)."""
@@ -110,6 +140,9 @@ class GrowwBroker:
             except Exception:
                 continue
             if isinstance(q, dict):
+                if q.get("last_price"):
+                    self._nifty_hist.append((now_ist(), float(q["last_price"])))
+                    del self._nifty_hist[:-400]
                 if q.get("day_change_perc") is not None:
                     val = float(q["day_change_perc"])
                 elif q.get("last_price") and (q.get("ohlc") or {}).get("close"):
@@ -282,6 +315,12 @@ class PaperBroker:
 
     def index_day_change(self):
         return self.data.index_day_change() if self.data and hasattr(self.data, "index_day_change") else None
+
+    def index_change(self, minutes, now):
+        return self.data.index_change(minutes, now) if self.data and hasattr(self.data, "index_change") else None
+
+    def avg_volume(self, symbol, now):
+        return self.data.avg_volume(symbol, now) if self.data and hasattr(self.data, "avg_volume") else None
 
     def market_order(self, symbol, side, qty, ref):
         oid = f"PAPER-{len(self.orders) + 1}"
