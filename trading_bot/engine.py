@@ -49,7 +49,8 @@ class Book:
     stop_pct: float = 2.0
     target_pct: float = 0.0      # 0 = no profit target
     signal_exit: bool = True     # exit when Chartink stops sending the stock
-    time_exit: object = None     # close any open trade at this time
+    time_exit: object = None     # close any open trade at this time (if its target wasn't reached)
+    target_book: float = 1.0     # share booked at the target; the rest rides the trend with a stop at entry
 
 
 class Engine:
@@ -76,14 +77,16 @@ class Engine:
         self.books = {"main": Book("main", cfg.side, cfg.max_open_trades, cfg.max_trades_per_day,
                                    second_only_after_win=g("second_only_after_win", False),
                                    stop_pct=cfg.stop_loss_pct, target_pct=g("target_pct", 0) or 0,
-                                   signal_exit=g("signal_exit", True), time_exit=g("time_exit"))}
+                                   signal_exit=g("signal_exit", True), time_exit=g("time_exit"),
+                                   target_book=g("target_book", 1.0) or 1.0)}
         if cfg.long_enabled:
             lsl = g("long_stop_loss_pct")
             self.books["long"] = Book("long", "BUY", cfg.long_max_open, cfg.long_max_per_day,
                                       cfg.long_confirm_alerts, cfg.long_second_only_after_win,
                                       stop_pct=cfg.stop_loss_pct if lsl is None else lsl,
                                       target_pct=g("long_target_pct", 0) or 0,
-                                      signal_exit=g("long_signal_exit", True), time_exit=g("long_time_exit"))
+                                      signal_exit=g("long_signal_exit", True), time_exit=g("long_time_exit"),
+                                      target_book=g("long_target_book", 1.0) or 1.0)
 
     def book_of(self, trade):
         return self.books.get(trade.get("book") or "main") or self.books["main"]
@@ -190,7 +193,7 @@ class Engine:
                 if trade["symbol"] in symbols:
                     self.store.update_trade(trade["id"], last_signal_at=now.isoformat(timespec="seconds"))
                     results.append(f"holding {trade['symbol']}: signal still true")
-                elif not B.signal_exit:
+                elif not B.signal_exit and not trade.get("booked_qty"):
                     results.append(f"holding {trade['symbol']}: out of the alert, waiting for target / stop")
                 elif self.exit(trade, "signal no longer true", dict(signals)):
                     results.append(f"exited {trade['symbol']}")
@@ -342,12 +345,14 @@ class Engine:
         return round(math.floor(entry * (1 - pct / 100) / step) * step, 2)
 
     def place_stop(self, trade):
-        """Place the emergency stop-loss for an open trade. Returns True if it is in place."""
+        """Place the emergency stop-loss for an open trade. Returns True if it is in place.
+        After part of the trade was booked at the target, the stop for the rest sits at the entry price."""
         pct = self.book_of(trade).stop_pct
-        if not pct or trade.get("sl_order_id"):
+        if trade.get("sl_order_id") or not (pct or trade.get("booked_qty")):
             return True
         exit_side = "BUY" if trade["side"] == "SELL" else "SELL"
-        trigger = self.stop_price(trade["entry_price"], trade["side"], pct)
+        trigger = (round(trade["entry_price"], 2) if trade.get("booked_qty")
+                   else self.stop_price(trade["entry_price"], trade["side"], pct))
         try:
             oid = self.broker.stop_loss_order(trade["symbol"], exit_side, trade["qty"], trigger, uuid.uuid4().hex[:12])
         except Exception as e:
@@ -414,7 +419,9 @@ class Engine:
         """If the stop-loss order has filled, record the exit and return True."""
         status, _, avg = self.broker.order_state(trade["sl_order_id"])
         if status in FILLED:
-            self._close(trade, f"{self.book_of(trade).stop_pct:g}% stop-loss", avg or trade["sl_price"])
+            why = ("stop at entry, after the target" if trade.get("booked_qty")
+                   else f"{self.book_of(trade).stop_pct:g}% stop-loss")
+            self._close(trade, why, avg or trade["sl_price"])
             return True
         return False
 
@@ -461,6 +468,39 @@ class Engine:
         self._close(trade, reason, price)
         return True
 
+    def book_part(self, trade, B, price):
+        """Target reached: book part of the trade, move the stop for the rest to the entry price."""
+        symbol, side = trade["symbol"], trade["side"]
+        exit_side = "BUY" if side == "SELL" else "SELL"
+        n = max(1, math.floor(trade["qty"] * B.target_book))
+        if n >= trade["qty"]:
+            return self.exit(trade, f"{B.target_pct:g}% target", {symbol: price})
+        try:
+            if trade.get("sl_order_id"):
+                if self._stop_hit(trade):
+                    return True
+                self.broker.cancel(trade["sl_order_id"])
+                status, _, _ = self.broker.order_state(trade["sl_order_id"])
+                if status in FILLED:
+                    return self._stop_hit(trade)
+                if status not in DEAD:
+                    raise RuntimeError(f"stop-loss order still {status or 'pending'} after cancel")
+            order_id = self.broker.market_order(symbol, exit_side, n, uuid.uuid4().hex[:12])
+            _, avg = self.broker.wait_for_fill(order_id)
+        except Exception as e:
+            self.log.exception("Booking the target failed for %s", symbol)
+            self.notify(f"WARNING: could not book the target on {symbol} ({e}); will try again.")
+            return False
+        avg = avg or price
+        rest = trade["qty"] - n
+        self.store.update_trade(trade["id"], qty=rest, booked_qty=n, booked_price=avg, sl_order_id=None, sl_price=None)
+        trade.update(qty=rest, booked_qty=n, booked_price=avg, sl_order_id=None, sl_price=None)
+        self.place_stop(trade)
+        sign = -1 if side == "SELL" else 1
+        self.notify(f"TARGET {symbol}: booked {n} @ {avg:.2f} (P&L ~ ₹{sign * (avg - trade['entry_price']) * n:.0f}); "
+                    f"{rest} left with the stop at entry, riding the trend" + (" [PAPER]" if self.cfg.dry_run else ""))
+        return True
+
     def _close(self, trade, reason, exit_price):
         symbol, side = trade["symbol"], trade["side"]
         self.store.update_trade(
@@ -470,7 +510,10 @@ class Engine:
         pnl = ""
         if exit_price and trade["entry_price"]:
             sign = -1 if side == "SELL" else 1
-            pnl = f" | P&L ~ ₹{sign * (exit_price - trade['entry_price']) * trade['qty']:.0f}"
+            pnl = sign * (exit_price - trade["entry_price"]) * trade["qty"]
+            if trade.get("booked_qty") and trade.get("booked_price"):
+                pnl += sign * (trade["booked_price"] - trade["entry_price"]) * trade["booked_qty"]
+            pnl = f" | P&L ~ ₹{pnl:.0f}"
         self.notify(f"EXITED {symbol} ({reason}){pnl}" + (" [PAPER]" if self.cfg.dry_run else ""))
 
     # ---------- daily loss limit ----------
@@ -493,6 +536,9 @@ class Engine:
                 continue
             sign = -1 if t["side"] == "SELL" else 1
             total += sign * (price - t["entry_price"]) * t["qty"] - charges(t["side"], t["entry_price"], price, t["qty"])
+            if t.get("booked_qty") and t.get("booked_price"):
+                total += (sign * (t["booked_price"] - t["entry_price"]) * t["booked_qty"]
+                          - charges(t["side"], t["entry_price"], t["booked_price"], t["booked_qty"]))
         return total
 
     def _loss_limit_hit(self, now):
@@ -549,10 +595,11 @@ class Engine:
             self.exit(active, f"{self.cfg.square_off_time:%H:%M} square-off")
             return
         B = self.book_of(active)
-        if B.time_exit and now.time() >= B.time_exit:
+        booked = bool(active.get("booked_qty"))
+        if B.time_exit and not booked and now.time() >= B.time_exit:
             self.exit(active, f"{B.time_exit:%H:%M} time exit")
             return
-        if B.target_pct and active.get("entry_price"):
+        if B.target_pct and not booked and active.get("entry_price"):
             try:
                 px = self.broker.ltp(active["symbol"])
             except Exception:
@@ -560,9 +607,12 @@ class Engine:
             if px:
                 gain = (active["entry_price"] - px) if active["side"] == "SELL" else (px - active["entry_price"])
                 if gain / active["entry_price"] * 100 >= B.target_pct:
-                    self.exit(active, f"{B.target_pct:g}% target", {active["symbol"]: px})
+                    if B.target_book < 1 and active["qty"] >= 2:
+                        self.book_part(active, B, px)
+                    else:
+                        self.exit(active, f"{B.target_pct:g}% target", {active["symbol"]: px})
                     return
-        if not B.signal_exit:
+        if not (B.signal_exit or booked):
             return
         last = datetime.fromisoformat(active["last_signal_at"])
         if now - last > timedelta(minutes=self.cfg.signal_timeout_minutes):

@@ -66,6 +66,10 @@ class Config:
     long_stop_loss_pct: float = None
     long_signal_exit: bool = True
     long_time_exit: object = None
+    # share of the position booked at the target (1 = close it all). Below 1: the rest gets a stop at the entry
+    # price and is closed when Chartink drops the stock (the trend is over).
+    target_book: float = 1.0
+    long_target_book: float = 1.0
 
     @classmethod
     def from_env(cls):
@@ -115,6 +119,8 @@ class Config:
         cfg.long_stop_loss_pct = float(raw_sl) if raw_sl else cfg.stop_loss_pct
         cfg.long_signal_exit = _bool("LONG_SIGNAL_EXIT", True)
         cfg.long_time_exit = _time("LONG_TIME_EXIT", "00:00") if os.getenv("LONG_TIME_EXIT", "").strip() else None
+        cfg.target_book = float(os.getenv("TARGET_BOOK", "1") or 1)
+        cfg.long_target_book = float(os.getenv("LONG_TARGET_BOOK", "1") or 1)
         cfg.decision_start = _time("DECISION_START", "00:00") if os.getenv("DECISION_START", "").strip() else None
         if not cfg.signal_timeout_minutes:
             cfg.signal_timeout_minutes = cfg.alert_interval_minutes + 1
@@ -147,6 +153,8 @@ class Config:
             raise ValueError("MIN_QUALITY_SCORE and MIN_QUALITY_SCORE_LONG must be between 0 and 6")
         if self.target_pct < 0 or self.long_target_pct < 0 or (self.long_stop_loss_pct or 0) < 0:
             raise ValueError("TARGET_PCT, LONG_TARGET_PCT and LONG_STOP_LOSS_PCT can't be negative")
+        if not (0 < self.target_book <= 1 and 0 < self.long_target_book <= 1):
+            raise ValueError("TARGET_BOOK and LONG_TARGET_BOOK must be above 0 and at most 1")
         for name, on, tgt, sl in (("short", self.signal_exit, self.target_pct, self.stop_loss_pct),
                                   ("long", self.long_signal_exit, self.long_target_pct,
                                    self.stop_loss_pct if self.long_stop_loss_pct is None else self.long_stop_loss_pct)):
