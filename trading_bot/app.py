@@ -124,23 +124,23 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
 
     @app.post("/api/simulate/<secret>")
     def simulate_start(secret):
-        """Start a one-day replay in the background: {"day": "2026-11-30", "start": "10:00", "stop": "14:30"}."""
+        """Start a replay in the background: {"from": "2026-11-30", "to": "2026-12-02"} (or {"day": ...} for one day)."""
         check_secret(secret)
         p = request.get_json(silent=True) or {}
+        today = engine.now().date().isoformat()
         try:
-            day = datetime.strptime(p.get("day") or engine.now().date().isoformat(), "%Y-%m-%d").date()
-            start = datetime.strptime(p.get("start") or "10:00", "%H:%M").time()
-            stop = datetime.strptime(p.get("stop") or "14:30", "%H:%M").time()
+            day_from = datetime.strptime(p.get("from") or p.get("day") or today, "%Y-%m-%d").date()
+            day_to = datetime.strptime(p.get("to") or p.get("day") or p.get("from") or today, "%Y-%m-%d").date()
         except ValueError:
-            return jsonify(state="error", error="Use a date like 2026-11-30 and times like 10:00"), 400
-        if not (start < stop):
-            return jsonify(state="error", error="The start time must be before the end time"), 400
-        return jsonify(simulate_day.start_job(engine, store, day, start, stop))
+            return jsonify(state="error", error="Use dates like 2026-11-30"), 400
+        if day_to < day_from:
+            return jsonify(state="error", error="The 'to' date must be on or after the 'from' date"), 400
+        return jsonify(simulate_day.start_job(engine, store, day_from, day_to))
 
     @app.get("/api/simulate/<secret>")
     def simulate_status(secret):
         check_secret(secret)
-        return jsonify(simulate_day.job_status())
+        return jsonify(dict(simulate_day.job_status(), days_available=store.alert_days()))
 
     @app.get("/api/report/<secret>")
     def day_report(secret):

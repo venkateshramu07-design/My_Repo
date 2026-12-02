@@ -774,7 +774,7 @@ def test_simulator_replays_logged_alerts(bot):
     res = r["result"]
     real = [(t["symbol"], t["entry_time"][11:16]) for t in bot.store.trades_on(DAY) if t["status"] != "FAILED"]
     # your rules in the simulator take exactly the trades the real bot took on the same alerts
-    assert [(t["symbol"], t["entry_time"]) for t in res["current"]["trades_list"]] == real
+    assert sorted((o["symbol"], o["entry_time"]) for o in res["opportunities"] if o["taken"]) == sorted(real)
     assert len(bot.store.trades_on(DAY)) == len(real)  # the simulation added nothing to the real bot's trades
     opp = {o["symbol"]: o for o in res["opportunities"]}
     assert set(opp) == {"AAA", "BBB", "CCC", "DDD"}                 # every signal of the day
@@ -787,9 +787,9 @@ def test_simulator_replays_logged_alerts(bot):
     assert res["taken"]["count"] == len(real) and res["missed"]["count"] == res["all"]["count"] - len(real) >= 1
     assert res["reasons"][0]["reason"] == "A trade was already open"
     assert res["taken"]["net"] + res["missed"]["net"] == pytest.approx(res["all"]["net"], abs=0.05)
-    decs = res["current"]["decisions"]
+    assert res["days"] == 1 and res["daily"][0]["day"] == DAY and res["curves"]["taken"][0]["t"] == "09:15"
+    decs = res["decisions"]
     assert [d["time"] for d in decs] == ["11:00", "11:15", "11:30", "11:45", "12:00"] and decs[0]["result"].startswith("entered SELL AAA")
-    assert bot.client.post(f"/api/simulate/{SECRET}", json={"start": "12:00", "stop": "11:00"}).status_code == 400
 
 
 def test_explains_fresh_signal_skipped_when_slots_full(monkeypatch):
@@ -926,3 +926,41 @@ def test_short_second_after_a_win(monkeypatch):
     b.broker.ltp = lambda s: 98.0
     b.at("11:30"); r = b.alert("DDD", "100")                       # 2 a day used
     assert "entered SELL DDD" not in r
+
+
+def test_simulator_range_over_days(bot):
+    import time as _t
+    import simulate_day
+    from datetime import datetime as _dt
+
+    class Client:
+        EXCHANGE_NSE, SEGMENT_CASH = "NSE", "CASH"
+        def get_historical_candle_data(self, trading_symbol, start_time, **k):
+            d = _dt.strptime(start_time[:10], "%Y-%m-%d")
+            start = int(_dt(d.year, d.month, d.day, 9, 15, tzinfo=IST).timestamp())
+            return {"candles": [[start + 60 * i, 1000 * (1 - 0.001 * min(i, 135)), 0, 0, 1000, 1] for i in range(375)]}
+
+    class Data:
+        def ltp(self, s): return None
+        def client(self): return Client()
+    bot.broker.data = Data()
+    simulate_day._candles.clear()
+    for day in (26, 27):
+        for hhmm, stocks in (("11:00", "AAA"), ("11:15", "AAA,BBB"), ("11:30", "")):
+            bot.at(hhmm, day=day)
+            bot.alert(stocks, ",".join("1000" for _ in stocks.split(",")) if stocks else "")
+    st = bot.client.get(f"/api/simulate/{SECRET}").get_json()
+    assert st["days_available"] == ["2026-11-26", "2026-11-27"]
+    r = bot.client.post(f"/api/simulate/{SECRET}", json={"from": "2026-11-20", "to": "2026-11-27"}).get_json()
+    for _ in range(100):
+        if r["state"] != "running":
+            break
+        _t.sleep(0.05)
+        r = bot.client.get(f"/api/simulate/{SECRET}").get_json()
+    assert r["state"] == "done", r
+    res = r["result"]
+    assert res["days"] == 2 and [d["day"] for d in res["daily"]] == ["2026-11-26", "2026-11-27"]
+    assert res["daily"][1]["cum_all"] == pytest.approx(res["all"]["net"], abs=0.05)
+    assert {o["day"] for o in res["opportunities"]} == {"2026-11-26", "2026-11-27"} and res["curves"] is None
+    assert res["all"]["count"] == sum(d["all"]["count"] for d in res["daily"])
+    assert bot.client.post(f"/api/simulate/{SECRET}", json={"from": "2026-11-27", "to": "2026-11-20"}).status_code == 400

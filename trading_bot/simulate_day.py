@@ -248,13 +248,62 @@ def parse_alerts(rows):
     return out
 
 
+# ---------- several days ----------
+MAX_RANGE_DAYS = 31
+
+
+def _add(a, b):
+    out = dict(count=a["count"] + b["count"], wins=a["wins"] + b["wins"], losses=a["losses"] + b["losses"],
+               net=round(a["net"] + b["net"], 2))
+    done = out["wins"] + out["losses"]
+    out["win_rate"] = round(out["wins"] / done * 100) if done else None
+    return out
+
+
+def simulate_range(base, alerts_by_day, client, progress=None):
+    """simulate() for each day with logged alerts, plus totals across the days. alerts_by_day: {date: [alerts]}."""
+    days = sorted(alerts_by_day)
+    per = []
+    for n, d in enumerate(days, 1):
+        say = (lambda msg, n=n, d=d: progress(f"Day {n} of {len(days)} ({d:%d %b}): {msg}")) if progress else None
+        per.append(simulate(base, alerts_by_day[d], client, d, progress=say))
+    zero = dict(count=0, wins=0, losses=0, net=0.0, win_rate=None)
+    tot = {k: zero for k in ("taken", "missed", "all")}
+    reasons, opps, decisions, daily = {}, [], [], []
+    cum = dict(taken=0.0, missed=0.0, all=0.0)
+    for r in per:
+        for k in tot:
+            tot[k] = _add(tot[k], r[k])
+            cum[k] += r[k]["net"]
+        for x in r["reasons"]:
+            reasons[x["reason"]] = _add(reasons.get(x["reason"], zero), x)
+        opps += [dict(o, day=r["day"]) for o in r["opportunities"]]
+        decisions += [dict(d, day=r["day"]) for d in r["current"]["decisions"]]
+        daily.append(dict(day=r["day"], alerts=r["alerts"], taken=r["taken"], missed=r["missed"], all=r["all"],
+                          cum_taken=round(cum["taken"], 2), cum_missed=round(cum["missed"], 2), cum_all=round(cum["all"], 2)))
+    missed = [o for o in opps if not o["taken"]]
+    single = per[0] if len(per) == 1 else None
+    return dict(
+        day_from=days[0].isoformat(), day_to=days[-1].isoformat(), days=len(days), daily=daily,
+        rules=per[-1]["rules"], margin_per_trade=base.margin_per_trade,
+        alerts=dict(short=sum(r["alerts"]["short"] for r in per), long=sum(r["alerts"]["long"] for r in per)),
+        taken=tot["taken"], missed=tot["missed"], all=tot["all"],
+        missed_winners=round(sum(o["net"] for o in missed if (o["net"] or 0) > 0), 2),
+        missed_losers=round(sum(o["net"] for o in missed if o["net"] is not None and o["net"] <= 0), 2),
+        reasons=sorted(({"reason": k, **v} for k, v in reasons.items()), key=lambda x: x["net"]),
+        opportunities=opps, decisions=decisions,
+        curves=single["curves"] if single else None,   # intraday curves only for a single day
+    )
+
+
 # ---------- dashboard jobs (one simulation at a time, in the background) ----------
 _job = {"state": "idle"}
 _job_lock = threading.Lock()
 
 
-def start_job(engine, store, day, start, stop):
+def start_job(engine, store, day_from, day_to=None):
     from dashboard import _groww
+    day_to = day_to or day_from
     with _job_lock:
         if _job.get("state") == "running":
             return dict(_job)
@@ -263,18 +312,28 @@ def start_job(engine, store, day, start, stop):
             _job.clear()
             _job.update(state="error", error="Groww keys aren't set, so price history can't be loaded.")
             return dict(_job)
-        alerts = parse_alerts(store.alerts_on(day.isoformat()))
-        if not alerts:
+        by_day = {}
+        for d in store.alert_days():
+            day = datetime.strptime(d, "%Y-%m-%d").date()
+            if day_from <= day <= day_to:
+                a = parse_alerts(store.alerts_on(d))
+                if a:
+                    by_day[day] = a
+        if not by_day:
             _job.clear()
-            _job.update(state="error", error=f"No Chartink alerts were logged on {day}.")
+            _job.update(state="error", error=f"No Chartink alerts were logged between {day_from} and {day_to}.")
+            return dict(_job)
+        if len(by_day) > MAX_RANGE_DAYS:
+            _job.clear()
+            _job.update(state="error", error=f"That's {len(by_day)} trading days; pick {MAX_RANGE_DAYS} or fewer.")
             return dict(_job)
         _job.clear()
-        _job.update(state="running", progress="Starting…", params=dict(day=day.isoformat(), start=f"{start:%H:%M}", stop=f"{stop:%H:%M}"))
+        _job.update(state="running", progress="Starting…",
+                    params=dict(day_from=day_from.isoformat(), day_to=day_to.isoformat()))
 
     def work():
         try:
-            res = simulate(engine.cfg, alerts, g.client(), day, start, stop,
-                           progress=lambda msg: _job.update(progress=msg))
+            res = simulate_range(engine.cfg, by_day, g.client(), progress=lambda msg: _job.update(progress=msg))
             _job.update(state="done", result=res, finished=now_ist().strftime("%H:%M:%S"))
         except Exception as e:
             _job.update(state="error", error=str(e)[:300])

@@ -79,6 +79,11 @@ class Store:
                 "SELECT received_at, payload, COALESCE(book,'main') FROM alerts WHERE received_at LIKE ? ORDER BY id",
                 (f"{day}%",))]
 
+    def alert_days(self):
+        """Days that have logged alerts, oldest first: ["2026-11-30", ...]."""
+        with self.lock:
+            return [r[0] for r in self.db.execute("SELECT DISTINCT substr(received_at, 1, 10) FROM alerts ORDER BY 1")]
+
     def alerts_with_results(self, day):
         """One day's alerts with the bot's saved decision: [(received_at, payload_json, book, result)]."""
         with self.lock:
