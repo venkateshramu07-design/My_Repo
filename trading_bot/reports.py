@@ -102,8 +102,14 @@ def _git(args, cwd, key=None, check=True):
         env["GIT_SSH_COMMAND"] = f"ssh -i {key} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
     r = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=120)
     if check and r.returncode != 0:
-        raise RuntimeError(f"git {' '.join(args)}: {(r.stderr or r.stdout).strip()[:300]}")
+        raise RuntimeError(_redact(f"git {' '.join(args)}: {(r.stderr or r.stdout).strip()[:300]}"))
     return r
+
+
+def _redact(text):
+    """Never show a token that is part of a remote URL (https://user:token@host/...)."""
+    import re
+    return re.sub(r"(https?://)[^/@\s]+@", r"\1***@", text)
 
 
 def _checkout(s):

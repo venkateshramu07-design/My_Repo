@@ -1000,3 +1000,9 @@ def test_report_range_text(bot):
     assert "TRADE BOT DAY REPORT 2026-11-26" in txt and "TRADE BOT DAY REPORT 2026-11-27" in txt
     st = bot.client.get(f"/api/reports/{SECRET}").get_json()
     assert set(st) >= {"enabled", "branch", "time", "last_result"}
+
+
+def test_reports_never_show_tokens():
+    import reports
+    msg = reports._redact("git push: fatal: unable to access 'https://x-access-token:ghp_SECRET123@github.com/o/r.git/'")
+    assert "ghp_SECRET123" not in msg and "https://***@github.com" in msg
