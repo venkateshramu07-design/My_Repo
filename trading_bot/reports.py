@@ -8,8 +8,8 @@ No secrets, keys or the webhook address are ever written.
 
 .env:
     REPORTS_PUSH=true
-    REPORTS_REMOTE=git@github.com:<owner>/<repo>.git
-    REPORTS_SSH_KEY=/root/.ssh/tradebot_reports      (deploy key with write access; optional)
+    REPORTS_REMOTE=https://github.com/<owner>/<repo>.git   (with `gh auth login` + `gh auth setup-git` on the server)
+                or git@github.com:<owner>/<repo>.git + REPORTS_SSH_KEY=/root/.ssh/<deploy key>
     REPORTS_BRANCH=reports  REPORTS_DIR=/root/tradebot-reports  REPORTS_TIME=15:40   (defaults)
 """
 import json
@@ -98,6 +98,8 @@ def build_day(engine, store, cfg, day, simulate=True):
 
 def _git(args, cwd, key=None, check=True):
     env = dict(os.environ)
+    env.setdefault("HOME", str(Path.home()))  # the service may start without HOME; git needs it for saved logins
+    env["GIT_TERMINAL_PROMPT"] = "0"           # never hang waiting for a password
     if key:
         env["GIT_SSH_COMMAND"] = f"ssh -i {key} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
     r = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=120)
