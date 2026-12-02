@@ -348,7 +348,7 @@
         </div>
       </div>
       <div class="muted" id="simAvail" style="font-size:11.5px;margin-top:6px"></div>
-      <div class="simmsg" id="simMsg"><span class="muted">Replays the real Chartink alerts your bot logged on those days, with Groww 1-minute prices. Shows every signal: the ones your rules took, the ones they missed and why, and what each missed signal would have made if traded on its own (same entry, exits and 2% stop-loss). Paper only.</span></div>
+      <div class="simmsg" id="simMsg"><span class="muted">Replays the real Chartink alerts your bot logged on those days, with Groww 1-minute prices. Shows every signal: the ones your rules took, the ones they missed and why, and what each missed signal would have made if traded on its own (same entry, exits and stop-loss). Paper only.</span></div>
       <div id="simOut"></div>
     </div>
 
@@ -612,7 +612,8 @@
     $("rules").innerHTML = `<dt>Mode</dt><dd>${D.dry_run ? "Paper: no real orders" : "Live: real orders on Groww"}</dd>
       <dt>Entry window</dt><dd>${esc(r.window)}${r.fresh_only ? " · fresh signals only" : ""}</dd>` +
       Object.entries(r.books).map(([n, b]) => `<dt>${n === "long" ? "Long side" : "Short side"}</dt><dd>${b.side === "SELL" ? "Short sell" : "Buy"} · max ${b.max_open} open · ${b.max_per_day} a day ${b.second_only_after_win ? " · next one only after a profitable trade" : ""} · ${b.confirm > 1 ? `enters after ${b.confirm} alerts in a row (${(b.confirm - 1) * (r.alert_interval || 15)} min)` : "enters on the first fresh alert"}</dd>`).join("") +
-      `<dt>Exit</dt><dd>When Chartink stops sending the stock · ${r.timeout_min}-min signal timeout · ${r.stop_loss_pct}% stop-loss · all closed at ${esc(r.square_off)}</dd>
+      Object.entries(r.books).map(([n, b]) => `<dt>${n === "long" ? "Long exit" : "Short exit"}</dt><dd>${esc(b.exit || "")}</dd>`).join("") +
+      `
       <dt>Daily loss limit</dt><dd>${D.loss_limit && D.loss_limit.limit ? `Stop for the day at −${inr(D.loss_limit.limit)} (booked + open, after charges): close everything, no new trades` : "Off"}</dd>
       <dt>Quality check</dt><dd>Short: ${r.min_quality_score ? `only signals scoring <b>${r.min_quality_score}/6</b>+, best first` : "scores shown, not used to filter"} · Long: ${r.min_quality_score_long ? `only signals scoring <b>${r.min_quality_score_long}/6</b>+, best first` : "scores shown, not used to filter"}</dd>
       <dt>Chartink alerts</dt><dd>every ${r.alert_interval || 15} minutes${r.decision_start ? ` · only alerts from ${esc(r.decision_start)} count for fresh / in-a-row checks` : ""}</dd>

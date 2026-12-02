@@ -46,6 +46,10 @@ class Book:
     max_per_day: int
     confirm: int = 1
     second_only_after_win: bool = False
+    stop_pct: float = 2.0
+    target_pct: float = 0.0      # 0 = no profit target
+    signal_exit: bool = True     # exit when Chartink stops sending the stock
+    time_exit: object = None     # close any open trade at this time
 
 
 class Engine:
@@ -68,11 +72,21 @@ class Engine:
         self._last_stop_check = {}  # trade id -> monotonic seconds of the last stop-loss check
         if hasattr(broker, "restore"):  # paper mode: rebuild pretend orders after a restart
             broker.restore(store.active_trades())
+        g = lambda k, d=None: getattr(cfg, k, d)
         self.books = {"main": Book("main", cfg.side, cfg.max_open_trades, cfg.max_trades_per_day,
-                                   second_only_after_win=getattr(cfg, "second_only_after_win", False))}
+                                   second_only_after_win=g("second_only_after_win", False),
+                                   stop_pct=cfg.stop_loss_pct, target_pct=g("target_pct", 0) or 0,
+                                   signal_exit=g("signal_exit", True), time_exit=g("time_exit"))}
         if cfg.long_enabled:
+            lsl = g("long_stop_loss_pct")
             self.books["long"] = Book("long", "BUY", cfg.long_max_open, cfg.long_max_per_day,
-                                      cfg.long_confirm_alerts, cfg.long_second_only_after_win)
+                                      cfg.long_confirm_alerts, cfg.long_second_only_after_win,
+                                      stop_pct=cfg.stop_loss_pct if lsl is None else lsl,
+                                      target_pct=g("long_target_pct", 0) or 0,
+                                      signal_exit=g("long_signal_exit", True), time_exit=g("long_time_exit"))
+
+    def book_of(self, trade):
+        return self.books.get(trade.get("book") or "main") or self.books["main"]
 
     def last_alert_price(self, book, symbol, before=None):
         """The most recent Chartink trigger price of a stock in this book's alerts (optionally before a time)."""
@@ -176,6 +190,8 @@ class Engine:
                 if trade["symbol"] in symbols:
                     self.store.update_trade(trade["id"], last_signal_at=now.isoformat(timespec="seconds"))
                     results.append(f"holding {trade['symbol']}: signal still true")
+                elif not B.signal_exit:
+                    results.append(f"holding {trade['symbol']}: out of the alert, waiting for target / stop")
                 elif self.exit(trade, "signal no longer true", dict(signals)):
                     results.append(f"exited {trade['symbol']}")
                 else:
@@ -318,18 +334,20 @@ class Engine:
         """A step that is valid on NSE for this price (multiples of the exchange tick)."""
         return 0.1 if price < 5000 else 0.5 if price < 10000 else 1.0 if price < 20000 else 5.0
 
-    def stop_price(self, entry, side):
+    def stop_price(self, entry, side, pct=None):
+        pct = self.cfg.stop_loss_pct if pct is None else pct
         step = self.tick_size(entry)
         if side == "SELL":  # short: stop above entry, rounded up
-            return round(math.ceil(entry * (1 + self.cfg.stop_loss_pct / 100) / step) * step, 2)
-        return round(math.floor(entry * (1 - self.cfg.stop_loss_pct / 100) / step) * step, 2)
+            return round(math.ceil(entry * (1 + pct / 100) / step) * step, 2)
+        return round(math.floor(entry * (1 - pct / 100) / step) * step, 2)
 
     def place_stop(self, trade):
         """Place the emergency stop-loss for an open trade. Returns True if it is in place."""
-        if not self.cfg.stop_loss_pct or trade.get("sl_order_id"):
+        pct = self.book_of(trade).stop_pct
+        if not pct or trade.get("sl_order_id"):
             return True
         exit_side = "BUY" if trade["side"] == "SELL" else "SELL"
-        trigger = self.stop_price(trade["entry_price"], trade["side"])
+        trigger = self.stop_price(trade["entry_price"], trade["side"], pct)
         try:
             oid = self.broker.stop_loss_order(trade["symbol"], exit_side, trade["qty"], trigger, uuid.uuid4().hex[:12])
         except Exception as e:
@@ -396,7 +414,7 @@ class Engine:
         """If the stop-loss order has filled, record the exit and return True."""
         status, _, avg = self.broker.order_state(trade["sl_order_id"])
         if status in FILLED:
-            self._close(trade, f"{self.cfg.stop_loss_pct:g}% stop-loss", avg or trade["sl_price"])
+            self._close(trade, f"{self.book_of(trade).stop_pct:g}% stop-loss", avg or trade["sl_price"])
             return True
         return False
 
@@ -529,6 +547,22 @@ class Engine:
             return
         if now.time() >= self.cfg.square_off_time or active["day"] != now.date().isoformat():
             self.exit(active, f"{self.cfg.square_off_time:%H:%M} square-off")
+            return
+        B = self.book_of(active)
+        if B.time_exit and now.time() >= B.time_exit:
+            self.exit(active, f"{B.time_exit:%H:%M} time exit")
+            return
+        if B.target_pct and active.get("entry_price"):
+            try:
+                px = self.broker.ltp(active["symbol"])
+            except Exception:
+                px = None
+            if px:
+                gain = (active["entry_price"] - px) if active["side"] == "SELL" else (px - active["entry_price"])
+                if gain / active["entry_price"] * 100 >= B.target_pct:
+                    self.exit(active, f"{B.target_pct:g}% target", {active["symbol"]: px})
+                    return
+        if not B.signal_exit:
             return
         last = datetime.fromisoformat(active["last_signal_at"])
         if now - last > timedelta(minutes=self.cfg.signal_timeout_minutes):

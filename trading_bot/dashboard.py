@@ -251,7 +251,23 @@ def groww_account(engine, bot_symbols):
 
 
 # ---------- performance ----------
-REASONS = (("stop-loss", "Stop-loss"), ("square-off", "3:15 square-off"), ("no signal", "Signal timeout"),
+def exit_rule(b, cfg):
+    """One line describing how a book's trades are closed."""
+    parts = []
+    if getattr(b, "target_pct", 0):
+        parts.append(f"{b.target_pct:g}% profit target")
+    parts.append(f"{getattr(b, 'stop_pct', cfg.stop_loss_pct):g}% stop-loss")
+    if getattr(b, "signal_exit", True):
+        parts.append(f"when Chartink stops sending the stock ({cfg.signal_timeout_minutes:g}-min timeout)")
+    else:
+        parts.append("holds even if Chartink drops the stock")
+    if getattr(b, "time_exit", None):
+        parts.append(f"closed at {b.time_exit:%H:%M}")
+    parts.append(f"all closed at {cfg.square_off_time:%H:%M}")
+    return " · ".join(parts)
+
+
+REASONS = (("target", "Profit target"), ("time exit", "Time exit"), ("stop-loss", "Stop-loss"), ("square-off", "3:15 square-off"), ("no signal", "Signal timeout"),
            ("no longer", "Signal stopped"), ("manual", "Manual"), ("loss limit", "Daily loss limit"))
 
 
@@ -406,7 +422,7 @@ def build(engine, store, cfg):
             min_quality_score_long=getattr(cfg, "min_quality_score_long", 0),
             decision_start=f"{cfg.decision_start:%H:%M}" if cfg.decision_start else None,
             books={n: dict(side=b.side, max_open=b.max_open, max_per_day=b.max_per_day, confirm=b.confirm,
-                           second_only_after_win=b.second_only_after_win)
+                           second_only_after_win=b.second_only_after_win, exit=exit_rule(b, cfg))
                    for n, b in engine.books.items()},
         ),
     )
@@ -447,10 +463,11 @@ def report_text(engine, store, cfg, day=None):
     net = sum(r["net"] for r in done)
     wins = sum(1 for r in done if r["net"] > 0)
     books = ", ".join(f"{'long' if n == 'long' else 'short'}: max {b.max_open} open / {b.max_per_day} a day"
-                      + (f" / {b.confirm} alerts in a row" if b.confirm > 1 else "") for n, b in engine.books.items())
+                      + (f" / {b.confirm} alerts in a row" if b.confirm > 1 else "")
+                      + f" / exit: {exit_rule(b, cfg)}" for n, b in engine.books.items())
     out = [f"TRADE BOT DAY REPORT {day} ({'PAPER' if cfg.dry_run else 'LIVE'}) - made {now:%H:%M} IST",
            f"Rules: window {cfg.entry_start:%H:%M}-{cfg.entry_end:%H:%M}, fresh only={cfg.fresh_signal_only}, {books}, "
-           f"SL {cfg.stop_loss_pct:g}%, timeout {cfg.signal_timeout_minutes:g} min, square-off {cfg.square_off_time:%H:%M}, "
+           f"timeout {cfg.signal_timeout_minutes:g} min, square-off {cfg.square_off_time:%H:%M}, "
            f"margin Rs{cfg.margin_per_trade:,.0f} x{cfg.leverage:g}, daily loss limit Rs{cfg.daily_loss_limit:,.0f}, "
            f"min quality short {getattr(cfg, 'min_quality_score', 0)}/6, long {getattr(cfg, 'min_quality_score_long', 0)}/6",
            f"RESULT: {len(rows)} trades, {wins} won, {len(done) - wins} lost, net after charges Rs{net:+,.0f}",
