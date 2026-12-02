@@ -509,7 +509,7 @@
       const risk = r.risk_used_pct || 0;
       return `
       <div class="pos s-${r.side}">
-        <div class="r1">${sideTag(r.side)}<span class="sym">${esc(r.symbol)}</span>
+        <div class="r1">${sideTag(r.side)}<span class="sym">${esc(r.symbol)}</span>${r.quality ? `<span class="chip mono" style="font-size:10.5px;padding:1px 6px" title="quality score">Q ${esc(r.quality)}</span>` : ""}
           <span style="font-size:11px;white-space:nowrap">${r.price_source === "live" ? '<span class="up">● LIVE</span>' : `<span class="muted">${esc(r.price_source || "no price")}</span>`}</span>
           <div class="pnl"><div class="big num ${cls(r.net)}">${r.net == null ? "–" : sgn(r.net)}</div>
             <div class="pct num ${cls(r.move_pct)}">${r.move_pct == null ? "" : pct(r.move_pct) + (r.move_pct >= 0 ? " in favour" : " against")}</div></div></div>
@@ -559,7 +559,7 @@
       .sort((a, b) => (b.entry_at || "").localeCompare(a.entry_at || ""));
     $("cBlot").textContent = rows.length;
     $("blotter").innerHTML = rows.length ? rows.map(r => `<tr>
-      <td><span class="status st-${r.status}">${r.status}</span></td><td>${sideTag(r.side)}</td><td><b>${esc(r.symbol)}</b></td>
+      <td><span class="status st-${r.status}">${r.status}</span></td><td>${sideTag(r.side)}</td><td><b>${esc(r.symbol)}</b>${r.quality ? `<div class="muted mono" style="font-size:10px">Q ${esc(r.quality)}</div>` : ""}</td>
       <td class="r num">${r.qty}</td><td class="num">${esc(r.entry_time)}</td><td class="num">${esc(r.exit_time) || '<span class="muted">open</span>'}</td>
       <td class="r num">${px(r.entry_price)}</td><td class="r num">${px(r.out)}${r.price_source && r.price_source !== "live" ? `<div class="muted" style="font-size:10px">${esc(r.price_source)}</div>` : ""}</td>
       <td class="r num ${cls(r.move_pct)}">${pct(r.move_pct)}</td><td class="r num">${money(r.gross)}</td><td class="r num dim">${inr(r.charges)}</td>
@@ -605,6 +605,7 @@
       Object.entries(r.books).map(([n, b]) => `<dt>${n === "long" ? "Long side" : "Short side"}</dt><dd>${b.side === "SELL" ? "Short sell" : "Buy"} · max ${b.max_open} open · ${b.max_per_day} a day ${b.second_only_after_win ? " · next one only after a profitable trade" : ""} · ${b.confirm > 1 ? `enters after ${b.confirm} alerts in a row (${(b.confirm - 1) * (r.alert_interval || 15)} min)` : "enters on the first fresh alert"}</dd>`).join("") +
       `<dt>Exit</dt><dd>When Chartink stops sending the stock · ${r.timeout_min}-min signal timeout · ${r.stop_loss_pct}% stop-loss · all closed at ${esc(r.square_off)}</dd>
       <dt>Daily loss limit</dt><dd>${D.loss_limit && D.loss_limit.limit ? `Stop for the day at −${inr(D.loss_limit.limit)} (booked + open, after charges): close everything, no new trades` : "Off"}</dd>
+      <dt>Quality check (shorts)</dt><dd>${r.min_quality_score ? `Only takes fresh short signals scoring <b>${r.min_quality_score}/6</b> or more, best first` : "Scores shown, not used to filter"}</dd>
       <dt>Chartink alerts</dt><dd>every ${r.alert_interval || 15} minutes${r.decision_start ? ` · only alerts from ${esc(r.decision_start)} count for fresh / in-a-row checks` : ""}</dd>
       <dt>Size</dt><dd>${inr(D.margin_per_trade)} margin × ${D.leverage} per trade</dd>`;
   }
@@ -848,11 +849,18 @@
       <div class="sub" style="margin-top:12px"><h3>Missed signals, by reason</h3>
         <div class="scroll"><table class="brk"><thead><tr><th>Why your rules skipped it</th><th class="r">Signals</th><th class="r">Would win / lose</th><th class="barcell hide-sm"></th><th class="r">Would-be net</th><th class="hide-sm">Verdict</th></tr></thead>
         <tbody>${reasonRows}</tbody></table></div></div>
+      ${(R.by_score || []).length ? `<div class="sub" style="margin-top:12px"><h3>Short signals by quality score</h3>
+        <div class="muted" style="font-size:11.5px;margin-bottom:6px">Every short signal, traded on its own. ✓ passed · ✗ failed · ? no data. Checks: time 10–12 · Nifty not down >0.75% · fell 0.3%+ in 30 min · signal candle 0.4%+ · first signal today · not already down >4%</div>
+        <div class="scroll"><table class="brk"><thead><tr><th>Score</th><th class="r">Signals</th><th class="r">Taken</th><th class="r">Win rate</th><th class="r">Avg per trade</th><th class="barcell hide-sm"></th><th class="r">Total</th></tr></thead><tbody>
+        ${R.by_score.map(b => { const m = Math.max(1, ...R.by_score.map(x => Math.abs(x.avg)));
+          return `<tr><td class="num"><b>${b.score}/6</b></td><td class="r num">${b.count}</td><td class="r num dim">${b.taken}</td><td class="r num">${b.win_rate ?? "–"}%</td>
+          <td class="r num">${money(b.avg)}</td><td class="barcell hide-sm"><div class="hbar"><i style="${b.avg >= 0 ? "left:50%" : "right:50%"};width:${Math.abs(b.avg) / m * 50}%;background:var(--${b.avg >= 0 ? "up" : "down"})"></i></div></td>
+          <td class="r num">${money(b.net)}</td></tr>`; }).join("")}</tbody></table></div></div>` : ""}
       <div class="sub" style="margin-top:12px"><h3>${R.days > 1 ? "Every signal on these days" : "Every signal of the day"}</h3>
         <div class="presets" id="simFilters" style="margin-bottom:8px">
           ${[["all", "All"], ["taken", "Taken"], ["missed", "Missed"], ["mwin", "Missed winners"], ["mlose", "Missed losers"]].map(([k, l]) => `<button type="button" data-f="${k}" aria-pressed="${simFilter === k}">${l}</button>`).join("")}
         </div>
-        <div class="scroll" style="max-height:520px;overflow:auto"><table><thead><tr>${R.days > 1 ? "<th>Day</th>" : ""}<th>Time</th><th>Side</th><th>Stock</th><th>Status</th><th>Why missed</th><th class="r">Entry → exit</th><th>Out</th><th class="r">Move</th><th class="r">Net</th><th>Exit</th></tr></thead>
+        <div class="scroll" style="max-height:520px;overflow:auto"><table><thead><tr>${R.days > 1 ? "<th>Day</th>" : ""}<th>Time</th><th>Side</th><th>Stock</th><th>Status</th><th>Quality</th><th>Why missed</th><th class="r">Entry → exit</th><th>Out</th><th class="r">Move</th><th class="r">Net</th><th>Exit</th></tr></thead>
         <tbody id="oppBody"></tbody></table></div></div>
       <details class="trades"><summary>Your rules: the decision on every alert (${R.decisions.length})</summary>
         <div class="scroll" style="max-height:520px;overflow:auto"><table><thead><tr>${R.days > 1 ? "<th>Day</th>" : ""}<th>Time</th><th>Scan</th><th>Stocks in alert</th><th>Decision</th></tr></thead><tbody>
@@ -869,12 +877,13 @@
     $("oppBody").innerHTML = rows.map(o => `<tr style="${o.taken ? "" : "opacity:.92"}">${R.days > 1 ? `<td class="num">${esc(o.day.slice(8))}/${esc(o.day.slice(5, 7))}</td>` : ""}
       <td class="num">${esc(o.entry_time)}</td><td>${sideTag(o.side)}</td><td><b>${esc(o.symbol)}</b></td>
       <td>${o.taken ? '<span class="status st-OPEN">TAKEN</span>' : '<span class="status st-CLOSED">MISSED</span>'}</td>
+      <td class="mono" style="font-size:11px">${o.quality ? `<b class="${o.qscore >= 5 ? "up" : o.qscore <= 2 ? "down" : ""}">${esc(o.quality.slice(0, 3))}</b> <span class="muted">${esc(o.quality.slice(4))}</span>` : '<span class="muted">–</span>'}</td>
       <td class="dim" style="white-space:normal;min-width:160px">${o.taken ? "–" : esc(o.reason)}</td>
       <td class="r num">${px(o.entry_price)} → ${px(o.exit_price)}</td><td class="num">${esc(o.exit_time) || "–"}</td>
       <td class="r num ${cls(o.move_pct)}">${pct(o.move_pct)}</td>
       <td class="r num">${o.taken ? `<b>${money(o.net)}</b>` : `${money(o.net)}<div class="muted" style="font-size:10px">would be</div>`}</td>
       <td class="dim">${esc(o.exit_reason || "")}</td></tr>`).join("")
-      || `<tr><td colspan="11" class="empty">Nothing here</td></tr>`;
+      || `<tr><td colspan="12" class="empty">Nothing here</td></tr>`;
   }
   function simChart(R) {
     const svg = $("simChart"), tip = $("simTip"); if (!svg) return;

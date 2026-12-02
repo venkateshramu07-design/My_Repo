@@ -54,6 +54,8 @@ class Config:
     second_only_after_win: bool = False  # short side: a further short today only if the previous one closed in profit
     alert_interval_minutes: float = 15   # how often Chartink sends the alert
     decision_start: object = None        # alerts before this time are ignored for fresh / in-a-row checks
+    quality_scores: bool = True          # score each fresh short signal (see quality.py)
+    min_quality_score: int = 0           # 0 = take any fresh signal; 5 = only signals scoring 5/6 or more
 
     @classmethod
     def from_env(cls):
@@ -92,6 +94,8 @@ class Config:
         # how often Chartink sends alerts; the signal timeout defaults to one interval + 1 minute
         cfg.alert_interval_minutes = float(os.getenv("ALERT_INTERVAL_MINUTES", "15"))
         cfg.second_only_after_win = _bool("SECOND_ONLY_AFTER_WIN", False)
+        cfg.quality_scores = _bool("QUALITY_SCORES", True)
+        cfg.min_quality_score = int(os.getenv("MIN_QUALITY_SCORE", "0") or 0)
         cfg.decision_start = _time("DECISION_START", "00:00") if os.getenv("DECISION_START", "").strip() else None
         if not cfg.signal_timeout_minutes:
             cfg.signal_timeout_minutes = cfg.alert_interval_minutes + 1
@@ -120,6 +124,8 @@ class Config:
             raise ValueError("LONG_CONFIRM_ALERTS, LONG_MAX_OPEN and LONG_MAX_PER_DAY must be at least 1")
         if self.daily_loss_limit < 0:
             raise ValueError("DAILY_LOSS_LIMIT can't be negative (0 turns it off)")
+        if not 0 <= self.min_quality_score <= 6:
+            raise ValueError("MIN_QUALITY_SCORE must be between 0 and 6")
         if self.alert_interval_minutes < 1:
             raise ValueError("ALERT_INTERVAL_MINUTES must be at least 1")
         if self.signal_timeout_minutes <= 0:

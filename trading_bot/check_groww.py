@@ -82,6 +82,18 @@ def main():
     check(f"8. Quote of {SYMBOL} (needed only for MAX_PRIOR_MOVE_PCT)", "Same as above: live data not in your plan.",
           lambda: f"{broker.day_change_pct(SYMBOL):+.2f}% today")
 
+    from broker import now_ist
+    def nifty():
+        v = broker.index_day_change()
+        if v is None:
+            raise RuntimeError("no Nifty quote returned")
+        return f"Nifty {v:+.2f}% today"
+    check("9. Nifty index (quality check: market)", "The quality score's market check will show '?' (counted as passed).", nifty)
+    def candles():
+        c = broker.candles(SYMBOL, now_ist())
+        return f"{len(c)} finished 15-min candles of {SYMBOL} today" if c else "none yet (normal before 9:30 or on holidays)"
+    check("10. 15-minute candles (quality check: push + candle)", "Those two checks will show '?' (counted as passed).", candles)
+
     ok = sum(results)
     print(f"\n{ok} of {len(results)} checks passed.")
     if all(results[:6]):

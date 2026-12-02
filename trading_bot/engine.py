@@ -209,9 +209,27 @@ class Engine:
                     if B.confirm > 1:
                         return done(f"no entry: no stock has been a fresh signal for {B.confirm} alerts in a row yet")
                     return done("no entry: no fresh signal (all stocks were already in the previous alert)")
+            # quality score (short side): rank the fresh signals, and skip weak ones if MIN_QUALITY_SCORE is set
+            notes = {}
+            if B.name == "main" and getattr(self.cfg, "quality_scores", True):
+                import quality
+                qs = {s: quality.score(self, s, book, alert_id, now, B.side) for s, _ in candidates}
+                need = getattr(self.cfg, "min_quality_score", 0) or 0
+                if need or any(q["has_data"] for q in qs.values()):   # only show scores backed by market data
+                    notes = {s: f"quality {q['text']}" for s, q in qs.items()}
+                    results.append("quality: " + ", ".join(f"{s} {qs[s]['text']}" for s, _ in candidates))
+                if need:
+                    candidates = sorted(candidates, key=lambda c: -qs[c[0]]["score"])  # best first (stable)
+                    weak = [(s, p) for s, p in candidates if qs[s]["score"] < need]
+                    candidates = [(s, p) for s, p in candidates if qs[s]["score"] >= need]
+                    if weak:
+                        results.append(f"skipped (quality below {need}): " + ", ".join(
+                            f"{s} {qs[s]['score']}/6 (failed: {', '.join(qs[s]['failed']) or '-'})" for s, _ in weak))
+                    if not candidates:
+                        return done(f"no entry: no fresh signal scored {need}+ on quality")
             skipped = []
             entered = 0
-            for n, (symbol, price) in enumerate(candidates):  # first eligible stocks, in the alert's order
+            for n, (symbol, price) in enumerate(candidates):  # first eligible stocks (best quality first if filtering)
                 rest = [s for s, _ in candidates[n:]]
                 if len(self.store.active_trades(book)) >= B.max_open:
                     results.append(f"skipped {', '.join(rest)}: max {B.max_open} open trades reached")
@@ -223,7 +241,7 @@ class Engine:
                 if reason:
                     skipped.append(f"{symbol} ({reason})")
                     continue
-                results.append(self.enter(symbol, price, scan, now, B))
+                results.append(self.enter(symbol, price, scan, now, B, note=notes.get(symbol)))
                 entered += 1
             if not entered and skipped:
                 results.append("no entry: skipped " + ", ".join(skipped))
@@ -324,7 +342,7 @@ class Engine:
         trade.update(sl_order_id=oid, sl_price=trigger)
         return True
 
-    def enter(self, symbol, alert_price, scan, now, B=None):
+    def enter(self, symbol, alert_price, scan, now, B=None, note=None):
         B = B or self.books["main"]
         side = B.side
         try:
@@ -361,7 +379,7 @@ class Engine:
         trade_id = self.store.add_trade(
             day=now.date().isoformat(), symbol=symbol, side=side, qty=filled, scan_name=scan,
             entry_time=now.isoformat(timespec="seconds"), entry_price=entry,
-            last_signal_at=now.isoformat(timespec="seconds"), status="OPEN", book=B.name,
+            last_signal_at=now.isoformat(timespec="seconds"), status="OPEN", book=B.name, note=note,
         )
         trade = self.store.get_trade(trade_id)
         self.place_stop(trade)

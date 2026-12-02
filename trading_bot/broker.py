@@ -2,7 +2,7 @@
 import logging
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 log = logging.getLogger("broker")
@@ -18,6 +18,17 @@ def now_ist():
 
 class BrokerError(Exception):
     pass
+
+
+def _ts(v):
+    """A candle timestamp (epoch seconds/ms or ISO text) as an IST datetime."""
+    try:
+        if isinstance(v, str):
+            t = datetime.fromisoformat(v.replace("Z", "+00:00"))
+            return t.astimezone(IST) if t.tzinfo else t.replace(tzinfo=IST)
+        return datetime.fromtimestamp(v / 1000 if v > 1e11 else v, IST)
+    except (ValueError, TypeError, OSError):
+        return None
 
 
 class GrowwBroker:
@@ -68,6 +79,45 @@ class GrowwBroker:
         data = g.get_ltp(exchange_trading_symbols=(key,), segment=g.SEGMENT_CASH, timeout=5)
         value = data.get(key) if isinstance(data, dict) else None
         return float(value) if value else None
+
+    def candles(self, symbol, now):
+        """Today's finished 15-minute candles up to now: [(start, open, high, low, close)] (cached for a minute)."""
+        key = ("c", symbol)
+        hit = self._ltp_cache.get(key)
+        if hit and time.monotonic() - hit[0] < 60:
+            return hit[1]
+        g = self.client()
+        r = g.get_historical_candle_data(
+            trading_symbol=symbol, exchange=self.cfg.exchange, segment=g.SEGMENT_CASH,
+            start_time=f"{now:%Y-%m-%d} 09:15:00", end_time=f"{now:%Y-%m-%d %H:%M:%S}", interval_in_minutes=15, timeout=8)
+        out = []
+        for c in (r or {}).get("candles") or []:
+            t = _ts(c[0])
+            if t and t + timedelta(minutes=15) <= now:
+                out.append((t, float(c[1]), float(c[2]), float(c[3]), float(c[4])))
+        self._ltp_cache[key] = (time.monotonic(), out)
+        return out
+
+    def index_day_change(self):
+        """Nifty 50's % change today, or None if Groww doesn't give it (cached for a minute)."""
+        hit = self._ltp_cache.get(("i", "NIFTY"))
+        if hit and time.monotonic() - hit[0] < 60:
+            return hit[1]
+        g, val = self.client(), None
+        for sym in ("NIFTY", "NIFTY 50", "NIFTY50"):
+            try:
+                q = g.get_quote(trading_symbol=sym, exchange="NSE", segment=g.SEGMENT_CASH, timeout=5)
+            except Exception:
+                continue
+            if isinstance(q, dict):
+                if q.get("day_change_perc") is not None:
+                    val = float(q["day_change_perc"])
+                elif q.get("last_price") and (q.get("ohlc") or {}).get("close"):
+                    val = (float(q["last_price"]) / float(q["ohlc"]["close"]) - 1) * 100
+                if val is not None:
+                    break
+        self._ltp_cache[("i", "NIFTY")] = (time.monotonic(), val)
+        return val
 
     def available_margin(self):
         """Margin free for intraday (MIS) equity trades, in rupees, or None if Groww doesn't say."""
@@ -226,6 +276,12 @@ class PaperBroker:
 
     def available_margin(self):
         return None  # paper trades use no real margin, so the check is skipped
+
+    def candles(self, symbol, now):
+        return self.data.candles(symbol, now) if self.data and hasattr(self.data, "candles") else None
+
+    def index_day_change(self):
+        return self.data.index_day_change() if self.data and hasattr(self.data, "index_day_change") else None
 
     def market_order(self, symbol, side, qty, ref):
         oid = f"PAPER-{len(self.orders) + 1}"

@@ -48,6 +48,9 @@ class HistoryPrices:
     def __init__(self, client, day, clock, progress=None):
         self.g, self.day, self.clock, self.progress = client, day, clock, progress
         self.fetched = 0
+        d = datetime.strptime(day, "%Y-%m-%d").date()
+        self._date = d
+        self._from = (d - timedelta(days=6)).isoformat()   # a few days back, for yesterday's close
 
     def _load(self, sym):
         key = (self.day, sym)
@@ -61,7 +64,7 @@ class HistoryPrices:
             try:
                 r = self.g.get_historical_candle_data(
                     trading_symbol=sym, exchange=self.g.EXCHANGE_NSE, segment=self.g.SEGMENT_CASH,
-                    start_time=f"{self.day} 09:15:00", end_time=f"{self.day} 15:30:00", interval_in_minutes=1, timeout=15)
+                    start_time=f"{self._from} 09:15:00", end_time=f"{self.day} 15:30:00", interval_in_minutes=1, timeout=15)
                 for c in (r or {}).get("candles") or []:
                     ts = c[0]
                     if isinstance(ts, str):
@@ -91,8 +94,35 @@ class HistoryPrices:
         earlier = [t for t in rows if t < minute]
         return rows[max(earlier)][3] if earlier else None
 
+    def _prev_close(self, sym):
+        rows = self._load(sym)
+        before = [t for t in rows if t.date() < self._date]
+        return rows[max(before)][3] if before else None
+
     def day_change_pct(self, sym):
-        return None
+        p, pc = self.ltp(sym), self._prev_close(sym)
+        return (p / pc - 1) * 100 if p and pc else None
+
+    def candles(self, sym, now):
+        """Today's finished 15-minute candles up to the simulated time, built from 1-minute data."""
+        rows = self._load(sym)
+        out = {}
+        for t in sorted(rows):
+            if t.date() != self._date:
+                continue
+            start = t.replace(minute=t.minute - t.minute % 15)
+            if start + timedelta(minutes=15) > now:
+                break
+            o, h, l, c = rows[t]
+            if start not in out:
+                out[start] = [start, o, h, l, c]
+            else:
+                k = out[start]
+                k[2], k[3], k[4] = max(k[2], h), min(k[3], l), c
+        return [tuple(v) for v in out.values()]
+
+    def index_day_change(self):
+        return self.day_change_pct("NIFTY")
 
 
 def run_variant(cfg, alerts, prices, clock, day):
@@ -173,6 +203,17 @@ def miss_reason(decision, entry_at, cfg):
     return "Not traded (no entry that alert)"
 
 
+def _by_score(opps):
+    """How every short signal did, grouped by its quality score (signals without a score are left out)."""
+    g = defaultdict(list)
+    for o in opps:
+        if o.get("qscore") is not None:
+            g[o["qscore"]].append(o)
+    return [dict(score=k, taken=sum(1 for o in v if o["taken"]), **_sum(v),
+                 avg=round(sum(o["net"] or 0 for o in v) / len(v), 2) if v else 0)
+            for k, v in sorted(g.items())]
+
+
 def _curve(rows):
     pts, cum = [dict(t="09:15", v=0.0)], 0.0
     for r in sorted((r for r in rows if r["net"] is not None), key=lambda r: r["exit_time"] or "99"):
@@ -224,6 +265,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None):
     for o in missed:
         by_reason[o["reason"]].append(o)
     reasons = sorted(({"reason": k, **_sum(v)} for k, v in by_reason.items()), key=lambda x: x["net"])
+    by_score = _by_score(opps)
     return dict(
         day=day.isoformat(),
         alerts=dict(short=sum(1 for x in alerts if x[1] == "main"), long=sum(1 for x in alerts if x[1] == "long")),
@@ -232,7 +274,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None):
         taken=_sum([o for o in opps if o["taken"]]), missed=_sum(missed), all=_sum(opps),
         missed_winners=round(sum(o["net"] for o in missed if (o["net"] or 0) > 0), 2),
         missed_losers=round(sum(o["net"] for o in missed if (o["net"] or 0) <= 0 and o["net"] is not None), 2),
-        reasons=reasons, opportunities=opps,
+        reasons=reasons, opportunities=opps, by_score=by_score,
         curves=dict(taken=a["curve"], missed=_curve(missed), all=_curve(opps)),
         margin_per_trade=base.margin_per_trade,
     )
@@ -291,7 +333,7 @@ def simulate_range(base, alerts_by_day, client, progress=None):
         missed_winners=round(sum(o["net"] for o in missed if (o["net"] or 0) > 0), 2),
         missed_losers=round(sum(o["net"] for o in missed if o["net"] is not None and o["net"] <= 0), 2),
         reasons=sorted(({"reason": k, **v} for k, v in reasons.items()), key=lambda x: x["net"]),
-        opportunities=opps, decisions=decisions,
+        opportunities=opps, decisions=decisions, by_score=_by_score(opps),
         curves=single["curves"] if single else None,   # intraday curves only for a single day
     )
 

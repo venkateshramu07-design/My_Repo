@@ -789,7 +789,7 @@ def test_simulator_replays_logged_alerts(bot):
     assert res["taken"]["net"] + res["missed"]["net"] == pytest.approx(res["all"]["net"], abs=0.05)
     assert res["days"] == 1 and res["daily"][0]["day"] == DAY and res["curves"]["taken"][0]["t"] == "09:15"
     decs = res["decisions"]
-    assert [d["time"] for d in decs] == ["11:00", "11:15", "11:30", "11:45", "12:00"] and decs[0]["result"].startswith("entered SELL AAA")
+    assert [d["time"] for d in decs] == ["11:00", "11:15", "11:30", "11:45", "12:00"] and "entered SELL AAA" in decs[0]["result"] and "quality: AAA " in decs[0]["result"]
 
 
 def test_explains_fresh_signal_skipped_when_slots_full(monkeypatch):
@@ -974,3 +974,68 @@ def test_report_range_text(bot):
     assert txt.startswith("TRADE BOT REPORT 2026-11-26 to 2026-11-27: 2 days")
     assert "TRADE BOT DAY REPORT 2026-11-26" in txt and "TRADE BOT DAY REPORT 2026-11-27" in txt
 
+
+
+class _Market:
+    """Fake market data for the quality score."""
+    def __init__(self, day=27):
+        from datetime import datetime as _d
+        st = lambda hh, mm: _d(2026, 11, day, hh, mm, tzinfo=IST)
+        self.c = {  # (start, open, high, low, close)
+            "AAA": [(st(10, 30), 100, 100.1, 99.9, 99.95), (st(10, 45), 99.9, 100.0, 99.4, 99.5)],   # pushed down, wide candle
+            "BBB": [(st(10, 30), 100, 100.05, 99.98, 100.0), (st(10, 45), 100, 100.02, 99.97, 99.95)],  # sagging, tiny candle
+        }
+        self.chg = {"AAA": -1.0, "BBB": -5.0}
+        self.nifty = -0.3
+    def ltp(self, s): return None
+    def candles(self, s, now): return [c for c in self.c.get(s, []) if c[0].timestamp() + 900 <= now.timestamp()]
+    def day_change_pct(self, s): return self.chg.get(s)
+    def index_day_change(self): return self.nifty
+
+
+def test_quality_score_and_filter(monkeypatch):
+    b = Bot(monkeypatch, fresh_signal_only=True, max_open_trades=1, min_quality_score=5)
+    b.broker.data = _Market()
+    b.at("11:00")
+    r = b.alert("BBB,AAA", "100,100")
+    assert "quality: BBB 3/6 ✓✓✗✗✓✗, AAA 6/6 ✓✓✓✓✓✓" in r
+    assert "skipped (quality below 5): BBB 3/6 (failed: fell 0.3%+ in 30 min, signal candle 0.4%+, not already down >4%)" in r
+    assert "entered SELL AAA" in r and not any(o["symbol"] == "BBB" for o in b.broker.orders)
+    assert b.store.active_trade()["note"] == "quality 6/6 ✓✓✓✓✓✓"
+
+
+def test_quality_ranks_best_first_and_market_check(monkeypatch):
+    b = Bot(monkeypatch, fresh_signal_only=True, max_open_trades=1, min_quality_score=3)
+    m = _Market(); m.nifty = -1.2          # market already down >0.75%: that check fails for everyone
+    b.broker.data = m
+    b.at("11:00")
+    r = b.alert("BBB,AAA", "100,100")
+    assert "AAA 5/6 ✓✗✓✓✓✓" in r and "BBB 2/6" in r
+    assert "entered SELL AAA" in r                     # the better one, although listed second
+
+
+def test_quality_off_by_default_takes_first_and_shows_scores(monkeypatch):
+    b = Bot(monkeypatch, fresh_signal_only=True, max_open_trades=1, max_prior_move_pct=0)
+    b.broker.data = _Market()
+    b.at("11:00")
+    r = b.alert("BBB,AAA", "100,100")
+    assert "quality: BBB 3/6" in r and "entered SELL BBB" in r   # no filter: list order, scores only shown
+    assert b.store.active_trade()["note"] == "quality 3/6 ✓✓✗✗✓✗"
+
+
+def test_quality_first_signal_check(monkeypatch):
+    b = Bot(monkeypatch, fresh_signal_only=True, max_open_trades=2)
+    b.broker.data = _Market()
+    b.at("10:30"); b.alert("AAA", "100")
+    b.at("10:45"); b.alert("CCC", "100")          # AAA drops out (and is closed)
+    b.at("11:00"); r = b.alert("AAA", "100")      # AAA back: fresh again, but not its first signal today
+    assert "AAA 5/6 ✓✓✓✓✗✓" in r
+
+
+def test_min_quality_score_setting(monkeypatch):
+    monkeypatch.setenv("WEBHOOK_SECRET", SECRET)
+    monkeypatch.setenv("MIN_QUALITY_SCORE", "5")
+    assert Config.from_env().min_quality_score == 5
+    monkeypatch.setenv("MIN_QUALITY_SCORE", "9")
+    with pytest.raises(ValueError):
+        Config.from_env()
