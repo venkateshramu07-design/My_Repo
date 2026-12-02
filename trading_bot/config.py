@@ -57,15 +57,6 @@ class Config:
     quality_scores: bool = True          # score each fresh short signal (see quality.py)
     min_quality_score: int = 0           # 0 = take any fresh signal; 5 = only signals scoring 5/6 or more
     min_quality_score_long: int = 0      # the same for the long side
-    # exits (short side; LONG_* for the long side). TARGET_PCT=0 = no profit target.
-    # SIGNAL_EXIT=false: hold the trade when Chartink drops the stock; exit only on target, stop, TIME_EXIT or square-off.
-    target_pct: float = 0.0
-    signal_exit: bool = True
-    time_exit: object = None
-    long_target_pct: float = 0.0
-    long_stop_loss_pct: float = None
-    long_signal_exit: bool = True
-    long_time_exit: object = None
 
     @classmethod
     def from_env(cls):
@@ -107,14 +98,6 @@ class Config:
         cfg.quality_scores = _bool("QUALITY_SCORES", True)
         cfg.min_quality_score = int(os.getenv("MIN_QUALITY_SCORE", "0") or 0)
         cfg.min_quality_score_long = int(os.getenv("MIN_QUALITY_SCORE_LONG", "0") or 0)
-        cfg.target_pct = float(os.getenv("TARGET_PCT", "0") or 0)
-        cfg.signal_exit = _bool("SIGNAL_EXIT", True)
-        cfg.time_exit = _time("TIME_EXIT", "00:00") if os.getenv("TIME_EXIT", "").strip() else None
-        cfg.long_target_pct = float(os.getenv("LONG_TARGET_PCT", "0") or 0)
-        raw_sl = os.getenv("LONG_STOP_LOSS_PCT", "").strip()
-        cfg.long_stop_loss_pct = float(raw_sl) if raw_sl else cfg.stop_loss_pct
-        cfg.long_signal_exit = _bool("LONG_SIGNAL_EXIT", True)
-        cfg.long_time_exit = _time("LONG_TIME_EXIT", "00:00") if os.getenv("LONG_TIME_EXIT", "").strip() else None
         cfg.decision_start = _time("DECISION_START", "00:00") if os.getenv("DECISION_START", "").strip() else None
         if not cfg.signal_timeout_minutes:
             cfg.signal_timeout_minutes = cfg.alert_interval_minutes + 1
@@ -145,13 +128,6 @@ class Config:
             raise ValueError("DAILY_LOSS_LIMIT can't be negative (0 turns it off)")
         if not (0 <= self.min_quality_score <= 6 and 0 <= self.min_quality_score_long <= 6):
             raise ValueError("MIN_QUALITY_SCORE and MIN_QUALITY_SCORE_LONG must be between 0 and 6")
-        if self.target_pct < 0 or self.long_target_pct < 0 or (self.long_stop_loss_pct or 0) < 0:
-            raise ValueError("TARGET_PCT, LONG_TARGET_PCT and LONG_STOP_LOSS_PCT can't be negative")
-        for name, on, tgt, sl in (("short", self.signal_exit, self.target_pct, self.stop_loss_pct),
-                                  ("long", self.long_signal_exit, self.long_target_pct,
-                                   self.stop_loss_pct if self.long_stop_loss_pct is None else self.long_stop_loss_pct)):
-            if not on and not (tgt and sl):
-                raise ValueError(f"{name} side: with the signal exit off, set both a target and a stop-loss")
         if self.alert_interval_minutes < 1:
             raise ValueError("ALERT_INTERVAL_MINUTES must be at least 1")
         if self.signal_timeout_minutes <= 0:
