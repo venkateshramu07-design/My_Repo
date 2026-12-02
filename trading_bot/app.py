@@ -29,6 +29,7 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
     store = store or Store(cfg.db_path)
     engine = Engine(cfg, broker or make_broker(cfg), store)
     app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024   # room for uploaded Chartink exports
     app.engine = engine
 
     def check_secret(secret):
@@ -135,7 +136,8 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
             return jsonify(state="error", error="Use dates like 2026-11-30"), 400
         if day_to < day_from:
             return jsonify(state="error", error="The 'to' date must be on or after the 'from' date"), 400
-        return jsonify(simulate_day.start_job(engine, store, day_from, day_to))
+        uploads = {k: v for k, v in (("main", p.get("short_csv")), ("long", p.get("long_csv"))) if v} or None
+        return jsonify(simulate_day.start_job(engine, store, day_from, day_to, uploads=uploads))
 
     @app.get("/api/simulate/<secret>")
     def simulate_status(secret):

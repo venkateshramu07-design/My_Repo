@@ -60,11 +60,13 @@ class HistoryPrices:
         if hit and not (today_open and _time.monotonic() - hit[0] > 300):
             return hit[1]
         rows = {}
-        for attempt in range(3):
+        for attempt, interval in enumerate((1, 1, 5, 15)):   # 1-minute first; older days may only have 5/15-minute
+            if rows:
+                break
             try:
                 r = self.g.get_historical_candle_data(
                     trading_symbol=sym, exchange=self.g.EXCHANGE_NSE, segment=self.g.SEGMENT_CASH,
-                    start_time=f"{self._from} 09:15:00", end_time=f"{self.day} 15:30:00", interval_in_minutes=1, timeout=15)
+                    start_time=f"{self._from} 09:15:00", end_time=f"{self.day} 15:30:00", interval_in_minutes=interval, timeout=15)
                 for c in (r or {}).get("candles") or []:
                     ts = c[0]
                     if isinstance(ts, str):
@@ -74,7 +76,6 @@ class HistoryPrices:
                         t = datetime.fromtimestamp(ts / 1000 if ts > 1e11 else ts, IST)
                     rows[t.replace(second=0, microsecond=0)] = (float(c[1]), float(c[2]), float(c[3]), float(c[4]),
                                                                 float(c[5]) if len(c) > 5 and c[5] is not None else 0.0)
-                break
             except Exception:
                 _time.sleep(1.5)
         _time.sleep(0.15)  # stay well inside Groww's rate limits
@@ -362,7 +363,30 @@ _job = {"state": "idle"}
 _job_lock = threading.Lock()
 
 
-def start_job(engine, store, day_from, day_to=None):
+def parse_chartink_export(text, book):
+    """A Chartink backtest export (Date, Symbol, ...) as alerts: {date: [(alert time, book, payload)]}.
+    Chartink labels each 15-minute candle by its start; the alert for it arrives when it closes (+15 min)."""
+    import csv as _csv
+    import io
+    slots = defaultdict(list)
+    for r in _csv.DictReader(io.StringIO(text.lstrip("\ufeff"))):
+        try:
+            t = datetime.strptime((r.get("Date") or "").strip(), "%d-%m-%Y %I:%M %p")
+        except ValueError:
+            continue
+        sym = (r.get("Symbol") or "").strip().upper()
+        if sym and sym not in slots[t]:
+            slots[t].append(sym)
+    out = defaultdict(list)
+    for t, syms in slots.items():
+        when = (t + timedelta(minutes=15, seconds=9)).replace(tzinfo=IST)
+        out[when.date()].append((when, book, {"stocks": ",".join(syms), "trigger_prices": "",
+                                              "scan_name": "Chartink export (long)" if book == "long" else "Chartink export"}))
+    return out
+
+
+def start_job(engine, store, day_from, day_to=None, uploads=None):
+    """uploads: {"main": csv_text, "long": csv_text} to replay Chartink exports instead of the logged live alerts."""
     from dashboard import _groww
     day_to = day_to or day_from
     with _job_lock:
@@ -374,15 +398,26 @@ def start_job(engine, store, day_from, day_to=None):
             _job.update(state="error", error="Groww keys aren't set, so price history can't be loaded.")
             return dict(_job)
         by_day = {}
-        for d in store.alert_days():
-            day = datetime.strptime(d, "%Y-%m-%d").date()
-            if day_from <= day <= day_to:
-                a = parse_alerts(store.alerts_on(d))
-                if a:
-                    by_day[day] = a
+        if uploads:
+            merged = defaultdict(list)
+            for book, text in uploads.items():
+                if text and book in engine.books:
+                    for day, alerts in parse_chartink_export(text, book).items():
+                        merged[day] += alerts
+            for day, alerts in merged.items():
+                if day_from <= day <= day_to and day.weekday() < 5:
+                    by_day[day] = sorted(alerts, key=lambda a: (a[0], a[1]))
+        else:
+            for d in store.alert_days():
+                day = datetime.strptime(d, "%Y-%m-%d").date()
+                if day_from <= day <= day_to:
+                    a = parse_alerts(store.alerts_on(d))
+                    if a:
+                        by_day[day] = a
         if not by_day:
             _job.clear()
-            _job.update(state="error", error=f"No Chartink alerts were logged between {day_from} and {day_to}.")
+            where = "in the uploaded files" if uploads else "logged by the bot"
+            _job.update(state="error", error=f"No Chartink alerts {where} between {day_from} and {day_to}.")
             return dict(_job)
         if len(by_day) > MAX_RANGE_DAYS:
             _job.clear()
@@ -390,11 +425,13 @@ def start_job(engine, store, day_from, day_to=None):
             return dict(_job)
         _job.clear()
         _job.update(state="running", progress="Starting…",
-                    params=dict(day_from=day_from.isoformat(), day_to=day_to.isoformat()))
+                    params=dict(day_from=day_from.isoformat(), day_to=day_to.isoformat(),
+                                source="Chartink export" if uploads else "live alerts"))
 
     def work():
         try:
             res = simulate_range(engine.cfg, by_day, g.client(), progress=lambda msg: _job.update(progress=msg))
+            res["source"] = "Chartink export (uploaded)" if uploads else "live alerts logged by the bot"
             _job.update(state="done", result=res, finished=now_ist().strftime("%H:%M:%S"))
         except Exception as e:
             _job.update(state="error", error=str(e)[:300])

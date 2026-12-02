@@ -328,6 +328,15 @@
     <div class="pane pb" id="pane-alerts"><div class="feed" id="feed"></div></div>
 
     <div class="pane pb" id="pane-sim">
+      <div class="simbar" style="margin-bottom:10px">
+        <label>Signals from
+          <select id="simSrc" style="height:34px;padding:0 10px;border-radius:8px;border:1px solid var(--line-2);background:var(--panel-2);color:var(--text);font:13px Inter,sans-serif">
+            <option value="live">Live alerts the bot received</option>
+            <option value="csv">Chartink export files (upload)</option>
+          </select></label>
+        <label id="simCsvS" style="display:none">Short export (Test_000…csv)<input type="file" id="simFileS" accept=".csv,text/csv" style="height:auto;padding:6px"></label>
+        <label id="simCsvL" style="display:none">Long export (Int_001…csv)<input type="file" id="simFileL" accept=".csv,text/csv" style="height:auto;padding:6px"></label>
+      </div>
       <div class="simbar">
         <label>From<input type="date" id="simFrom"></label>
         <label>To<input type="date" id="simTo"></label>
@@ -745,30 +754,46 @@
   // ---------- simulator ----------
   const SIM = location.pathname.replace("/dashboard/", "/api/simulate/");
   let simFilter = "all";
+  // signal source: live alerts, or uploaded Chartink exports (replayed with Groww prices on the server)
+  const csvText = {S: "", L: ""}; let csvDays = [];
+  const csvDates = (t) => { const set = new Set(); for (const line of t.split(/\r?\n/).slice(1)) { const m = line.match(/^"?(\d\d)-(\d\d)-(\d{4})/); if (m) set.add(`${m[3]}-${m[2]}-${m[1]}`); } return set; };
+  function csvRange() {
+    const all = new Set([...csvDates(csvText.S), ...csvDates(csvText.L)]); csvDays = [...all].sort();
+    if (csvDays.length) { $("simFrom").value = csvDays[Math.max(0, csvDays.length - 10)]; $("simTo").value = csvDays[csvDays.length - 1];
+      $("simAvail").textContent = `Files cover ${csvDays.length} trading days (${csvDays[0]} to ${csvDays[csvDays.length - 1]}). Up to 31 days per run; prices come from Groww's history.`; }
+  }
+  const readFile = (inp, key) => inp.onchange = () => { const f = inp.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { csvText[key] = String(r.result); csvRange(); }; r.readAsText(f); };
+  readFile($("simFileS"), "S"); readFile($("simFileL"), "L");
+  $("simSrc").onchange = () => { const csv = $("simSrc").value === "csv";
+    $("simCsvS").style.display = $("simCsvL").style.display = csv ? "" : "none";
+    if (csv) csvRange(); else simAvail(simDays); };
   $("simRun").onclick = async () => {
+    if ($("simSrc").value === "csv" && !csvText.S && !csvText.L) { $("simMsg").innerHTML = '<span class="down">Pick at least one Chartink export file first.</span>'; return; }
     $("simRun").disabled = true;
     try {
       const res = await fetch(SIM, {method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({from: $("simFrom").value, to: $("simTo").value || $("simFrom").value})});
+        body: JSON.stringify(Object.assign({from: $("simFrom").value, to: $("simTo").value || $("simFrom").value},
+          $("simSrc").value === "csv" ? {short_csv: csvText.S || null, long_csv: csvText.L || null} : {}))});
       simShow(await res.json());
     } catch (e) { $("simMsg").innerHTML = `<span class="down">Couldn't start the simulation.</span>`; $("simRun").disabled = false; }
   };
   let simDays = [];
   async function simPoll() { try { const r = await fetch(SIM, {cache: "no-store"}); const j = await r.json(); simAvail(j.days_available); simShow(j); } catch (e) {} }
   function simAvail(days) {
-    if (!days) return; simDays = days;
+    if (!days) return; simDays = days; if ($("simSrc").value === "csv") return;
     $("simAvail").textContent = days.length ? `Days with logged alerts: ${days.length} (${days[0]} to ${days[days.length - 1]}). Only these can be simulated.` : "No logged alerts yet.";
     if (!$("simFrom").value && days.length) { $("simFrom").value = days[days.length - 1]; $("simTo").value = days[days.length - 1]; }
   }
   $("simPresets").onclick = (e) => {
-    const b = e.target.closest("button"); if (!b || !simDays.length) return;
-    const r = b.dataset.r, today = istDate() || simDays[simDays.length - 1], last = simDays[simDays.length - 1];
+    const pool = $("simSrc").value === "csv" ? csvDays : simDays;
+    const b = e.target.closest("button"); if (!b || !pool.length) return;
+    const r = b.dataset.r, today = istDate() || pool[pool.length - 1], last = pool[pool.length - 1];
     let from = last, to = last;
     if (r === "today") { from = to = today; }
-    else if (r === "yday") { const prev = simDays.filter(d => d < today); from = to = prev.length ? prev[prev.length - 1] : last; }
-    else if (r === "5" || r === "10") { const k = simDays.slice(-Number(r)); from = k[0]; to = k[k.length - 1]; }
+    else if (r === "yday") { const prev = pool.filter(d => d < today); from = to = prev.length ? prev[prev.length - 1] : last; }
+    else if (r === "5" || r === "10") { const k = pool.slice(-Number(r)); from = k[0]; to = k[k.length - 1]; }
     else if (r === "month") { from = today.slice(0, 8) + "01"; to = today; }
-    else if (r === "all") { from = simDays[0]; to = last; }
+    else if (r === "all") { from = pool[Math.max(0, pool.length - 31)]; to = last; }
     $("simFrom").value = from; $("simTo").value = to;
   };
   function simShow(j) {
@@ -837,7 +862,7 @@
         <td class="barcell hide-sm"><div class="hbar"><i style="${r.net >= 0 ? "left:50%" : "right:50%"};width:${Math.abs(r.net) / m * 50}%;background:var(--${r.net >= 0 ? "up" : "down"})"></i></div></td>
         <td class="r num">${money(r.net)}</td><td class="hide-sm">${verdict}</td></tr>`; }).join("") || `<tr><td colspan="6" class="empty">You didn't miss any signal</td></tr>`;
     $("simOut").innerHTML = `
-      <div class="muted" style="font-size:12px">${R.days > 1 ? `${esc(R.day_from)} to ${esc(R.day_to)} · ${R.days} trading days` : esc(R.day_from)} · ${R.alerts.short} short-scan and ${R.alerts.long} long-scan alerts · your trade window ${esc(R.rules)} · ${inr(R.margin_per_trade)} margin a trade · Groww 1-minute prices</div>
+      <div class="muted" style="font-size:12px"><b>${esc(R.source || "live alerts")}</b> · ${R.days > 1 ? `${esc(R.day_from)} to ${esc(R.day_to)} · ${R.days} trading days` : esc(R.day_from)} · ${R.alerts.short} short-scan and ${R.alerts.long} long-scan alerts · your trade window ${esc(R.rules)} · ${inr(R.margin_per_trade)} margin a trade · Groww 1-minute prices</div>
       ${simStory(R)}
       ${R.days > 1 ? `<div class="sub" style="margin-top:12px"><h3>Day by day</h3><div class="scroll"><table>
         <thead><tr><th>Day</th><th class="r">Your rules</th><th class="r">Missed (would be)</th><th class="r">Every signal</th><th class="r">Taken / missed</th><th class="r">Running: your rules</th><th class="r">Running: every signal</th></tr></thead><tbody>

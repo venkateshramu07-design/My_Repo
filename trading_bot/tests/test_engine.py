@@ -1094,3 +1094,44 @@ def test_long_quality_unknown_data_counts_as_passed(monkeypatch):
     _long_alert(b, "10:30", "LLL"); _long_alert(b, "10:45", "LLL")
     r = _long_alert(b, "11:00", "LLL")
     assert "LLL 6/6 ✓✓✓??✓" in r and "entered BUY LLL" in r
+
+
+def test_parse_chartink_export_times():
+    import simulate_day
+    txt = '﻿"Date","Symbol","Marketcapname","Sector"\n"27-11-2026 10:45 am","AAA","Largecap","X"\n"27-11-2026 10:45 am","BBB","Midcap","Y"\n"27-11-2026 11:00 am","AAA","Largecap","X"\n'
+    out = simulate_day.parse_chartink_export(txt, "main")
+    (day, alerts), = out.items()
+    assert str(day) == "2026-11-27"
+    assert [(a[0].strftime("%H:%M"), a[2]["stocks"]) for a in sorted(alerts)] == [("11:00", "AAA,BBB"), ("11:15", "AAA")]
+
+
+def test_simulator_replays_uploaded_export(bot):
+    import time as _t
+    import simulate_day
+    from datetime import datetime as _dt
+
+    class Client:
+        EXCHANGE_NSE, SEGMENT_CASH = "NSE", "CASH"
+        def get_historical_candle_data(self, trading_symbol, start_time, end_time, **k):
+            d = _dt.strptime(end_time[:10], "%Y-%m-%d")
+            start = int(_dt(d.year, d.month, d.day, 9, 15, tzinfo=IST).timestamp())
+            return {"candles": [[start + 60 * i, 1000 * (1 - 0.001 * min(i, 135)), 0, 0, 1000, 1] for i in range(375)]}
+
+    class Data:
+        def ltp(self, s): return None
+        def client(self): return Client()
+    bot.broker.data = Data()
+    simulate_day._candles.clear()
+    csv_txt = '"Date","Symbol","Marketcapname","Sector"\n' + "".join(
+        f'"26-11-2026 {t}","{s}","Largecap","X"\n' for t, s in (("10:45 am", "AAA"), ("11:00 am", "AAA"), ("11:00 am", "BBB"), ("11:15 am", "BBB")))
+    r = bot.client.post(f"/api/simulate/{SECRET}", json={"from": "2026-11-20", "to": "2026-11-30", "short_csv": csv_txt}).get_json()
+    for _ in range(600):
+        if r["state"] != "running":
+            break
+        _t.sleep(0.05)
+        r = bot.client.get(f"/api/simulate/{SECRET}").get_json()
+    assert r["state"] == "done", r
+    res = r["result"]
+    assert res["source"].startswith("Chartink export") and res["days"] == 1 and res["day_from"] == "2026-11-26"
+    assert {o["symbol"] for o in res["opportunities"]} == {"AAA", "BBB"}
+    assert bot.store.trades_on("2026-11-26") == []          # the real bot's records are untouched
