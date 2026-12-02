@@ -16,6 +16,7 @@ from broker import make_broker, now_ist
 from config import Config
 import dashboard
 import simulate_day
+import reports
 from pathlib import Path
 from engine import Engine
 from store import Store
@@ -147,13 +148,35 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
         """The day as plain text (the dashboard's Report button). ?day=YYYY-MM-DD for another day."""
         check_secret(secret)
         day = request.args.get("day") or None
-        if day:
+        day_from, day_to = request.args.get("from") or day, request.args.get("to") or day
+        for d in (day_from, day_to):
+            if d:
+                try:
+                    datetime.strptime(d, "%Y-%m-%d")
+                except ValueError:
+                    abort(400)
+        if day_from and day_to and day_from != day_to:
+            text = dashboard.report_range(engine, store, cfg, min(day_from, day_to), max(day_from, day_to))
+        else:
+            text = dashboard.report_text(engine, store, cfg, day_from or day_to)
+        return Response(text, mimetype="text/plain; charset=utf-8", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/reports/<secret>")
+    def reports_status(secret):
+        check_secret(secret)
+        return jsonify(reports.status())
+
+    @app.post("/api/reports/<secret>/push")
+    def reports_push(secret):
+        """Export and push reports now: {"days": ["2026-12-02", ...]} or {} for missing days + today."""
+        check_secret(secret)
+        days = (request.get_json(silent=True) or {}).get("days") or None
+        if days:
             try:
-                datetime.strptime(day, "%Y-%m-%d")
-            except ValueError:
-                abort(400)
-        return Response(dashboard.report_text(engine, store, cfg, day), mimetype="text/plain; charset=utf-8",
-                        headers={"Cache-Control": "no-store"})
+                [datetime.strptime(d, "%Y-%m-%d") for d in days]
+            except (ValueError, TypeError):
+                return jsonify(error="days must look like 2026-12-02"), 400
+        return jsonify(result=reports.push_now(engine, days), **reports.status())
 
     @app.get("/health")
     def health():
@@ -181,6 +204,10 @@ def _timer_loop(engine):
             dashboard.sample(engine)  # price history for the dashboard's live charts
         except Exception:
             log.exception("Dashboard sampling error")
+        try:
+            reports.maybe_daily(engine)  # after the close: push the day's report (if REPORTS_PUSH=true)
+        except Exception:
+            log.exception("Daily report error")
         time.sleep(5)
 
 

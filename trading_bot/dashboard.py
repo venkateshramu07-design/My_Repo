@@ -397,6 +397,24 @@ def build(engine, store, cfg):
 
 
 # ---------- plain-text day report (the dashboard's Report button) ----------
+def report_range(engine, store, cfg, day_from, day_to):
+    """Report text for every day with logged alerts or trades between two dates, with a summary at the top."""
+    days = sorted({d for d in store.alert_days() if day_from <= d <= day_to} |
+                  {d for d in store.daily_closed(400) if day_from <= d <= day_to})
+    if not days:
+        return f"No logged alerts or trades between {day_from} and {day_to}.\n"
+    if len(days) == 1:
+        return report_text(engine, store, cfg, days[0])
+    lines, total = [f"TRADE BOT REPORT {day_from} to {day_to}: {len(days)} days", "", "DAY | trades | won | net after charges | running"], 0.0
+    for d in days:
+        rows = [_trade_row(t, engine=engine) for t in store.trades_on(d) if t["status"] == "CLOSED"]
+        net = sum(r["net"] or 0 for r in rows)
+        total += net
+        lines.append(f"{d} | {len(rows)} | {sum(1 for r in rows if (r['net'] or 0) > 0)} | Rs{net:+,.0f} | Rs{total:+,.0f}")
+    lines += ["", f"TOTAL Rs{total:+,.0f}", "", "=" * 60, ""]
+    return "\n".join(lines) + ("\n" + "=" * 60 + "\n\n").join(report_text(engine, store, cfg, d) for d in days)
+
+
 def report_text(engine, store, cfg, day=None):
     """Everything about one day in a compact text block, to copy and paste into a chat."""
     now = engine.now()

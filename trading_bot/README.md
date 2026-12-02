@@ -142,3 +142,10 @@ Turn on with `LONG_ENABLED=true` and add a **second Chartink alert** on your lon
 Backtest, 60 days (31 Aug – 27 Nov), ₹25k margin per trade: short side +₹26,181, long side +₹7,926,
 **together +₹34,107**, worst drop −₹1,429. Replaying all 60 days of both scans' signals through the bot
 gives exactly the same 102 trades (89 short, 13 long). Up to ₹75,000 margin in use (2 short + 1 long).
+
+## Daily reports to GitHub (optional)
+After `REPORTS_TIME` (15:40) each trading day the bot writes `reports/<day>.json` (rules, trades, every alert with the
+bot's decision, and the simulator's taken / missed / why / would-be results) and `reports/<day>.txt`, updates
+`reports/index.json`, and pushes them to the `reports` branch of `REPORTS_REMOTE`. Missing days are back-filled.
+No secrets are written. **Make the repository private first.** Push now: `POST /api/reports/<secret>/push`;
+status: `GET /api/reports/<secret>`. The dashboard Report also takes a date range: `/api/report/<secret>?from=…&to=…`.

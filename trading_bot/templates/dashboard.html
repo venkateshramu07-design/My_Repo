@@ -364,7 +364,8 @@
   <div class="panel" style="max-width:820px;margin:4vh auto 0;padding:14px;display:grid;gap:10px">
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       <b>Day report</b>
-      <input type="date" id="repDay" style="height:30px;padding:0 8px;border-radius:7px;border:1px solid var(--line-2);background:var(--panel-2);color:var(--text)">
+      <label class="muted" style="font-size:11px">From <input type="date" id="repFrom" style="height:30px;padding:0 8px;border-radius:7px;border:1px solid var(--line-2);background:var(--panel-2);color:var(--text)"></label>
+      <label class="muted" style="font-size:11px">To <input type="date" id="repTo" style="height:30px;padding:0 8px;border-radius:7px;border:1px solid var(--line-2);background:var(--panel-2);color:var(--text)"></label>
       <span class="spacer"></span>
       <button class="btn" id="repCopy" type="button">Copy</button>
       <button class="iconbtn" id="repDl" type="button" style="height:34px">Download</button>
@@ -931,12 +932,13 @@
   const REP = location.pathname.replace("/dashboard/", "/api/report/");
   async function loadReport() {
     $("repText").value = "Loading…";
-    try { const r = await fetch(REP + "?day=" + encodeURIComponent($("repDay").value), {cache: "no-store"});
+    try { const r = await fetch(REP + "?from=" + encodeURIComponent($("repFrom").value) + "&to=" + encodeURIComponent($("repTo").value || $("repFrom").value), {cache: "no-store"});
           $("repText").value = r.ok ? await r.text() : "Couldn't load the report."; }
     catch (e) { $("repText").value = "Couldn't reach the bot."; }
   }
-  $("reportBtn").onclick = () => { $("repModal").style.display = "block"; if (!$("repDay").value) $("repDay").value = istDate() || $("simTo").value; loadReport(); };
-  $("repDay").onchange = loadReport;
+  $("reportBtn").onclick = () => { $("repModal").style.display = "block"; if (!$("repFrom").value) { $("repFrom").value = $("repTo").value = istDate() || $("simTo").value; } loadReport(); };
+  $("repFrom").onchange = () => { if (!$("repTo").value || $("repTo").value < $("repFrom").value) $("repTo").value = $("repFrom").value; loadReport(); };
+  $("repTo").onchange = loadReport;
   $("repClose").onclick = () => { $("repModal").style.display = "none"; };
   $("repModal").onclick = (e) => { if (e.target.id === "repModal") $("repModal").style.display = "none"; };
   $("repCopy").onclick = async () => {
@@ -947,7 +949,7 @@
   };
   $("repDl").onclick = () => {
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([$("repText").value], {type: "text/plain"}));
-    a.download = `tradebot-report-${$("repDay").value}.txt`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    a.download = `tradebot-report-${$("repFrom").value}${$("repTo").value && $("repTo").value !== $("repFrom").value ? "_to_" + $("repTo").value : ""}.txt`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
 
   // ---------- every second: clock, countdowns, session ----------
