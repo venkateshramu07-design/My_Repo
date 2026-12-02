@@ -1135,3 +1135,11 @@ def test_simulator_replays_uploaded_export(bot):
     assert res["source"].startswith("Chartink export") and res["days"] == 1 and res["day_from"] == "2026-11-26"
     assert {o["symbol"] for o in res["opportunities"]} == {"AAA", "BBB"}
     assert bot.store.trades_on("2026-11-26") == []          # the real bot's records are untouched
+
+
+def test_simulator_shows_weak_signals_and_quality_reason(monkeypatch):
+    import simulate_day
+    txt = 'no entry: x; quality: BBB 3/6 ✓✓✗✗✓✗, AAA 6/6 ✓✓✓✓✓✓; skipped (quality below 5): BBB 3/6 (failed: a, b); entered SELL AAA x10'
+    cfg = make_cfg()
+    assert simulate_day.miss_reason(txt, "2026-11-27T11:00:09+05:30", cfg, "BBB") == "Quality score too low"
+    assert simulate_day.miss_reason("no entry: already took 2 trade(s) today", "2026-11-27T11:00:09+05:30", cfg, "BBB") == "Daily trade limit used"

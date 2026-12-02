@@ -48,6 +48,7 @@ class HistoryPrices:
     def __init__(self, client, day, clock, progress=None):
         self.g, self.day, self.clock, self.progress = client, day, clock, progress
         self.fetched = 0
+        self.used = {}    # symbol -> candle size Groww returned (1, 5, 15 minutes, or 0 = none)
         d = datetime.strptime(day, "%Y-%m-%d").date()
         self._date = d
         self._from = (d - timedelta(days=6)).isoformat()   # a few days back, for yesterday's close
@@ -63,6 +64,7 @@ class HistoryPrices:
         for attempt, interval in enumerate((1, 1, 5, 15)):   # 1-minute first; older days may only have 5/15-minute
             if rows:
                 break
+            self.used[sym] = interval
             try:
                 r = self.g.get_historical_candle_data(
                     trading_symbol=sym, exchange=self.g.EXCHANGE_NSE, segment=self.g.SEGMENT_CASH,
@@ -78,6 +80,8 @@ class HistoryPrices:
                                                                 float(c[5]) if len(c) > 5 and c[5] is not None else 0.0)
             except Exception:
                 _time.sleep(1.5)
+        if not rows:
+            self.used[sym] = 0
         _time.sleep(0.15)  # stay well inside Groww's rate limits
         with _candles_lock:
             _candles[key] = (_time.monotonic(), rows)
@@ -210,9 +214,13 @@ REASONS = [  # (text in the bot's decision, reason shown to you) — checked in 
 ]
 
 
-def miss_reason(decision, entry_at, cfg):
+def miss_reason(decision, entry_at, cfg, symbol=None):
     """Why your rules didn't take a signal, from the bot's own decision on that alert."""
     text = (decision or "").lower()
+    if symbol and "skipped (quality below" in text:
+        part = text.split("skipped (quality below", 1)[1].split(";")[0]
+        if f" {symbol.lower()} " in f" {part.replace(',', ' ').replace(':', ' ')} ":
+            return "Quality score too low"
     if "outside entry window" in text:
         t = datetime.fromisoformat(entry_at).time()
         return (f"Before the trade window ({cfg.entry_start:%H:%M})" if t < cfg.entry_start
@@ -258,7 +266,8 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None):
     # shadow: every signal all day, each traded on its own with the same entry and exit rules
     shadow = dataclasses.replace(base, **quiet, entry_start=time(9, 15), entry_end=time(15, 1), max_open_trades=999,
                                  max_trades_per_day=999, long_max_open=999, long_max_per_day=999,
-                                 long_second_only_after_win=False, second_only_after_win=False, daily_loss_limit=0)
+                                 long_second_only_after_win=False, second_only_after_win=False, daily_loss_limit=0,
+                                 min_quality_score=0, min_quality_score_long=0)   # every signal, weak ones included
     clock = [datetime.combine(day, time(9, 15), tzinfo=IST)]
     prices = HistoryPrices(client, day.isoformat(), clock, progress)
     if progress:
@@ -273,7 +282,8 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None):
     for r in sorted(all_rows, key=lambda r: (r["entry_at"], r["symbol"])):
         took = (r["book"], r["symbol"], r["entry_at"]) in taken
         opps.append(dict(r, exit_reason=r["reason"], taken=took,
-                         reason="" if took else miss_reason(decision_at.get((r["book"], r["entry_at"])), r["entry_at"], base)))
+                         reason="" if took else miss_reason(decision_at.get((r["book"], r["entry_at"])), r["entry_at"], base,
+                                                            r["symbol"])))
     # trades your rules took that the all-signals run didn't (rare: e.g. a re-entry) still count as taken
     opp_keys = {(o["book"], o["symbol"], o["entry_at"]) for o in opps}
     for r in a["trades_list"]:
@@ -297,6 +307,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None):
         reasons=reasons, opportunities=opps, by_score=by_score,
         curves=dict(taken=a["curve"], missed=_curve(missed), all=_curve(opps)),
         margin_per_trade=base.margin_per_trade,
+        price_data={k: sum(1 for v in prices.used.values() if v == k) for k in (1, 5, 15, 0)},
     )
 
 
@@ -355,6 +366,7 @@ def simulate_range(base, alerts_by_day, client, progress=None):
         reasons=sorted(({"reason": k, **v} for k, v in reasons.items()), key=lambda x: x["net"]),
         opportunities=opps, decisions=decisions, by_score=_by_score(opps),
         curves=single["curves"] if single else None,   # intraday curves only for a single day
+        price_data={k: sum(r.get("price_data", {}).get(k, 0) for r in per) for k in (1, 5, 15, 0)},
     )
 
 
