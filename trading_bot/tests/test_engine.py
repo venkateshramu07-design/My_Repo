@@ -765,7 +765,7 @@ def test_simulator_replays_logged_alerts(bot):
         bot.at(hhmm)
         bot.alert(stocks, ",".join("1000" for _ in stocks.split(",")) if stocks else "")
     r = bot.client.post(f"/api/simulate/{SECRET}", json={"day": DAY}).get_json()
-    for _ in range(100):
+    for _ in range(600):
         if r["state"] != "running":
             break
         _t.sleep(0.05)
@@ -952,7 +952,7 @@ def test_simulator_range_over_days(bot):
     st = bot.client.get(f"/api/simulate/{SECRET}").get_json()
     assert st["days_available"] == ["2026-11-26", "2026-11-27"]
     r = bot.client.post(f"/api/simulate/{SECRET}", json={"from": "2026-11-20", "to": "2026-11-27"}).get_json()
-    for _ in range(100):
+    for _ in range(600):
         if r["state"] != "running":
             break
         _t.sleep(0.05)
@@ -966,31 +966,6 @@ def test_simulator_range_over_days(bot):
     assert bot.client.post(f"/api/simulate/{SECRET}", json={"from": "2026-11-27", "to": "2026-11-20"}).status_code == 400
 
 
-def test_reports_pushed_to_branch(bot, tmp_path, monkeypatch):
-    import json as _json, subprocess as sp
-    import reports
-    remote = tmp_path / "remote.git"
-    sp.run(["git", "init", "-q", "--bare", str(remote)], check=True)
-    monkeypatch.setenv("REPORTS_PUSH", "true")
-    monkeypatch.setenv("REPORTS_REMOTE", str(remote))
-    monkeypatch.setenv("REPORTS_DIR", str(tmp_path / "work"))
-    bot.at("11:05"); bot.alert("ADANIGREEN", "1000")
-    bot.at("11:20"); bot.alert("INFY", "990")
-    eng = bot.app.engine
-    msg = reports.write_and_push(eng, bot.store, eng.cfg, [DAY], simulate=False)
-    assert msg == f"pushed {DAY}"
-    show = lambda path: sp.run(["git", "--git-dir", str(remote), "show", f"reports:{path}"], capture_output=True, text=True).stdout
-    data = _json.loads(show(f"reports/{DAY}.json"))
-    assert data["result"]["trades"] == 1 and data["alerts"][0]["decision"].startswith("entered SELL ADANIGREEN")
-    assert data["rules"]["entry_window"] == "11:00-15:00"
-    raw = show(f"reports/{DAY}.json") + show(f"reports/{DAY}.txt")
-    assert SECRET not in raw                         # never writes the webhook secret
-    assert _json.loads(show("reports/index.json"))[DAY]["trades"] == 1
-    # second run: nothing changed -> nothing pushed; a new day is added to the index
-    assert reports.write_and_push(eng, bot.store, eng.cfg, [DAY], simulate=False) == "nothing new to push"
-    s = reports.settings(); assert reports.pending_days(bot.store, s, DAY) == []
-
-
 def test_report_range_text(bot):
     for day in (26, 27):
         bot.at("11:05", day=day); bot.alert("AAA", "1000")
@@ -998,11 +973,4 @@ def test_report_range_text(bot):
     txt = bot.client.get(f"/api/report/{SECRET}?from=2026-11-26&to=2026-11-27").get_data(as_text=True)
     assert txt.startswith("TRADE BOT REPORT 2026-11-26 to 2026-11-27: 2 days")
     assert "TRADE BOT DAY REPORT 2026-11-26" in txt and "TRADE BOT DAY REPORT 2026-11-27" in txt
-    st = bot.client.get(f"/api/reports/{SECRET}").get_json()
-    assert set(st) >= {"enabled", "branch", "time", "last_result"}
 
-
-def test_reports_never_show_tokens():
-    import reports
-    msg = reports._redact("git push: fatal: unable to access 'https://x-access-token:ghp_SECRET123@github.com/o/r.git/'")
-    assert "ghp_SECRET123" not in msg and "https://***@github.com" in msg

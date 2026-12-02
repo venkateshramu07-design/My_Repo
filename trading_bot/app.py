@@ -16,7 +16,6 @@ from broker import make_broker, now_ist
 from config import Config
 import dashboard
 import simulate_day
-import reports
 from pathlib import Path
 from engine import Engine
 from store import Store
@@ -161,23 +160,6 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
             text = dashboard.report_text(engine, store, cfg, day_from or day_to)
         return Response(text, mimetype="text/plain; charset=utf-8", headers={"Cache-Control": "no-store"})
 
-    @app.get("/api/reports/<secret>")
-    def reports_status(secret):
-        check_secret(secret)
-        return jsonify(reports.status())
-
-    @app.post("/api/reports/<secret>/push")
-    def reports_push(secret):
-        """Export and push reports now: {"days": ["2026-12-02", ...]} or {} for missing days + today."""
-        check_secret(secret)
-        days = (request.get_json(silent=True) or {}).get("days") or None
-        if days:
-            try:
-                [datetime.strptime(d, "%Y-%m-%d") for d in days]
-            except (ValueError, TypeError):
-                return jsonify(error="days must look like 2026-12-02"), 400
-        return jsonify(result=reports.push_now(engine, days), **reports.status())
-
     @app.get("/health")
     def health():
         return "ok"
@@ -204,10 +186,7 @@ def _timer_loop(engine):
             dashboard.sample(engine)  # price history for the dashboard's live charts
         except Exception:
             log.exception("Dashboard sampling error")
-        try:
-            reports.maybe_daily(engine)  # after the close: push the day's report (if REPORTS_PUSH=true)
-        except Exception:
-            log.exception("Daily report error")
+
         time.sleep(5)
 
 
