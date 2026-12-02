@@ -764,7 +764,7 @@ def test_simulator_replays_logged_alerts(bot):
     for hhmm, stocks in (("11:00", "AAA"), ("11:15", "AAA,BBB"), ("11:30", "BBB,CCC"), ("11:45", "DDD"), ("12:00", "")):
         bot.at(hhmm)
         bot.alert(stocks, ",".join("1000" for _ in stocks.split(",")) if stocks else "")
-    r = bot.client.post(f"/api/simulate/{SECRET}", json={"day": DAY, "start": "11:00", "stop": "12:00"}).get_json()
+    r = bot.client.post(f"/api/simulate/{SECRET}", json={"day": DAY}).get_json()
     for _ in range(100):
         if r["state"] != "running":
             break
@@ -772,13 +772,21 @@ def test_simulator_replays_logged_alerts(bot):
         r = bot.client.get(f"/api/simulate/{SECRET}").get_json()
     assert r["state"] == "done", r
     res = r["result"]
-    every = [t["symbol"] for t in res["every"]["trades_list"]]
-    assert every == ["AAA", "BBB", "CCC", "DDD"]                  # every fresh signal, no limits
     real = [(t["symbol"], t["entry_time"][11:16]) for t in bot.store.trades_on(DAY) if t["status"] != "FAILED"]
-    # current rules in the simulator take exactly the trades the real bot took on the same alerts
+    # your rules in the simulator take exactly the trades the real bot took on the same alerts
     assert [(t["symbol"], t["entry_time"]) for t in res["current"]["trades_list"]] == real
-    assert res["every"]["peak_open"] >= 2 and res["every"]["trades"] > res["current"]["trades"]
     assert len(bot.store.trades_on(DAY)) == len(real)  # the simulation added nothing to the real bot's trades
+    opp = {o["symbol"]: o for o in res["opportunities"]}
+    assert set(opp) == {"AAA", "BBB", "CCC", "DDD"}                 # every signal of the day
+    taken = {s for s, _ in real}
+    for sym, o in opp.items():
+        assert o["taken"] == (sym in taken)
+        if not o["taken"]:
+            assert o["reason"] == "A trade was already open" and o["net"] is not None   # max 1 open in the test config
+            assert o["exit_reason"] == "signal no longer true"
+    assert res["taken"]["count"] == len(real) and res["missed"]["count"] == res["all"]["count"] - len(real) >= 1
+    assert res["reasons"][0]["reason"] == "A trade was already open"
+    assert res["taken"]["net"] + res["missed"]["net"] == pytest.approx(res["all"]["net"], abs=0.05)
     decs = res["current"]["decisions"]
     assert [d["time"] for d in decs] == ["11:00", "11:15", "11:30", "11:45", "12:00"] and decs[0]["result"].startswith("entered SELL AAA")
     assert bot.client.post(f"/api/simulate/{SECRET}", json={"start": "12:00", "stop": "11:00"}).status_code == 400

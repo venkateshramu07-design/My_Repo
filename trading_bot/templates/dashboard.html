@@ -212,7 +212,8 @@
   .vcard dl { display: grid; grid-template-columns: 1fr auto; gap: 5px 10px; margin: 0; font-size: 12.5px; }
   .vcard dt { color: var(--text-2); } .vcard dd { margin: 0; text-align: right; }
   .win-badge { margin-left: auto; font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; color: var(--up); background: var(--up-bg); }
-  .v-cur { --vc: var(--accent); } .v-all { --vc: var(--warn); }
+  .v-cur { --vc: var(--accent); } .v-all { --vc: var(--warn); } .v-every { --vc: var(--text-3); } .v-good { --vc: var(--up); } .v-bad { --vc: var(--down); }
+  .presets button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-bg); }
   .legend2 { display: flex; gap: 14px; font-size: 12px; color: var(--text-2); margin-bottom: 6px; }
   .legend2 i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
   details.trades { margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; }
@@ -329,13 +330,9 @@
     <div class="pane pb" id="pane-sim">
       <div class="simbar">
         <label>Day<input type="date" id="simDay"></label>
-        <label>Every signal from<input type="time" id="simStart" value="10:00"></label>
-        <label>to<input type="time" id="simStop" value="14:30"></label>
         <button class="btn" id="simRun" type="button">▶ Run simulation</button>
-        <div class="presets"><button type="button" data-p="09:45,11:15">Morning 9:45–11:15</button><button type="button" data-p="10:00,12:00">10:00–12:00</button>
-          <button type="button" data-p="10:00,14:30">10:00–2:30</button><button type="button" data-p="09:45,15:00">Whole day</button></div>
       </div>
-      <div class="simmsg" id="simMsg"><span class="muted">Replays that day's real Chartink alerts through the bot's own code with Groww 1-minute prices: your current rules vs taking every fresh signal in the window (no trade limits; same exits, stop-loss and 3:15 square-off). Paper only.</span></div>
+      <div class="simmsg" id="simMsg"><span class="muted">Replays that day's real Chartink alerts with Groww 1-minute prices. Shows every signal: the ones your rules took, the ones they missed and why, and what each missed signal would have made if traded on its own (same entry, exits and 2% stop-loss). Paper only.</span></div>
       <div id="simOut"></div>
     </div>
 
@@ -433,7 +430,7 @@
     if (!$("pane-" + name)) name = "blotter";
     document.querySelectorAll(".tab").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === name));
     document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === "pane-" + name));
-    store.set("tb-tab", name); if (name === "perf" && D) drawPerf(); if (name === "sim" && simShown) simChart(simShown.current, simShown.every);
+    store.set("tb-tab", name); if (name === "perf" && D) drawPerf(); if (name === "sim" && simShown) simChart(simShown);
   }
   $("tabs").addEventListener("click", (e) => { const b = e.target.closest(".tab"); if (b) showTab(b.dataset.tab); });
   showTab(store.get("tb-tab") || "blotter");
@@ -738,15 +735,15 @@
 
   // ---------- simulator ----------
   const SIM = location.pathname.replace("/dashboard/", "/api/simulate/");
+  let simFilter = "all";
   $("simRun").onclick = async () => {
     $("simRun").disabled = true;
     try {
       const res = await fetch(SIM, {method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({day: $("simDay").value, start: $("simStart").value, stop: $("simStop").value})});
+        body: JSON.stringify({day: $("simDay").value, start: "09:15", stop: "15:15"})});
       simShow(await res.json());
     } catch (e) { $("simMsg").innerHTML = `<span class="down">Couldn't start the simulation.</span>`; $("simRun").disabled = false; }
   };
-  document.querySelectorAll(".presets button").forEach(b => b.onclick = () => { const [a, z] = b.dataset.p.split(","); $("simStart").value = a; $("simStop").value = z; });
   async function simPoll() { try { const r = await fetch(SIM, {cache: "no-store"}); simShow(await r.json()); } catch (e) {} }
   function simShow(j) {
     clearTimeout(simTimer);
@@ -757,71 +754,88 @@
     }
     $("simRun").disabled = false;
     if (j.state === "error") { $("simMsg").innerHTML = `<span class="down">${esc(j.error)}</span>`; return; }
-    if (j.state === "done" && j.result) { $("simMsg").innerHTML = `<span class="muted">Finished ${esc(j.finished || "")}</span>`; simRender(j.result); }
+    if (j.state === "done" && j.result && j.result.opportunities) { $("simMsg").innerHTML = `<span class="muted">Finished ${esc(j.finished || "")}</span>`; simRender(j.result); }
   }
   function simRender(R) {
     simShown = R;
-    const A = R.current, B = R.every, diff = B.net - A.net, better = diff >= 0 ? "all" : "cur";
-    const dl = (v) => `<dl>
-      <dt>Trades</dt><dd class="num">${v.trades}</dd>
-      <dt>Won / lost</dt><dd class="num">${v.wins} / ${v.losses}${v.win_rate != null ? ` <span class="muted">(${v.win_rate}%)</span>` : ""}</dd>
-      <dt>Gross</dt><dd class="num">${money(v.gross)}</dd><dt>Charges</dt><dd class="num dim">${inr(v.charges)}</dd>
-      <dt>Best / worst trade</dt><dd class="num">${money(v.best)} / ${money(v.worst)}</dd>
-      <dt>Most open at once</dt><dd class="num">${v.peak_open}</dd>
-      <dt>Margin needed</dt><dd class="num">${inr(v.margin_needed)}</dd></dl>`;
-    const card = (v, k, name) => `<div class="vcard ${k === "cur" ? "v-cur" : "v-all"}"><div class="h"><span class="sw"></span>${esc(v.label)}${better === k && Math.abs(diff) >= 1 ? `<span class="win-badge">▲ ${inr(Math.abs(diff))} more</span>` : ""}</div>
-      <div class="net num">${money(v.net)}</div>${dl(v)}</div>`;
-    const hrs = [...new Set([...Object.keys(A.by_hour), ...Object.keys(B.by_hour)])].sort();
-    const mx = Math.max(1, ...hrs.flatMap(h => [Math.abs((A.by_hour[h] || {}).net || 0), Math.abs((B.by_hour[h] || {}).net || 0)]));
-    const hb = (x, col) => x ? `<div class="hbar"><i style="${x.net >= 0 ? "left:50%" : "right:50%"};width:${Math.abs(x.net) / mx * 50}%;background:${col}"></i></div>` : "";
-    const tbl = (v) => `<div class="scroll"><table><thead><tr><th>Side</th><th>Stock</th><th class="r">Qty</th><th>In</th><th>Out</th><th class="r">Entry</th><th class="r">Exit</th><th class="r">Move</th><th class="r">Net</th><th>Reason</th></tr></thead><tbody>
-      ${v.trades_list.map(r => `<tr><td>${sideTag(r.side)}</td><td><b>${esc(r.symbol)}</b></td><td class="r num">${r.qty}</td><td class="num">${esc(r.entry_time)}</td><td class="num">${esc(r.exit_time) || "–"}</td>
-        <td class="r num">${px(r.entry_price)}</td><td class="r num">${px(r.exit_price)}</td><td class="r num ${cls(r.move_pct)}">${pct(r.move_pct)}</td><td class="r num"><b>${money(r.net)}</b></td><td class="dim">${esc(r.reason)}</td></tr>`).join("")
-        || `<tr><td colspan="10" class="empty">No trades</td></tr>`}</tbody></table></div>`;
-    const dec = (v) => `<div class="scroll"><table><thead><tr><th>Time</th><th>Scan</th><th>Stocks in alert</th><th>Decision</th></tr></thead><tbody>
-      ${v.decisions.map(d => `<tr><td class="num">${esc(d.time)}</td><td>${sideTag(d.book === "long" ? "BUY" : "SELL")}</td><td style="white-space:normal">${esc(d.stocks) || '<span class="muted">(empty)</span>'}</td>
-        <td class="dec ${/entered/.test(d.result) ? "entered" : ""}" style="white-space:normal">${esc(d.result)}</td></tr>`).join("") || `<tr><td colspan="4" class="empty">No alerts</td></tr>`}</tbody></table></div>`;
+    const tk = R.taken, ms = R.missed, al = R.all, diff = tk.net - al.net;
+    const card = (cls_, title, v, sub) => `<div class="vcard ${cls_}"><div class="h"><span class="sw"></span>${title}</div><div class="net num">${v}</div><div class="dim" style="font-size:12.5px">${sub}</div></div>`;
+    const wl = (x) => `${x.count} signal${x.count === 1 ? "" : "s"} · ${x.wins} won · ${x.losses} lost`;
+    const reasonRows = R.reasons.map(r => {
+      const m = Math.max(1, ...R.reasons.map(x => Math.abs(x.net)));
+      const verdict = r.net < 0 ? `<span class="up">rule saved you ${inr(-r.net)}</span>` : r.net > 0 ? `<span class="down">rule cost you ${inr(r.net)}</span>` : '<span class="muted">no effect</span>';
+      return `<tr><td style="white-space:normal">${esc(r.reason)}</td><td class="r num">${r.count}</td><td class="r num dim">${r.wins} / ${r.losses}</td>
+        <td class="barcell hide-sm"><div class="hbar"><i style="${r.net >= 0 ? "left:50%" : "right:50%"};width:${Math.abs(r.net) / m * 50}%;background:var(--${r.net >= 0 ? "up" : "down"})"></i></div></td>
+        <td class="r num">${money(r.net)}</td><td class="hide-sm">${verdict}</td></tr>`; }).join("") || `<tr><td colspan="6" class="empty">You didn't miss any signal</td></tr>`;
     $("simOut").innerHTML = `
-      <div class="muted" style="font-size:12px">${esc(R.day)} · ${R.alerts.short} short-scan and ${R.alerts.long} long-scan alerts · ${inr(R.margin_per_trade)} margin a trade · Groww 1-minute prices · paper only</div>
-      <div class="cmp">${card(A, "cur")}${card(B, "all")}</div>
-      <div class="perf-charts">
-        <div class="sub"><h3>Running net P&amp;L through the day</h3>
-          <div class="legend2"><span><i style="background:var(--accent)"></i>Current rules</span><span><i style="background:var(--warn)"></i>Every signal</span></div>
-          <div class="chart-box" id="simBox"><svg id="simChart" viewBox="0 0 600 240"></svg><div class="tip" id="simTip"></div></div></div>
-        <div class="sub"><h3>Net by entry hour</h3><table class="brk"><thead><tr><th>Hour</th><th class="r">Current</th><th class="barcell hide-sm"></th><th class="r">Every signal</th><th class="barcell hide-sm"></th></tr></thead><tbody>
-          ${hrs.map(h => { const a = A.by_hour[h], b = B.by_hour[h]; return `<tr><td class="num">${h}</td>
-            <td class="r num">${a ? money(a.net) + `<div class="muted" style="font-size:10.5px">${a.trades} tr · ${a.wins} won</div>` : '<span class="muted">–</span>'}</td><td class="barcell hide-sm">${hb(a, "var(--accent)")}</td>
-            <td class="r num">${b ? money(b.net) + `<div class="muted" style="font-size:10.5px">${b.trades} tr · ${b.wins} won</div>` : '<span class="muted">–</span>'}</td><td class="barcell hide-sm">${hb(b, "var(--warn)")}</td></tr>`; }).join("")
-            || `<tr><td class="muted">No trades</td></tr>`}</tbody></table></div>
+      <div class="muted" style="font-size:12px">${esc(R.day)} · ${R.alerts.short} short-scan and ${R.alerts.long} long-scan alerts · your trade window ${esc(R.rules)} · ${inr(R.margin_per_trade)} margin a trade · Groww 1-minute prices</div>
+      <div class="cmp" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr))">
+        ${card("v-cur", "Your rules (taken)", money(tk.net), wl(tk))}
+        ${card("v-all", "Missed signals (would have made)", money(ms.net), `${wl(ms)}<br>winners <span class="up">${sgn(R.missed_winners)}</span> · losers <span class="down">${sgn(R.missed_losers)}</span>`)}
+        ${card("v-every", "If you took every signal", money(al.net), wl(al))}
+        ${card(diff >= 0 ? "v-good" : "v-bad", diff >= 0 ? "Your rules did better by" : "Taking everything did better by", `<span class="${diff >= 0 ? "up" : "down"}">${inr(Math.abs(diff))}</span>`,
+               diff >= 0 ? "Your filters kept you out of more losers than winners" : "Your filters skipped more winners than losers today")}
       </div>
-      <details class="trades"><summary>Every-signal trades (${B.trades})</summary>${tbl(B)}</details>
-      <details class="trades"><summary>Current-rules trades (${A.trades})</summary>${tbl(A)}</details>
-      <details class="trades"><summary>Why each signal was or wasn't traded, current rules (${A.decisions.length} alerts)</summary>${dec(A)}</details>
-      <details class="trades"><summary>Why each signal was or wasn't traded, every signal (${B.decisions.length} alerts)</summary>${dec(B)}</details>`;
-    simChart(A, B);
+      <div class="sub" style="margin-top:12px"><h3>Running P&amp;L through the day</h3>
+        <div class="legend2"><span><i style="background:var(--accent)"></i>Your rules (taken)</span><span><i style="background:var(--warn)"></i>Missed signals</span><span><i style="background:var(--text-3)"></i>Every signal</span></div>
+        <div class="chart-box" id="simBox"><svg id="simChart" viewBox="0 0 600 240"></svg><div class="tip" id="simTip"></div></div></div>
+      <div class="sub" style="margin-top:12px"><h3>Missed signals, by reason</h3>
+        <div class="scroll"><table class="brk"><thead><tr><th>Why your rules skipped it</th><th class="r">Signals</th><th class="r">Would win / lose</th><th class="barcell hide-sm"></th><th class="r">Would-be net</th><th class="hide-sm">Verdict</th></tr></thead>
+        <tbody>${reasonRows}</tbody></table></div></div>
+      <div class="sub" style="margin-top:12px"><h3>Every signal of the day</h3>
+        <div class="presets" id="simFilters" style="margin-bottom:8px">
+          ${[["all", "All"], ["taken", "Taken"], ["missed", "Missed"], ["mwin", "Missed winners"], ["mlose", "Missed losers"]].map(([k, l]) => `<button type="button" data-f="${k}" aria-pressed="${simFilter === k}">${l}</button>`).join("")}
+        </div>
+        <div class="scroll" style="max-height:520px;overflow:auto"><table><thead><tr><th>Time</th><th>Side</th><th>Stock</th><th>Status</th><th>Why missed</th><th class="r">Entry → exit</th><th>Out</th><th class="r">Move</th><th class="r">Net</th><th>Exit</th></tr></thead>
+        <tbody id="oppBody"></tbody></table></div></div>
+      <details class="trades"><summary>Your rules: the decision on every alert (${R.current.decisions.length})</summary>
+        <div class="scroll"><table><thead><tr><th>Time</th><th>Scan</th><th>Stocks in alert</th><th>Decision</th></tr></thead><tbody>
+        ${R.current.decisions.map(d => `<tr><td class="num">${esc(d.time)}</td><td>${sideTag(d.book === "long" ? "BUY" : "SELL")}</td><td style="white-space:normal">${esc(d.stocks) || '<span class="muted">(empty)</span>'}</td>
+          <td class="dec ${/entered/.test(d.result) ? "entered" : ""}" style="white-space:normal">${esc(d.result)}</td></tr>`).join("")}</tbody></table></div></details>`;
+    $("simFilters").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; simFilter = b.dataset.f;
+      $("simFilters").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x.dataset.f === simFilter)); oppRows(); };
+    oppRows(); simChart(R);
   }
-  function simChart(A, B) {
-    const svg = $("simChart"), tip = $("simTip"), [W, H] = dims(svg), L = 60, R = 10, T = 10, B_ = 26;
+  function oppRows() {
+    const R = simShown, f = simFilter;
+    const rows = R.opportunities.filter(o => f === "all" || (f === "taken" && o.taken) || (f === "missed" && !o.taken)
+      || (f === "mwin" && !o.taken && (o.net || 0) > 0) || (f === "mlose" && !o.taken && o.net != null && o.net <= 0));
+    $("oppBody").innerHTML = rows.map(o => `<tr style="${o.taken ? "" : "opacity:.92"}">
+      <td class="num">${esc(o.entry_time)}</td><td>${sideTag(o.side)}</td><td><b>${esc(o.symbol)}</b></td>
+      <td>${o.taken ? '<span class="status st-OPEN">TAKEN</span>' : '<span class="status st-CLOSED">MISSED</span>'}</td>
+      <td class="dim" style="white-space:normal;min-width:160px">${o.taken ? "–" : esc(o.reason)}</td>
+      <td class="r num">${px(o.entry_price)} → ${px(o.exit_price)}</td><td class="num">${esc(o.exit_time) || "–"}</td>
+      <td class="r num ${cls(o.move_pct)}">${pct(o.move_pct)}</td>
+      <td class="r num">${o.taken ? `<b>${money(o.net)}</b>` : `${money(o.net)}<div class="muted" style="font-size:10px">would be</div>`}</td>
+      <td class="dim">${esc(o.exit_reason || "")}</td></tr>`).join("")
+      || `<tr><td colspan="10" class="empty">Nothing here</td></tr>`;
+  }
+  function simChart(R) {
+    const svg = $("simChart"), tip = $("simTip"); if (!svg) return;
+    const [W, H] = dims(svg), L = 60, Rr = 10, T = 10, B_ = 26;
     const toS = (t) => { const [h, m] = t.split(":").map(Number); return h * 3600 + m * 60; };
-    const S0 = toS("09:15"), S1 = toS("15:30");
-    const all = [...A.curve, ...B.curve].map(p => p.v); let hi = Math.max(0, ...all), lo = Math.min(0, ...all);
+    const S0 = toS("09:15"), S1 = toS("15:30"), C = R.curves;
+    const series = [["taken", "var(--accent)", "Your rules"], ["missed", "var(--warn)", "Missed"], ["all", "var(--text-3)", "Every signal"]];
+    const vals = series.flatMap(([k]) => C[k].map(p => p.v)); let hi = Math.max(0, ...vals), lo = Math.min(0, ...vals);
     if (hi === lo) { hi += 500; lo -= 500; } const p = (hi - lo) * .1; hi += p; lo -= p;
-    const x = s => L + (s - S0) / (S1 - S0) * (W - L - R), y = v => T + (hi - v) / (hi - lo) * (H - T - B_);
-    let g = axis(lo, hi, y, L, W, R);
+    const x = s => L + (s - S0) / (S1 - S0) * (W - L - Rr), y = v => T + (hi - v) / (hi - lo) * (H - T - B_);
+    let g = axis(lo, hi, y, L, W, Rr);
     for (const h of (W < 500 ? ["09:15", "11:00", "13:00", "15:30"] : ["09:15", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "15:30"]))
       g += `<text x="${x(toS(h))}" y="${H - 8}" text-anchor="${h === "09:15" ? "start" : h === "15:30" ? "end" : "middle"}" font-size="10" fill="var(--text-3)" class="mono">${h}</text>`;
     const path = (c) => { let d = ""; c.forEach((pt, i) => { const xx = x(toS(pt.t)).toFixed(1), yy = y(pt.v).toFixed(1); d += i ? `H${xx}V${yy}` : `M${xx},${yy}`; }); return d + `H${x(S1 - 900)}`; };
-    g += `<path d="${path(A.curve)}" fill="none" stroke="var(--accent)" stroke-width="2"/><path d="${path(B.curve)}" fill="none" stroke="var(--warn)" stroke-width="2"/>`;
-    const endA = A.curve[A.curve.length - 1], endB = B.curve[B.curve.length - 1];
-    g += `<circle cx="${x(S1 - 900)}" cy="${y(endA.v)}" r="4" fill="var(--accent)" stroke="var(--panel)" stroke-width="2"/><circle cx="${x(S1 - 900)}" cy="${y(endB.v)}" r="4" fill="var(--warn)" stroke="var(--panel)" stroke-width="2"/>`;
-    g += `<line id="sX" y1="${T}" y2="${H - B_}" stroke="var(--text-2)" visibility="hidden"/><rect id="sHit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B_}" fill="transparent"/>`;
+    for (const [k, col] of series) {
+      const c = C[k], last = c[c.length - 1];
+      g += `<path d="${path(c)}" fill="none" stroke="${col}" stroke-width="${k === "all" ? 1.5 : 2}" ${k === "all" ? 'stroke-dasharray="4 3"' : ""}/>
+            <circle cx="${x(S1 - 900)}" cy="${y(last.v)}" r="4" fill="${col}" stroke="var(--panel)" stroke-width="2"/>`;
+    }
+    g += `<line id="sX" y1="${T}" y2="${H - B_}" stroke="var(--text-2)" visibility="hidden"/><rect id="sHit" x="${L}" y="${T}" width="${W - L - Rr}" height="${H - T - B_}" fill="transparent"/>`;
     svg.innerHTML = g;
     const at_ = (c, s) => { let v = 0; for (const pt of c) if (toS(pt.t) <= s) v = pt.v; return v; };
     const mv = (ev) => { const r = svg.getBoundingClientRect(), cx = ((ev.touches ? ev.touches[0].clientX : ev.clientX) - r.left) / r.width * W;
-      const s = Math.round((S0 + (cx - L) / (W - L - R) * (S1 - S0)) / 60) * 60; if (s < S0 || s > S1) return;
+      const s = Math.round((S0 + (cx - L) / (W - L - Rr) * (S1 - S0)) / 60) * 60; if (s < S0 || s > S1) return;
       const hh = `${String(Math.floor(s / 3600)).padStart(2, "0")}:${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}`;
       $("sX").setAttribute("x1", x(s)); $("sX").setAttribute("x2", x(s)); $("sX").setAttribute("visibility", "visible");
-      tip.innerHTML = `<b class="mono">${hh}</b><span style="color:var(--accent)">■</span> Current <span class="num">${sgn(at_(A.curve, s))}</span><br><span style="color:var(--warn)">■</span> Every signal <span class="num">${sgn(at_(B.curve, s))}</span>`;
+      tip.innerHTML = `<b class="mono">${hh}</b>` + series.map(([k, col, n]) => `<span style="color:${col}">■</span> ${n} <span class="num">${sgn(at_(C[k], s))}</span>`).join("<br>");
       tip.style.display = "block"; tip.style.left = Math.min(Math.max(0, x(s) / W * r.width + 12), r.width - 190) + "px"; tip.style.top = "6px"; };
     $("sHit").addEventListener("mousemove", mv); $("sHit").addEventListener("touchstart", mv, {passive: true}); $("sHit").addEventListener("touchmove", mv, {passive: true});
     $("sHit").addEventListener("mouseleave", () => { tip.style.display = "none"; $("sX").setAttribute("visibility", "hidden"); });
@@ -904,7 +918,7 @@
   setInterval(tick, 1000);
   $("simDay").value = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
   simPoll();
-  let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (D) { drawEquity(); if ($("pane-perf").classList.contains("on")) drawPerf(); } if (simShown && $("pane-sim").classList.contains("on")) simChart(simShown.current, simShown.every); }, 150); });
+  let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (D) { drawEquity(); if ($("pane-perf").classList.contains("on")) drawPerf(); } if (simShown && $("pane-sim").classList.contains("on")) simChart(simShown); }, 150); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
   loop();
 })();

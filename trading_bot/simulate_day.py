@@ -1,11 +1,12 @@
 """Replay one day's real Chartink alerts (as the bot logged them) through the bot's own code, with Groww 1-minute prices.
 
-Compares your current rules with "every signal" in a time window. Paper only: it sends no orders, never touches the
+Shows every signal of the day: the ones your rules took, the ones they missed and why, and what each missed signal
+would have made if traded on its own (same entry, exit and stop-loss rules). Paper only: it sends no orders, never touches the
 bot's trades, and runs in its own engine with its own clock (so it can run while the bot is trading).
 
 Dashboard: the Simulator tab.  Command line:
-    .venv/bin/python simulate_day.py                      # today, every signal 10:00-14:30 vs current rules
-    .venv/bin/python simulate_day.py 2026-11-30 10:00 14:30
+    .venv/bin/python simulate_day.py              # today: every signal, taken or missed (and why)
+    .venv/bin/python simulate_day.py 2026-11-30
 """
 import dataclasses
 import json
@@ -109,8 +110,8 @@ def run_variant(cfg, alerts, prices, clock, day):
             clock[0] = when
             aid = store.log_alert(when.isoformat(timespec="seconds"), json.dumps(payload), book)
             res = eng.handle_alert(payload, aid, book)
-            decisions.append(dict(time=when.strftime("%H:%M"), book=book, stocks=str(payload.get("stocks") or ""),
-                                  result=str(res)))
+            decisions.append(dict(time=when.strftime("%H:%M"), at=when.isoformat(timespec="seconds"), book=book,
+                                  stocks=str(payload.get("stocks") or ""), result=str(res)))
         clock[0] = t
         eng._last_stop_check.clear()  # check stops every simulated minute
         eng.tick()
@@ -148,28 +149,91 @@ def summarize(result, cfg):
     )
 
 
-def simulate(base, alerts, client, day, start, stop, progress=None):
-    """Run current rules and every-signal-in-[start, stop] on one day's alerts. Returns a dict for the dashboard."""
+REASONS = [  # (text in the bot's decision, reason shown to you) — checked in this order
+    ("daily loss limit", "Daily loss limit hit"),
+    ("did not close in profit", "2nd trade only after a profit"),
+    ("already took", "Daily trade limit used"),
+    ("already open", "A trade was already open"),
+    ("open trades reached", "A trade was already open"),
+    ("trading disabled", "Trading switched off"),
+    ("weekend", "Weekend"),
+]
+
+
+def miss_reason(decision, entry_at, cfg):
+    """Why your rules didn't take a signal, from the bot's own decision on that alert."""
+    text = (decision or "").lower()
+    if "outside entry window" in text:
+        t = datetime.fromisoformat(entry_at).time()
+        return (f"Before the trade window ({cfg.entry_start:%H:%M})" if t < cfg.entry_start
+                else f"After the trade window ({cfg.entry_end:%H:%M})")
+    for key, label in REASONS:
+        if key in text:
+            return label
+    return "Not traded (no entry that alert)"
+
+
+def _curve(rows):
+    pts, cum = [dict(t="09:15", v=0.0)], 0.0
+    for r in sorted((r for r in rows if r["net"] is not None), key=lambda r: r["exit_time"] or "99"):
+        cum += r["net"]
+        pts.append(dict(t=r["exit_time"], v=round(cum, 2)))
+    return pts
+
+
+def _sum(rows):
+    done = [r for r in rows if r["net"] is not None]
+    wins = sum(1 for r in done if r["net"] > 0)
+    return dict(count=len(rows), wins=wins, losses=len(done) - wins, net=round(sum(r["net"] for r in done), 2),
+                win_rate=round(wins / len(done) * 100) if done else None)
+
+
+def simulate(base, alerts, client, day, start=None, stop=None, progress=None):
+    """Your rules vs every signal of the day: which signals you took, which you missed and why, and what the
+    missed ones would have made. Returns a dict for the dashboard."""
     quiet = dict(dry_run=True, trading_enabled=True, telegram_bot_token="", telegram_chat_id="", db_path=":memory:",
                  max_prior_move_pct=0)
     current = dataclasses.replace(base, **quiet)
-    end_t = (datetime.combine(day, stop) + timedelta(minutes=1)).time()  # include the alert at the end time itself
-    every = dataclasses.replace(base, **quiet, entry_start=start, entry_end=end_t, max_open_trades=999,
-                                max_trades_per_day=999, long_max_open=999, long_max_per_day=999,
-                                long_second_only_after_win=False)
+    # shadow: every signal all day, each traded on its own with the same entry and exit rules
+    shadow = dataclasses.replace(base, **quiet, entry_start=time(9, 15), entry_end=time(15, 1), max_open_trades=999,
+                                 max_trades_per_day=999, long_max_open=999, long_max_per_day=999,
+                                 long_second_only_after_win=False, second_only_after_win=False, daily_loss_limit=0)
     clock = [datetime.combine(day, time(9, 15), tzinfo=IST)]
     prices = HistoryPrices(client, day.isoformat(), clock, progress)
     if progress:
-        progress("Replaying with your current rules…")
+        progress("Replaying with your rules…")
     a = summarize(run_variant(current, alerts, prices, clock, day), base)
     if progress:
-        progress("Replaying every signal…")
-    b = summarize(run_variant(every, alerts, prices, clock, day), base)
+        progress("Replaying every signal of the day…")
+    all_rows, _ = run_variant(shadow, alerts, prices, clock, day)
+    taken = {(r["book"], r["symbol"], r["entry_at"]) for r in a["trades_list"]}
+    decision_at = {(d["book"], d["at"]): d["result"] for d in a["decisions"]}
+    opps = []
+    for r in sorted(all_rows, key=lambda r: (r["entry_at"], r["symbol"])):
+        took = (r["book"], r["symbol"], r["entry_at"]) in taken
+        opps.append(dict(r, exit_reason=r["reason"], taken=took,
+                         reason="" if took else miss_reason(decision_at.get((r["book"], r["entry_at"])), r["entry_at"], base)))
+    # trades your rules took that the all-signals run didn't (rare: e.g. a re-entry) still count as taken
+    opp_keys = {(o["book"], o["symbol"], o["entry_at"]) for o in opps}
+    for r in a["trades_list"]:
+        if (r["book"], r["symbol"], r["entry_at"]) not in opp_keys:
+            opps.append(dict(r, exit_reason=r["reason"], taken=True, reason=""))
+    opps.sort(key=lambda r: (r["entry_at"] or "", r["symbol"]))
+    missed = [o for o in opps if not o["taken"]]
+    by_reason = defaultdict(list)
+    for o in missed:
+        by_reason[o["reason"]].append(o)
+    reasons = sorted(({"reason": k, **_sum(v)} for k, v in by_reason.items()), key=lambda x: x["net"])
     return dict(
-        day=day.isoformat(), start=f"{start:%H:%M}", stop=f"{stop:%H:%M}",
+        day=day.isoformat(),
         alerts=dict(short=sum(1 for x in alerts if x[1] == "main"), long=sum(1 for x in alerts if x[1] == "long")),
-        current=dict(label=f"Current rules ({base.entry_start:%H:%M}–{base.entry_end:%H:%M}, limits as set)", **a),
-        every=dict(label=f"Every signal {start:%H:%M}–{stop:%H:%M} (no trade limits)", **b),
+        rules=f"{base.entry_start:%H:%M}–{base.entry_end:%H:%M}",
+        current=dict(label="Your rules", **a),
+        taken=_sum([o for o in opps if o["taken"]]), missed=_sum(missed), all=_sum(opps),
+        missed_winners=round(sum(o["net"] for o in missed if (o["net"] or 0) > 0), 2),
+        missed_losers=round(sum(o["net"] for o in missed if (o["net"] or 0) <= 0 and o["net"] is not None), 2),
+        reasons=reasons, opportunities=opps,
+        curves=dict(taken=a["curve"], missed=_curve(missed), all=_curve(opps)),
         margin_per_trade=base.margin_per_trade,
     )
 
@@ -224,24 +288,23 @@ def job_status():
 
 
 # ---------- command line ----------
-def _print(v):
-    print(f"\n=== {v['label']} ===")
-    print(f"{'Side':5} {'Stock':12} {'Qty':>5} {'In':>5} {'Out':>5} {'Entry':>9} {'Exit':>9} {'Net':>8}  Reason")
-    for r in v["trades_list"]:
-        net_s = "–" if r["net"] is None else f"{r['net']:+,.0f}"
-        print(f"{'SHORT' if r['side'] == 'SELL' else 'LONG':5} {r['symbol'][:12]:12} {r['qty']:>5} {r['entry_time']:>5} "
-              f"{r['exit_time'] or '-':>5} {r['entry_price'] or 0:>9.2f} {r['exit_price'] or 0:>9.2f} {net_s:>8}  {r['reason']}")
-    print(f"\nTrades {v['trades']} | won {v['wins']}, lost {v['losses']} | win rate {v['win_rate'] or 0}% | "
-          f"NET after charges ₹{v['net']:+,.0f}")
-    print(f"Most open at once: {v['peak_open']} (margin needed ~₹{v['margin_needed']:,.0f})")
-    if v["by_hour"]:
-        print("By entry hour: " + " | ".join(f"{h} {x['trades']} trades {x['wins']} won ₹{x['net']:+,.0f}" for h, x in v["by_hour"].items()))
+def _print(res):
+    print(f"\nYOUR RULES: {res['taken']['count']} trades, net Rs{res['taken']['net']:+,.0f}")
+    print(f"MISSED SIGNALS: {res['missed']['count']}, would have made Rs{res['missed']['net']:+,.0f} "
+          f"(winners Rs{res['missed_winners']:+,.0f}, losers Rs{res['missed_losers']:+,.0f})")
+    print(f"EVERY SIGNAL: {res['all']['count']} trades, net Rs{res['all']['net']:+,.0f}")
+    print("\nMissed, by reason:")
+    for r in res["reasons"]:
+        print(f"  {r['reason']}: {r['count']} signals, {r['wins']} would have won, would-be net Rs{r['net']:+,.0f}")
+    print("\nEvery signal:")
+    for o in res["opportunities"]:
+        net = "-" if o["net"] is None else f"{o['net']:+,.0f}"
+        print(f"  {o['entry_time']} {'SHORT' if o['side'] == 'SELL' else 'LONG ':5} {o['symbol']:<12} "
+              f"{'TAKEN ' if o['taken'] else 'MISSED'} {net:>8}  {o['reason']}")
 
 
 def main():
     day = datetime.strptime(sys.argv[1], "%Y-%m-%d").date() if len(sys.argv) > 1 else now_ist().date()
-    start = datetime.strptime(sys.argv[2] if len(sys.argv) > 2 else "10:00", "%H:%M").time()
-    stop = datetime.strptime(sys.argv[3] if len(sys.argv) > 3 else "14:30", "%H:%M").time()
     base = Config.from_env()
     db = sqlite3.connect(f"file:{base.db_path}?mode=ro", uri=True)
     alerts = parse_alerts(db.execute(
@@ -251,11 +314,8 @@ def main():
         return 1
     print(f"{day}: {sum(1 for a in alerts if a[1] == 'main')} short-scan alerts, {sum(1 for a in alerts if a[1] == 'long')} "
           f"long-scan alerts (Groww 1-minute prices; paper only, no orders)")
-    res = simulate(base, alerts, GrowwBroker(base).client(), day, start, stop, progress=print)
-    _print(res["current"])
-    _print(res["every"])
-    d = res["every"]["net"] - res["current"]["net"]
-    print(f"\nDifference: every signal {'made' if d >= 0 else 'lost'} ₹{abs(d):,.0f} {'more' if d >= 0 else 'less'} than the current rules.")
+    res = simulate(base, alerts, GrowwBroker(base).client(), day, progress=print)
+    _print(res)
     print("Note: prices are 1-minute candles, so fills and stop-losses are close to, not exactly, what live trading gets.")
     return 0
 
