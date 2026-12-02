@@ -805,7 +805,17 @@
     }
     $("simRun").disabled = false;
     if (j.state === "error") { $("simMsg").innerHTML = `<span class="down">${esc(j.error)}</span>`; return; }
-    if (j.state === "done" && j.result && j.result.opportunities) { $("simMsg").innerHTML = `<span class="muted">Finished ${esc(j.finished || "")}</span>`; simRender(j.result); }
+    if (j.state === "done" && j.result && j.result.opportunities) {
+      $("simMsg").innerHTML = `<span class="muted">Finished ${esc(j.finished || "")}</span> <button class="btn" id="simDl" type="button" style="height:28px;padding:0 12px;font-size:12px">⬇ Download results (send to Claude)</button>`;
+      $("simDl").onclick = () => {
+        const R = j.result, rules = D ? D.rules : null;
+        const blob = new Blob([JSON.stringify({exported_at: new Date().toISOString(), rules, settings: D ? {margin_per_trade: D.margin_per_trade, leverage: D.leverage} : null, result: R}, null, 1)], {type: "application/json"});
+        const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+        a.download = `simulation_${R.day_from}_to_${R.day_to}_${(R.source || "live").startsWith("Chartink") ? "export" : "live"}.json`; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      };
+      simRender(j.result);
+    }
   }
   // The top of the simulator: what really happened, in plain words and three cards.
   function simStory(R) {
