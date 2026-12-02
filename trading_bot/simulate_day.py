@@ -87,6 +87,10 @@ class HistoryPrices:
             buckets[k] = buckets.get(k, 0.0) + x[5]
         days = sorted({k.date() for k in buckets})[-5:]
         vols = [v for k, v in buckets.items() if k.date() in days]
+        slots = {}
+        for k, v in buckets.items():
+            if k.date() in days:
+                slots.setdefault(f"{k:%H:%M}", []).append(v)
         c15 = {}
         for t, o, h, l, c, v in today:
             start = t.replace(minute=t.minute - t.minute % 15)
@@ -97,6 +101,7 @@ class HistoryPrices:
                 k[2], k[3], k[4], k[5] = max(k[2], h), min(k[3], l), c, k[5] + v
         return dict(times=[x[0] for x in today], opens=[x[1] for x in today], closes=[x[4] for x in today],
                     prev_close=prev_close, avg_vol=(sum(vols) / len(vols)) if vols else None,
+                    slot_vol={k: sum(v) / len(v) for k, v in slots.items()},
                     c15=[tuple(v) for v in c15.values()])
 
     def _load(self, sym):
@@ -151,6 +156,9 @@ class HistoryPrices:
 
     def avg_volume(self, sym, now):
         return self._load(sym)["avg_vol"]
+
+    def slot_volume(self, sym, slot_start, now):
+        return self._load(sym).get("slot_vol", {}).get(f"{slot_start:%H:%M}")
 
 
 def drop_day(day):

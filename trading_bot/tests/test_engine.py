@@ -1177,3 +1177,27 @@ def test_history_prices_memory_light():
     assert [c[0].strftime("%H:%M") for c in hp.candles("AAA", clock[0])] == ["09:15", "09:30", "09:45", "10:00"]
     assert hp.avg_volume("AAA", clock[0]) == 15000
     simulate_day.drop_day("2026-11-27"); assert not any(k[0] == "2026-11-27" for k in simulate_day._candles)
+
+
+def test_long_picks_biggest_volume_surge(monkeypatch):
+    from datetime import timedelta as _td
+    b = Bot(monkeypatch, long_enabled=True, long_confirm_alerts=1, long_max_open=1, long_max_per_day=2,
+            fresh_signal_only=False)
+    start = datetime(2026, 11, 27, 10, 45, tzinfo=IST)
+    vols = {"AAA": 1000.0, "BBB": 9000.0, "CCC": 4000.0}
+    b.broker.candles = lambda s, now: [(start, 100, 101, 99, 100, vols[s])]
+    b.broker.slot_volume = lambda s, slot, now: 2000.0 if slot == start else None
+    b.at("11:00")
+    r = b.client.post(f"/webhook-long/{SECRET}", json={"stocks": "AAA,BBB,CCC", "trigger_prices": "100,100,100",
+                                                       "scan_name": "L"}).get_json()["result"]
+    assert "picked by volume surge: BBB 4.5x, CCC 2.0x, AAA 0.5x" in r
+    assert "entered BUY BBB" in r
+    rules = b.client.get(f"/api/dashboard/{SECRET}").get_json()["rules"]["books"]
+    assert rules["long"]["pick"] == "volume" and rules["main"]["pick"] == "list"
+
+
+def test_short_keeps_chartink_order(monkeypatch):
+    b = Bot(monkeypatch, max_open_trades=1)
+    b.broker.candles = lambda s, now: (_ for _ in ()).throw(AssertionError("short side must not rank by volume"))
+    b.at("11:05")
+    assert b.alert("ZZZ,AAA", "1000,1000") == "entered SELL ZZZ x100; skipped AAA: max 1 open trades reached"

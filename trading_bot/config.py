@@ -57,6 +57,7 @@ class Config:
     quality_scores: bool = True          # score each fresh short signal (see quality.py)
     min_quality_score: int = 0           # 0 = take any fresh signal; 5 = only signals scoring 5/6 or more
     min_quality_score_long: int = 0      # the same for the long side
+    long_pick_by_volume: bool = True     # several longs ready at once: take the biggest volume surge first
 
     @classmethod
     def from_env(cls):
@@ -98,6 +99,7 @@ class Config:
         cfg.quality_scores = _bool("QUALITY_SCORES", True)
         cfg.min_quality_score = int(os.getenv("MIN_QUALITY_SCORE", "0") or 0)
         cfg.min_quality_score_long = int(os.getenv("MIN_QUALITY_SCORE_LONG", "0") or 0)
+        cfg.long_pick_by_volume = _bool("LONG_PICK_BY_VOLUME", True)
         cfg.decision_start = _time("DECISION_START", "00:00") if os.getenv("DECISION_START", "").strip() else None
         if not cfg.signal_timeout_minutes:
             cfg.signal_timeout_minutes = cfg.alert_interval_minutes + 1

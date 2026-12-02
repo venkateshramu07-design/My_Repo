@@ -406,7 +406,8 @@ def build(engine, store, cfg):
             min_quality_score_long=getattr(cfg, "min_quality_score_long", 0),
             decision_start=f"{cfg.decision_start:%H:%M}" if cfg.decision_start else None,
             books={n: dict(side=b.side, max_open=b.max_open, max_per_day=b.max_per_day, confirm=b.confirm,
-                           second_only_after_win=b.second_only_after_win)
+                           second_only_after_win=b.second_only_after_win,
+                           pick="volume" if n == "long" and getattr(cfg, "long_pick_by_volume", False) else "list")
                    for n, b in engine.books.items()},
         ),
     )
@@ -447,7 +448,9 @@ def report_text(engine, store, cfg, day=None):
     net = sum(r["net"] for r in done)
     wins = sum(1 for r in done if r["net"] > 0)
     books = ", ".join(f"{'long' if n == 'long' else 'short'}: max {b.max_open} open / {b.max_per_day} a day"
-                      + (f" / {b.confirm} alerts in a row" if b.confirm > 1 else "") for n, b in engine.books.items())
+                      + (f" / {b.confirm} alerts in a row" if b.confirm > 1 else "")
+                      + (" / picks biggest volume surge" if n == "long" and getattr(cfg, "long_pick_by_volume", False) else "")
+                      for n, b in engine.books.items())
     out = [f"TRADE BOT DAY REPORT {day} ({'PAPER' if cfg.dry_run else 'LIVE'}) - made {now:%H:%M} IST",
            f"Rules: window {cfg.entry_start:%H:%M}-{cfg.entry_end:%H:%M}, fresh only={cfg.fresh_signal_only}, {books}, "
            f"SL {cfg.stop_loss_pct:g}%, timeout {cfg.signal_timeout_minutes:g} min, square-off {cfg.square_off_time:%H:%M}, "

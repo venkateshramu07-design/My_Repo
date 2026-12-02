@@ -100,9 +100,9 @@ class GrowwBroker:
         self._ltp_cache[key] = (time.monotonic(), out)
         return out
 
-    def avg_volume(self, symbol, now):
-        """Average 15-minute volume over the previous 5 trading days (cached for the day)."""
-        key = ("v", symbol, now.date())
+    def _past_volumes(self, symbol, now):
+        """15-minute (start, volume) of the previous 5 trading days (cached for the day)."""
+        key = ("pv", symbol, now.date())
         if key in self._ltp_cache:
             return self._ltp_cache[key][1]
         g = self.client()
@@ -110,12 +110,21 @@ class GrowwBroker:
             trading_symbol=symbol, exchange=self.cfg.exchange, segment=g.SEGMENT_CASH,
             start_time=f"{now.date() - timedelta(days=9):%Y-%m-%d} 09:15:00",
             end_time=f"{now.date() - timedelta(days=1):%Y-%m-%d} 15:30:00", interval_in_minutes=15, timeout=8)
-        rows = [(_ts(c[0]), c[5]) for c in (r or {}).get("candles") or [] if len(c) > 5 and c[5]]
+        rows = [(_ts(c[0]), float(c[5])) for c in (r or {}).get("candles") or [] if len(c) > 5 and c[5]]
         days = sorted({t.date() for t, _ in rows if t})[-5:]
-        vols = [float(v) for t, v in rows if t and t.date() in days]
-        val = sum(vols) / len(vols) if vols else None
-        self._ltp_cache[key] = (time.monotonic(), val)
-        return val
+        rows = [(t, v) for t, v in rows if t and t.date() in days]
+        self._ltp_cache[key] = (time.monotonic(), rows)
+        return rows
+
+    def avg_volume(self, symbol, now):
+        """Average 15-minute volume over the previous 5 trading days."""
+        vols = [v for _, v in self._past_volumes(symbol, now)]
+        return sum(vols) / len(vols) if vols else None
+
+    def slot_volume(self, symbol, slot_start, now):
+        """Normal volume of the 15-minute candle starting at slot_start's clock time, over the previous 5 days."""
+        vols = [v for t, v in self._past_volumes(symbol, now) if (t.hour, t.minute) == (slot_start.hour, slot_start.minute)]
+        return sum(vols) / len(vols) if vols else None
 
     def index_change(self, minutes, now):
         """Nifty's % move over the last `minutes`, from the Nifty quotes the bot has seen (None if not enough)."""
@@ -321,6 +330,9 @@ class PaperBroker:
 
     def avg_volume(self, symbol, now):
         return self.data.avg_volume(symbol, now) if self.data and hasattr(self.data, "avg_volume") else None
+
+    def slot_volume(self, symbol, slot_start, now):
+        return self.data.slot_volume(symbol, slot_start, now) if self.data and hasattr(self.data, "slot_volume") else None
 
     def market_order(self, symbol, side, qty, ref):
         oid = f"PAPER-{len(self.orders) + 1}"

@@ -228,6 +228,11 @@ class Engine:
                             f"{s} {qs[s]['score']}/6 (failed: {', '.join(qs[s]['failed']) or '-'})" for s, _ in weak))
                     if not candidates:
                         return done(f"no entry: no fresh signal scored {need}+ on quality")
+            if B.name == "long" and getattr(self.cfg, "long_pick_by_volume", False) and len(candidates) > 1:
+                surge = {s: self.volume_surge(s, now) for s, _ in candidates}
+                candidates = sorted(candidates, key=lambda c: -(surge[c[0]] or 0))  # biggest first (stable)
+                results.append("picked by volume surge: " + ", ".join(
+                    f"{s} {surge[s]:.1f}x" if surge[s] is not None else f"{s} ?" for s, _ in candidates))
             skipped = []
             entered = 0
             for n, (symbol, price) in enumerate(candidates):  # first eligible stocks (best quality first if filtering)
@@ -247,6 +252,21 @@ class Engine:
             if not entered and skipped:
                 results.append("no entry: skipped " + ", ".join(skipped))
             return done()
+
+    def volume_surge(self, symbol, now):
+        """Volume of the 15-minute candle that just closed, as a multiple of its normal volume at that time of day
+        (previous 5 days). None if Groww data isn't available."""
+        b = self.broker
+        if not (hasattr(b, "candles") and hasattr(b, "slot_volume")):
+            return None
+        try:
+            start = now.replace(minute=now.minute - now.minute % 15, second=0, microsecond=0) - timedelta(minutes=15)
+            sig = next((c for c in (b.candles(symbol, now) or []) if c[0] == start and len(c) > 5), None)
+            normal = b.slot_volume(symbol, start, now)
+            return sig[5] / normal if sig and normal else None
+        except Exception as e:
+            self.log.warning("Volume check failed for %s: %s", symbol, e)
+            return None
 
     def _fresh_now(self, signals, alert_id, book, scan, now, B):
         """Stocks in this alert that would qualify for entry by the signal rules (only used to explain a skip)."""
