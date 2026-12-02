@@ -102,13 +102,8 @@ def _trade_row(t, live=None, source="", engine=None, cfg=None):
     entry = t.get("entry_price")
     g = gross(side, entry, price, t.get("qty"))
     c = charges(side, entry, price, t.get("qty")) if price else 0.0
-    bq, bp = t.get("booked_qty") or 0, t.get("booked_price")
-    if bq and bp:  # part of the trade was booked at the target
-        g += gross(side, entry, bp, bq)
-        c += charges(side, entry, bp, bq)
     row = dict(
-        id=t["id"], book=t.get("book") or "main", side=side, symbol=t["symbol"], qty=(t["qty"] or 0) + bq,
-        booked_qty=bq, booked_price=bp,
+        id=t["id"], book=t.get("book") or "main", side=side, symbol=t["symbol"], qty=t["qty"],
         scan=t.get("scan_name") or "",
         entry_time=_hms(t.get("entry_time"))[:5], exit_time=_hms(t.get("exit_time"))[:5],
         entry_at=t.get("entry_time"), exit_at=t.get("exit_time"), last_signal_at=t.get("last_signal_at"),
@@ -117,7 +112,7 @@ def _trade_row(t, live=None, source="", engine=None, cfg=None):
         status=t["status"], reason=t.get("exit_reason") or t.get("note") or "",
         gross=round(g, 2), charges=round(c, 2), net=round(g - c, 2) if price else None,
         move_pct=round((price - entry) / entry * 100 * (-1 if side == "SELL" else 1), 2) if price and entry else None,
-        margin=round((entry or 0) * ((t.get("qty") or 0) + bq), 2),
+        margin=round((entry or 0) * (t.get("qty") or 0), 2),
     )
     note = t.get("note") or ""
     if note.startswith("quality "):
@@ -259,25 +254,20 @@ def groww_account(engine, bot_symbols):
 def exit_rule(b, cfg):
     """One line describing how a book's trades are closed."""
     parts = []
-    book = getattr(b, "target_book", 1) or 1
-    if getattr(b, "target_pct", 0) and book < 1:
-        parts.append(f"at +{b.target_pct:g}% book {book:.0%}, stop to entry, the rest exits when Chartink drops the stock")
-    elif getattr(b, "target_pct", 0):
+    if getattr(b, "target_pct", 0):
         parts.append(f"{b.target_pct:g}% profit target")
     parts.append(f"{getattr(b, 'stop_pct', cfg.stop_loss_pct):g}% stop-loss")
     if getattr(b, "signal_exit", True):
         parts.append(f"when Chartink stops sending the stock ({cfg.signal_timeout_minutes:g}-min timeout)")
     else:
-        parts.append("before the target, holds even if Chartink drops the stock" if book < 1
-                     else "holds even if Chartink drops the stock")
+        parts.append("holds even if Chartink drops the stock")
     if getattr(b, "time_exit", None):
-        parts.append(f"closed at {b.time_exit:%H:%M} if the target wasn't reached" if book < 1
-                     else f"closed at {b.time_exit:%H:%M}")
+        parts.append(f"closed at {b.time_exit:%H:%M}")
     parts.append(f"all closed at {cfg.square_off_time:%H:%M}")
     return " · ".join(parts)
 
 
-REASONS = (("stop at entry", "Stop at entry"), ("target", "Profit target"), ("time exit", "Time exit"), ("stop-loss", "Stop-loss"), ("square-off", "3:15 square-off"), ("no signal", "Signal timeout"),
+REASONS = (("target", "Profit target"), ("time exit", "Time exit"), ("stop-loss", "Stop-loss"), ("square-off", "3:15 square-off"), ("no signal", "Signal timeout"),
            ("no longer", "Signal stopped"), ("manual", "Manual"), ("loss limit", "Daily loss limit"))
 
 
