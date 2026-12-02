@@ -800,7 +800,8 @@
     clearTimeout(simTimer);
     if (j.state === "running") {
       $("simRun").disabled = true;
-      $("simMsg").innerHTML = `<span class="spin"></span>${esc(j.progress || "Running…")} <span class="muted">(first run of a day takes about a minute)</span>`;
+      $("simMsg").innerHTML = `<span class="spin"></span>${esc(j.progress || "Running…")} <span class="muted">(about a minute per day the first time)</span> <button class="iconbtn" id="simStop" type="button" style="height:28px">■ Stop</button>`;
+      $("simStop").onclick = async () => { try { await fetch(SIM + "/stop", {method: "POST"}); } catch (e) {} };
       simTimer = setTimeout(simPoll, 1500); return;
     }
     $("simRun").disabled = false;

@@ -1143,3 +1143,37 @@ def test_simulator_shows_weak_signals_and_quality_reason(monkeypatch):
     cfg = make_cfg()
     assert simulate_day.miss_reason(txt, "2026-11-27T11:00:09+05:30", cfg, "BBB") == "Quality score too low"
     assert simulate_day.miss_reason("no entry: already took 2 trade(s) today", "2026-11-27T11:00:09+05:30", cfg, "BBB") == "Daily trade limit used"
+
+
+def test_simulator_stop(bot):
+    import simulate_day
+    simulate_day._job.clear(); simulate_day._job.update(state="running", progress="x")
+    r = bot.client.post(f"/api/simulate/{SECRET}/stop").get_json()
+    assert r["progress"] == "Stopping…" and simulate_day._stop.is_set()
+    simulate_day._stop.clear(); simulate_day._job.clear(); simulate_day._job.update(state="idle")
+
+
+def test_history_prices_memory_light():
+    import simulate_day
+    from datetime import datetime as _d, timedelta as _td
+
+    class C:
+        EXCHANGE_NSE, SEGMENT_CASH = "NSE", "CASH"
+        def get_historical_candle_data(self, trading_symbol, start_time, end_time, interval_in_minutes, **k):
+            a = _d.strptime(start_time, "%Y-%m-%d %H:%M:%S").replace(tzinfo=IST)
+            b = _d.strptime(end_time, "%Y-%m-%d %H:%M:%S").replace(tzinfo=IST)
+            out, t = [], a
+            while t <= b:
+                if t.weekday() < 5 and (9, 15) <= (t.hour, t.minute) < (15, 30):
+                    px = 100 + (t.day - 20) + t.hour / 100
+                    out.append([int(t.timestamp()), px, px + 0.5, px - 0.5, px + 0.1, 1000])
+                t += _td(minutes=interval_in_minutes)
+            return {"candles": out}
+    clock = [_d(2026, 11, 27, 10, 15, 9, tzinfo=IST)]
+    hp = simulate_day.HistoryPrices(C(), "2026-11-27", clock)
+    d = hp._load("AAA")
+    assert len(d["times"]) == 375 and d["prev_close"] == pytest.approx(106.25)   # only today's minutes are kept
+    assert hp.ltp("AAA") == pytest.approx(107.10)                                     # the 10:15 minute's open
+    assert [c[0].strftime("%H:%M") for c in hp.candles("AAA", clock[0])] == ["09:15", "09:30", "09:45", "10:00"]
+    assert hp.avg_volume("AAA", clock[0]) == 15000
+    simulate_day.drop_day("2026-11-27"); assert not any(k[0] == "2026-11-27" for k in simulate_day._candles)

@@ -139,6 +139,11 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
         uploads = {k: v for k, v in (("main", p.get("short_csv")), ("long", p.get("long_csv"))) if v} or None
         return jsonify(simulate_day.start_job(engine, store, day_from, day_to, uploads=uploads))
 
+    @app.post("/api/simulate/<secret>/stop")
+    def simulate_stop(secret):
+        check_secret(secret)
+        return jsonify(simulate_day.stop_job())
+
     @app.get("/api/simulate/<secret>")
     def simulate_status(secret):
         check_secret(secret)

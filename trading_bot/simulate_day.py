@@ -43,7 +43,8 @@ class SimBroker(PaperBroker):
 
 
 class HistoryPrices:
-    """Prices at the simulated time, from Groww 1-minute candles (fetched once per stock and cached)."""
+    """Prices at the simulated time, from Groww's history. Memory-light: per stock it keeps only the simulated
+    day's candles (plus yesterday's close and normal 15-minute volume), and a run clears each day when done."""
 
     def __init__(self, client, day, clock, progress=None):
         self.g, self.day, self.clock, self.progress = client, day, clock, progress
@@ -51,18 +52,12 @@ class HistoryPrices:
         self.used = {}    # symbol -> candle size Groww returned (1, 5, 15 minutes, or 0 = none)
         d = datetime.strptime(day, "%Y-%m-%d").date()
         self._date = d
-        self._from = (d - timedelta(days=6)).isoformat()   # a few days back, for yesterday's close
+        self._from = (d - timedelta(days=6)).isoformat()   # a few days back, for yesterday's close and volume
 
-    def _load(self, sym):
-        key = (self.day, sym)
-        today_open = self.day == now_ist().date().isoformat() and now_ist().time() < time(15, 31)
-        with _candles_lock:
-            hit = _candles.get(key)
-        if hit and not (today_open and _time.monotonic() - hit[0] > 300):
-            return hit[1]
-        rows = {}
-        for attempt, interval in enumerate((1, 1, 5, 15)):   # 1-minute first; older days may only have 5/15-minute
-            if rows:
+    def _fetch(self, sym):
+        raw = []
+        for interval in (1, 1, 5, 15):   # 1-minute first; older days may only have 5/15-minute candles
+            if raw:
                 break
             self.used[sym] = interval
             try:
@@ -76,77 +71,100 @@ class HistoryPrices:
                         t = t.astimezone(IST) if t.tzinfo else t.replace(tzinfo=IST)
                     else:
                         t = datetime.fromtimestamp(ts / 1000 if ts > 1e11 else ts, IST)
-                    rows[t.replace(second=0, microsecond=0)] = (float(c[1]), float(c[2]), float(c[3]), float(c[4]),
-                                                                float(c[5]) if len(c) > 5 and c[5] is not None else 0.0)
+                    raw.append((t.replace(second=0, microsecond=0), float(c[1]), float(c[2]), float(c[3]), float(c[4]),
+                                float(c[5]) if len(c) > 5 and c[5] is not None else 0.0))
             except Exception:
                 _time.sleep(1.5)
-        if not rows:
+        if not raw:
             self.used[sym] = 0
+        raw.sort(key=lambda x: x[0])
+        today = [x for x in raw if x[0].date() == self._date]
+        before = [x for x in raw if x[0].date() < self._date]
+        prev_close = before[-1][4] if before else None
+        buckets = {}
+        for x in before:
+            k = x[0].replace(minute=x[0].minute - x[0].minute % 15)
+            buckets[k] = buckets.get(k, 0.0) + x[5]
+        days = sorted({k.date() for k in buckets})[-5:]
+        vols = [v for k, v in buckets.items() if k.date() in days]
+        c15 = {}
+        for t, o, h, l, c, v in today:
+            start = t.replace(minute=t.minute - t.minute % 15)
+            k = c15.get(start)
+            if k is None:
+                c15[start] = [start, o, h, l, c, v]
+            else:
+                k[2], k[3], k[4], k[5] = max(k[2], h), min(k[3], l), c, k[5] + v
+        return dict(times=[x[0] for x in today], opens=[x[1] for x in today], closes=[x[4] for x in today],
+                    prev_close=prev_close, avg_vol=(sum(vols) / len(vols)) if vols else None,
+                    c15=[tuple(v) for v in c15.values()])
+
+    def _load(self, sym):
+        key = (self.day, sym)
+        today_open = self.day == now_ist().date().isoformat() and now_ist().time() < time(15, 31)
+        with _candles_lock:
+            hit = _candles.get(key)
+        if hit and not (today_open and _time.monotonic() - hit[0] > 300):
+            return hit[1]
+        data = self._fetch(sym)
         _time.sleep(0.15)  # stay well inside Groww's rate limits
         with _candles_lock:
-            _candles[key] = (_time.monotonic(), rows)
+            _candles[key] = (_time.monotonic(), data)
         self.fetched += 1
         if self.progress:
             self.progress(f"Loaded Groww prices for {self.fetched} stock(s)… ({sym})")
-        return rows
+        return data
+
+    def _price_at(self, data, when, use_open=True):
+        """Price at `when`: that minute's open if there's a candle starting then, else the last close before."""
+        import bisect
+        ts = data["times"]
+        if not ts:
+            return None
+        minute = when.replace(second=0, microsecond=0)
+        i = bisect.bisect_left(ts, minute)
+        if use_open and i < len(ts) and ts[i] == minute:
+            return data["opens"][i]
+        j = bisect.bisect_right(ts, minute) - 1 if not use_open else i - 1
+        return data["closes"][j] if j >= 0 else None
 
     def ltp(self, sym):
-        rows = self._load(sym)
-        if not rows:
-            return None
-        minute = self.clock[0].replace(second=0, microsecond=0)
-        if minute in rows:
-            return rows[minute][0]          # this minute's open
-        earlier = [t for t in rows if t < minute]
-        return rows[max(earlier)][3] if earlier else None
-
-    def _prev_close(self, sym):
-        rows = self._load(sym)
-        before = [t for t in rows if t.date() < self._date]
-        return rows[max(before)][3] if before else None
+        return self._price_at(self._load(sym), self.clock[0])
 
     def day_change_pct(self, sym):
-        p, pc = self.ltp(sym), self._prev_close(sym)
-        return (p / pc - 1) * 100 if p and pc else None
+        d = self._load(sym)
+        p = self._price_at(d, self.clock[0])
+        return (p / d["prev_close"] - 1) * 100 if p and d["prev_close"] else None
 
     def candles(self, sym, now):
-        """Today's finished 15-minute candles up to the simulated time, built from 1-minute data."""
-        rows = self._load(sym)
-        out = {}
-        for t in sorted(rows):
-            if t.date() != self._date:
-                continue
-            start = t.replace(minute=t.minute - t.minute % 15)
-            if start + timedelta(minutes=15) > now:
-                break
-            o, h, l, c, v = rows[t]
-            if start not in out:
-                out[start] = [start, o, h, l, c, v]
-            else:
-                k = out[start]
-                k[2], k[3], k[4], k[5] = max(k[2], h), min(k[3], l), c, k[5] + v
-        return [tuple(v) for v in out.values()]
+        """Today's finished 15-minute candles up to the simulated time."""
+        return [c for c in self._load(sym)["c15"] if c[0] + timedelta(minutes=15) <= now]
 
     def index_day_change(self):
         return self.day_change_pct("NIFTY")
 
     def index_change(self, minutes, now):
-        rows = self._load("NIFTY")
-        at = lambda t: next((rows[k][3] for k in sorted(rows, reverse=True) if k <= t), None)
-        a, b = at(now - timedelta(minutes=minutes)), at(now)
+        d = self._load("NIFTY")
+        a = self._price_at(d, now - timedelta(minutes=minutes), use_open=False)
+        b = self._price_at(d, now, use_open=False)
         return (b / a - 1) * 100 if a and b else None
 
     def avg_volume(self, sym, now):
-        """Average 15-minute volume over the previous trading days loaded (up to 5)."""
-        rows = self._load(sym)
-        buckets = {}
-        for t, r in rows.items():
-            if t.date() < self._date:
-                k = t.replace(minute=t.minute - t.minute % 15)
-                buckets[k] = buckets.get(k, 0.0) + r[4]
-        days = sorted({k.date() for k in buckets})[-5:]
-        vals = [v for k, v in buckets.items() if k.date() in days]
-        return sum(vals) / len(vals) if vals else None
+        return self._load(sym)["avg_vol"]
+
+
+def drop_day(day):
+    """Free the price data of one simulated day (a long run calls this after each day)."""
+    with _candles_lock:
+        for k in [k for k in _candles if k[0] == day]:
+            del _candles[k]
+
+
+class Stopped(Exception):
+    pass
+
+
+_stop = threading.Event()
 
 
 def run_variant(cfg, alerts, prices, clock, day):
@@ -156,6 +174,8 @@ def run_variant(cfg, alerts, prices, clock, day):
     end = datetime.combine(day, time(15, 20), tzinfo=IST)
     i, decisions = 0, []
     while t <= end:
+        if _stop.is_set():
+            raise Stopped()
         while i < len(alerts) and alerts[i][0] <= t:
             when, book, payload = alerts[i]
             i += 1
@@ -338,8 +358,12 @@ def simulate_range(base, alerts_by_day, client, progress=None):
     days = sorted(alerts_by_day)
     per = []
     for n, d in enumerate(days, 1):
+        if _stop.is_set():
+            raise Stopped()
         say = (lambda msg, n=n, d=d: progress(f"Day {n} of {len(days)} ({d:%d %b}): {msg}")) if progress else None
         per.append(simulate(base, alerts_by_day[d], client, d, progress=say))
+        if len(days) > 1:
+            drop_day(d.isoformat())     # keep memory flat on long runs
     zero = dict(count=0, wins=0, losses=0, net=0.0, win_rate=None)
     tot = {k: zero for k in ("taken", "missed", "all")}
     reasons, opps, decisions, daily = {}, [], [], []
@@ -442,13 +466,27 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
 
     def work():
         try:
+            _stop.clear()
             res = simulate_range(engine.cfg, by_day, g.client(), progress=lambda msg: _job.update(progress=msg))
             res["source"] = "Chartink export (uploaded)" if uploads else "live alerts logged by the bot"
             _job.update(state="done", result=res, finished=now_ist().strftime("%H:%M:%S"))
+        except Stopped:
+            _job.update(state="error", error="Simulation stopped.")
         except Exception as e:
             _job.update(state="error", error=str(e)[:300])
+        finally:
+            for k in [k for k in _candles if len(by_day) > 1]:
+                _candles.pop(k, None)
 
     threading.Thread(target=work, daemon=True).start()
+    return dict(_job)
+
+
+def stop_job():
+    """Ask a running simulation to stop (it stops within about a second)."""
+    if _job.get("state") == "running":
+        _stop.set()
+        _job.update(progress="Stopping…")
     return dict(_job)
 
 
