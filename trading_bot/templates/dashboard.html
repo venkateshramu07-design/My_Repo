@@ -780,6 +780,49 @@
     if (j.state === "error") { $("simMsg").innerHTML = `<span class="down">${esc(j.error)}</span>`; return; }
     if (j.state === "done" && j.result && j.result.opportunities) { $("simMsg").innerHTML = `<span class="muted">Finished ${esc(j.finished || "")}</span>`; simRender(j.result); }
   }
+  // The top of the simulator: what really happened, in plain words and three cards.
+  function simStory(R) {
+    const tk = R.taken, ms = R.missed, al = R.all, n = R.days;
+    const span = n > 1 ? `Over ${n} trading days` : "On this day";
+    const avg = (x) => x.count ? x.net / x.count : 0;
+    const filt = tk.net - al.net;                       // + = your filters helped
+    const mw = ms.wins, ml = ms.losses, W = R.missed_winners, Lz = R.missed_losers;
+    const verb = (v) => v >= 0 ? `made <b class="up">${inr(v)}</b>` : `lost <b class="down">${inr(v)}</b>`;
+    const sentence = `${span} you ${verb(tk.net)} on ${tk.count} trade${tk.count === 1 ? "" : "s"} (${tk.wins} won, ${tk.losses} lost). `
+      + (ms.count ? `${ms.count} other signal${ms.count === 1 ? "" : "s"} came in that your rules skipped: ${mw} would have won <b class="up">${sgn(W)}</b> and ${ml} would have lost <b class="down">${sgn(Lz)}</b>. `
+         + (filt >= 0 ? `Skipping them <b class="up">saved you ${inr(filt)}</b>` : `Skipping them <b class="down">cost you ${inr(-filt)}</b>`)
+         + (tk.net < 0 && filt >= 0 ? `, but the trades you did take still lost money.` : tk.net >= 0 && filt < 0 ? `, even though your trades made money.` : `.`)
+         : `Your rules took every signal that came in.`);
+    // split bar: missed winners vs dodged losers (by rupees)
+    const tot = Math.max(1, W + Math.abs(Lz)), wPct = W / tot * 100;
+    const stat = (l, v) => `<div style="display:flex;justify-content:space-between;gap:8px;font-size:12.5px"><span class="dim">${l}</span><span class="num">${v}</span></div>`;
+    return `
+      <div class="sub" style="margin-top:14px;font-size:14px;line-height:1.6;border-left:3px solid ${tk.net >= 0 ? "var(--up)" : "var(--down)"}">${sentence}</div>
+      <div class="cmp" style="grid-template-columns:repeat(auto-fit,minmax(250px,1fr))">
+        <div class="vcard ${tk.net >= 0 ? "v-good" : "v-bad"}"><div class="h"><span class="sw"></span>What you actually made</div>
+          <div class="net num">${money(tk.net)}</div>
+          ${stat("Trades", `${tk.count} · ${tk.wins} won · ${tk.losses} lost`)}
+          ${stat("Win rate", tk.win_rate == null ? "–" : tk.win_rate + "%")}
+          ${stat("Average per trade", sgn(avg(tk)))}
+          ${n > 1 ? stat("Average per day", sgn(tk.net / n)) : ""}
+        </div>
+        <div class="vcard v-all"><div class="h"><span class="sw"></span>What your rules skipped</div>
+          <div class="net num">${ms.count} <span class="muted" style="font-size:14px">signal${ms.count === 1 ? "" : "s"}</span></div>
+          <div class="meter" style="height:10px;margin:2px 0 8px">${ms.count ? `<i style="width:${wPct}%;background:var(--up)"></i><i style="flex:1;background:var(--down)"></i>` : ""}</div>
+          ${stat(`<span class="up">■</span> Missed winners (${mw})`, `<span class="up">${sgn(W)}</span> you didn't get`)}
+          ${stat(`<span class="down">■</span> Dodged losers (${ml})`, `<span class="down">${sgn(Lz)}</span> you avoided`)}
+          ${stat("Net of what you skipped", money(ms.net))}
+        </div>
+        <div class="vcard ${filt >= 0 ? "v-good" : "v-bad"}"><div class="h"><span class="sw"></span>Did your filters help?</div>
+          <div class="net num"><span class="${filt >= 0 ? "up" : "down"}">${filt >= 0 ? "Yes" : "No"}</span> <span style="font-size:16px" class="${filt >= 0 ? "up" : "down"}">${filt >= 0 ? "saved" : "cost"} ${inr(Math.abs(filt))}</span></div>
+          ${stat("Your rules", money(tk.net))}
+          ${stat(`Taking all ${al.count} signals`, money(al.net))}
+          ${stat("Win rate: yours / all", `${tk.win_rate ?? "–"}% / ${al.win_rate ?? "–"}%`)}
+          ${stat("Average per trade: yours / all", `${sgn(avg(tk))} / ${sgn(avg(al))}`)}
+        </div>
+      </div>`;
+  }
+
   function simRender(R) {
     simShown = R;
     const tk = R.taken, ms = R.missed, al = R.all, diff = tk.net - al.net;
@@ -793,13 +836,7 @@
         <td class="r num">${money(r.net)}</td><td class="hide-sm">${verdict}</td></tr>`; }).join("") || `<tr><td colspan="6" class="empty">You didn't miss any signal</td></tr>`;
     $("simOut").innerHTML = `
       <div class="muted" style="font-size:12px">${R.days > 1 ? `${esc(R.day_from)} to ${esc(R.day_to)} · ${R.days} trading days` : esc(R.day_from)} · ${R.alerts.short} short-scan and ${R.alerts.long} long-scan alerts · your trade window ${esc(R.rules)} · ${inr(R.margin_per_trade)} margin a trade · Groww 1-minute prices</div>
-      <div class="cmp" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr))">
-        ${card("v-cur", "Your rules (taken)", money(tk.net), wl(tk))}
-        ${card("v-all", "Missed signals (would have made)", money(ms.net), `${wl(ms)}<br>winners <span class="up">${sgn(R.missed_winners)}</span> · losers <span class="down">${sgn(R.missed_losers)}</span>`)}
-        ${card("v-every", "If you took every signal", money(al.net), wl(al))}
-        ${card(diff >= 0 ? "v-good" : "v-bad", diff >= 0 ? "Your rules did better by" : "Taking everything did better by", `<span class="${diff >= 0 ? "up" : "down"}">${inr(Math.abs(diff))}</span>`,
-               diff >= 0 ? `Your filters kept you out of more losers than winners${R.days > 1 ? " over these days" : ""}` : `Your filters skipped more winners than losers${R.days > 1 ? " over these days" : " today"}`)}
-      </div>
+      ${simStory(R)}
       ${R.days > 1 ? `<div class="sub" style="margin-top:12px"><h3>Day by day</h3><div class="scroll"><table>
         <thead><tr><th>Day</th><th class="r">Your rules</th><th class="r">Missed (would be)</th><th class="r">Every signal</th><th class="r">Taken / missed</th><th class="r">Running: your rules</th><th class="r">Running: every signal</th></tr></thead><tbody>
         ${R.daily.map(d => `<tr><td class="num">${esc(d.day)}</td><td class="r num"><b>${money(d.taken.net)}</b></td><td class="r num">${money(d.missed.net)}</td><td class="r num">${money(d.all.net)}</td>
