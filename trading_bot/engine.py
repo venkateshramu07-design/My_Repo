@@ -353,6 +353,16 @@ class Engine:
         """Fixed margin per trade: qty = margin x leverage / price, rounded down."""
         return math.floor(self.cfg.margin_per_trade * self.cfg.leverage / price)
 
+    def paper_free_margin(self):
+        """Paper mode with PAPER_CAPITAL: that capital minus the margin the open paper trades hold, like Groww's
+        free intraday margin. None (no limit) when PAPER_CAPITAL isn't set."""
+        cap = getattr(self.cfg, "paper_capital", 0) or 0
+        if cap <= 0:
+            return None
+        used = sum((t.get("entry_price") or 0) * (t.get("qty") or 0) / self.cfg.leverage
+                   for t in self.store.active_trades())
+        return cap - used
+
     def sizing(self, symbol, side, price):
         """(qty, margin per share, how). With MARGIN_FROM_GROWW, Groww's margin calculator says what one share
         of this stock really needs intraday (its own leverage); otherwise, or if Groww can't say, LEVERAGE is used."""
@@ -415,12 +425,14 @@ class Engine:
             return f"no entry: margin too small for 1 share of {symbol} @ {price} ({how})"
         need = per_share * qty
         try:
-            free = self.broker.available_margin()
+            free = (self.paper_free_margin() if self.cfg.dry_run and getattr(self.cfg, "paper_capital", 0)
+                    else self.broker.available_margin())
         except Exception as e:  # can't read it: let Groww decide
             self.log.warning("Margin check failed (%s); placing the order anyway", e)
             free = None
         if free is not None and free < need:
-            self.notify(f"SKIPPED {symbol}: not enough margin in Groww (needs ~₹{need:,.0f}, free ₹{free:,.0f})")
+            where = "your paper account" if self.cfg.dry_run and getattr(self.cfg, "paper_capital", 0) else "Groww"
+            self.notify(f"SKIPPED {symbol}: not enough margin in {where} (needs ~₹{need:,.0f}, free ₹{free:,.0f})")
             return f"no entry: not enough margin for {symbol} (needs ~₹{need:,.0f}, free ₹{free:,.0f})"
         try:
             order_id = self.broker.market_order(symbol, side, qty, uuid.uuid4().hex[:12])

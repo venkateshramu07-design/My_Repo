@@ -388,7 +388,8 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None):
                                  long_entry_start=None, long_entry_end=None,
                                  long_second_only_after_win=False, second_only_after_win=False, daily_loss_limit=0,
                                  stop_after_loss=False, long_stop_after_loss=False,   # every signal, even after a loss
-                                 min_quality_score=0, min_quality_score_long=0)   # every signal, weak ones included
+                                 min_quality_score=0, min_quality_score_long=0,   # every signal, weak ones included
+                                 paper_capital=0)                                 # and no capital limit
     clock = [datetime.combine(day, time(9, 15), tzinfo=IST)]
     prices = HistoryPrices(client, day.isoformat(), clock, progress)
     if progress:

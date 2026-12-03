@@ -1367,3 +1367,14 @@ def test_groww_margin_response_parsing():
     assert groww_mis_margin_per_share(g, "AAA", "SELL", 100, 250) == 20.0     # 5,000 / 250 shares = 5x
     assert g.sent[0]["product"] == "MIS" and g.sent[0]["quantity"] == 250
     assert groww_mis_margin_per_share(G({"cash_cnc_margin_required": 100}), "AAA", "BUY", 100, 1) is None
+
+
+def test_paper_capital_limits_open_trades(monkeypatch):
+    # ₹60,000 of paper margin, ₹25,000 a trade at 5x: two trades fit, the third doesn't
+    b = Bot(monkeypatch, margin_per_trade=25000, leverage=5, paper_capital=60000, max_open_trades=5,
+            max_trades_per_day=5, fresh_signal_only=True)
+    r = b.alert("AAA,BBB,CCC", "100,100,100")
+    assert "entered SELL AAA" in r and "entered SELL BBB" in r
+    assert "not enough margin" in r and "entered SELL CCC" not in r
+    b.at("11:15"); r = b.alert("BBB,DDD", "100,100")      # AAA exits and frees its margin: DDD fits
+    assert "exited AAA" in r and "entered SELL DDD" in r
