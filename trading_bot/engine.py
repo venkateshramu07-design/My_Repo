@@ -8,7 +8,7 @@
   since yesterday's close (for a short: already fallen more than 3%); wait for the next one.
 * Stay in while Chartink keeps sending the same stock.
 * Exit as soon as an alert from the same scan arrives WITHOUT the stock, or no alert has
-  included it for SIGNAL_TIMEOUT_MINUTES.
+  included it for SIGNAL_TIMEOUT_MINUTES (SIGNAL_TIMEOUT_MINUTES=off: no timeout exit).
 * At SQUARE_OFF_TIME, exit no matter what.
 * Emergency stop-loss: right after entry, a stop-loss order sits at STOP_LOSS_PCT against
   the entry price. It is cancelled before any normal exit, so shares are never bought back twice.
@@ -571,5 +571,5 @@ class Engine:
             self.exit(active, f"{self.cfg.square_off_time:%H:%M} square-off")
             return
         last = datetime.fromisoformat(active["last_signal_at"])
-        if now - last > timedelta(minutes=self.cfg.signal_timeout_minutes):
+        if self.cfg.signal_timeout_minutes and now - last > timedelta(minutes=self.cfg.signal_timeout_minutes):
             self.exit(active, f"no signal for {self.cfg.signal_timeout_minutes:g} min")

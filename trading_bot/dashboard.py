@@ -139,7 +139,7 @@ def _trade_row(t, live=None, source="", engine=None, cfg=None):
                                      datetime.fromisoformat(t["entry_time"])).total_seconds() / 60)
         except ValueError:
             pass
-    if cfg is not None and t["status"] == "OPEN" and t.get("last_signal_at"):
+    if cfg is not None and cfg.signal_timeout_minutes and t["status"] == "OPEN" and t.get("last_signal_at"):
         try:
             row["timeout_at"] = (datetime.fromisoformat(t["last_signal_at"]) +
                                  timedelta(minutes=cfg.signal_timeout_minutes)).isoformat(timespec="seconds")
@@ -466,7 +466,7 @@ def report_text(engine, store, cfg, day=None):
                       for n, b in engine.books.items())
     out = [f"TRADE BOT DAY REPORT {day} ({'PAPER' if cfg.dry_run else 'LIVE'}) - made {now:%H:%M} IST",
            f"Rules: window {cfg.entry_start:%H:%M}-{cfg.entry_end:%H:%M}, fresh only={cfg.fresh_signal_only}, {books}, "
-           f"SL {cfg.stop_loss_pct:g}%, timeout {cfg.signal_timeout_minutes:g} min, square-off {cfg.square_off_time:%H:%M}, "
+           f"SL {cfg.stop_loss_pct:g}%, timeout {f"{cfg.signal_timeout_minutes:g} min" if cfg.signal_timeout_minutes else "off"}, square-off {cfg.square_off_time:%H:%M}, "
            f"margin Rs{cfg.margin_per_trade:,.0f} x{cfg.leverage:g}, daily loss limit Rs{cfg.daily_loss_limit:,.0f}, "
            f"min quality short {getattr(cfg, 'min_quality_score', 0)}/6, long {getattr(cfg, 'min_quality_score_long', 0)}/6",
            f"RESULT: {len(rows)} trades, {wins} won, {len(done) - wins} lost, net after charges Rs{net:+,.0f}",

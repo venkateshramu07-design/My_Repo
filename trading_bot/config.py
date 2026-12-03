@@ -16,6 +16,16 @@ def _bool(name, default):
     return os.getenv(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
 
 
+def _timeout():
+    """SIGNAL_TIMEOUT_MINUTES: minutes, empty = default (alert interval + 1), off / 0 = no timeout exit (0 is stored)."""
+    raw = os.getenv("SIGNAL_TIMEOUT_MINUTES", "").strip().lower()
+    if not raw:
+        return None
+    if raw in ("off", "none", "no", "false", "0"):
+        return 0.0
+    return float(raw)
+
+
 def _time(name, default):
     h, m = os.getenv(name, default).strip().split(":")
     return time(int(h), int(m))
@@ -87,7 +97,7 @@ class Config:
             entry_start=_time("ENTRY_START", "09:40"),
             entry_end=_time("ENTRY_END", "11:30"),
             square_off_time=_time("SQUARE_OFF_TIME", "15:15"),
-            signal_timeout_minutes=float(os.getenv("SIGNAL_TIMEOUT_MINUTES", "0") or 0),
+            signal_timeout_minutes=_timeout(),
             max_trades_per_day=int(os.getenv("MAX_TRADES_PER_DAY", "4")),
             max_open_trades=int(os.getenv("MAX_OPEN_TRADES", "2")),
             stop_loss_pct=float(os.getenv("STOP_LOSS_PCT", "2")),
@@ -116,7 +126,7 @@ class Config:
         cfg.long_entry_start = _time("LONG_ENTRY_START", "00:00") if os.getenv("LONG_ENTRY_START", "").strip() else None
         cfg.long_entry_end = _time("LONG_ENTRY_END", "00:00") if os.getenv("LONG_ENTRY_END", "").strip() else None
         cfg.decision_start = _time("DECISION_START", "00:00") if os.getenv("DECISION_START", "").strip() else None
-        if not cfg.signal_timeout_minutes:
+        if cfg.signal_timeout_minutes is None:   # not set: one alert interval + 1 minute
             cfg.signal_timeout_minutes = cfg.alert_interval_minutes + 1
         # default: 12% of the margin per trade (₹3,000 at ₹25,000); DAILY_LOSS_LIMIT=0 turns it off
         raw = os.getenv("DAILY_LOSS_LIMIT", "").strip()
@@ -153,8 +163,8 @@ class Config:
             raise ValueError("INITIAL_TRADES and LONG_INITIAL_TRADES must be at least 1")
         if self.alert_interval_minutes < 1:
             raise ValueError("ALERT_INTERVAL_MINUTES must be at least 1")
-        if self.signal_timeout_minutes <= 0:
-            raise ValueError("SIGNAL_TIMEOUT_MINUTES must be positive")
+        if self.signal_timeout_minutes < 0:
+            raise ValueError("SIGNAL_TIMEOUT_MINUTES must be positive, or off")
         if not self.dry_run and not self.groww_api_key:
             raise ValueError("GROWW_API_KEY is required when DRY_RUN=false")
         if not self.dry_run and not (self.groww_totp_secret or self.groww_api_secret):

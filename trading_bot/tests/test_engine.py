@@ -889,6 +889,21 @@ def test_interval_defaults_timeout(monkeypatch):
     assert cfg.alert_interval_minutes == 8 and cfg.signal_timeout_minutes == 9
 
 
+def test_timeout_off(monkeypatch):
+    monkeypatch.setenv("WEBHOOK_SECRET", SECRET)
+    monkeypatch.setenv("SIGNAL_TIMEOUT_MINUTES", "off")
+    assert Config.from_env().signal_timeout_minutes == 0
+    b = Bot(monkeypatch, fresh_signal_only=True, signal_timeout_minutes=0)
+    b.at("11:00"); b.alert("AAA", "100")
+    b.at("13:00"); b.tick()                                # 2 hours with no alert: still open
+    assert [t["symbol"] for t in b.store.active_trades()] == ["AAA"]
+    b.at("13:15"); r = b.alert("BBB", "100")               # an alert without AAA still exits it
+    assert "exited AAA" in r
+    b.at("11:00", day=28); b.alert("CCC", "100")
+    b.at("15:15", day=28); b.tick()                        # square-off still applies
+    assert not b.store.active_trades()
+
+
 def test_decision_start_ignores_earlier_alerts(monkeypatch):
     b = Bot(monkeypatch, fresh_signal_only=True, max_open_trades=2, alert_interval_minutes=8, signal_timeout_minutes=9,
             entry_start=t("10:15"), entry_end=t("12:45"), decision_start=t("10:00"), long_enabled=True)
