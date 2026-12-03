@@ -1378,3 +1378,10 @@ def test_paper_capital_limits_open_trades(monkeypatch):
     assert "not enough margin" in r and "entered SELL CCC" not in r
     b.at("11:15"); r = b.alert("BBB,DDD", "100,100")      # AAA exits and frees its margin: DDD fits
     assert "exited AAA" in r and "entered SELL DDD" in r
+
+
+def test_dashboard_capacity_is_the_paper_capital(monkeypatch):
+    b = Bot(monkeypatch, margin_per_trade=25000, max_open_trades=6, long_enabled=True, long_max_open=6,
+            paper_capital=180724)
+    d = b.client.get(f"/api/dashboard/{SECRET}").get_json()
+    assert d["today"]["capacity"] == 180724      # not 12 x 25,000 = 3,00,000

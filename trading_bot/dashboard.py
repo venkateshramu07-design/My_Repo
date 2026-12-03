@@ -387,6 +387,8 @@ def build(engine, store, cfg):
     margin_in_use = (len(open_rows) * cfg.margin_per_trade if getattr(cfg, "margin_from_groww", False)   # each trade is sized to use exactly that
                      else sum(r["margin"] for r in open_rows) / (cfg.leverage or 1))
     capacity = sum(b.max_open for b in engine.books.values()) * cfg.margin_per_trade
+    if cfg.dry_run and getattr(cfg, "paper_capital", 0):   # the paper account only holds PAPER_CAPITAL
+        capacity = min(capacity, cfg.paper_capital)
     sources = {r["price_source"] for r in open_rows}
     feed = ("groww" if "live" in sources else "chartink" if sources - {""} else
             "groww-ready" if _groww(engine) is not None else "none")
