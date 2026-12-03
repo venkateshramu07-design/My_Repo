@@ -1327,12 +1327,11 @@ def test_simulator_every_signal_includes_signals_after_a_loss(monkeypatch):
     assert got["NTPCGREEN"] == (False, "Stopped after a losing trade")
 
 
-def test_chartink_export_replayed_like_live_alerts():
-    """Live Chartink only alerts when a stock appears that wasn't in its previous run; the backtest lists every candle."""
+def test_chartink_export_every_candle_is_an_alert():
+    """Each 15-min candle in the backtest file is one alert, arriving when that candle closes."""
     import simulate_day as sd
     csv_text = ('"Date","Symbol"\n"02-12-2026 10:00 am","A"\n"02-12-2026 10:15 am","A"\n'
                 '"02-12-2026 10:30 am","A"\n"02-12-2026 10:30 am","B"\n"02-12-2026 11:00 am","A"\n')
-    every = [w.strftime("%H:%M") for w, _, _ in next(iter(sd.parse_chartink_export(csv_text, "main").values()))]
-    live = [w.strftime("%H:%M") for w, _, _ in next(iter(sd.parse_chartink_export(csv_text, "main", True).values()))]
-    assert every == ["10:15", "10:30", "10:45", "11:15"]
-    assert live == ["10:15", "10:45", "11:15"]   # 10:30: same stock as before, no alert; 11:15: A is back after a gap
+    alerts = next(iter(sd.parse_chartink_export(csv_text, "main").values()))
+    assert [w.strftime("%H:%M") for w, _, _ in alerts] == ["10:15", "10:30", "10:45", "11:15"]
+    assert alerts[2][2]["stocks"] == "A,B"

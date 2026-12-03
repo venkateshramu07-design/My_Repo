@@ -341,9 +341,6 @@
           </select></label>
         <label id="simCsvS" style="display:none">Short export (Test_000…csv)<input type="file" id="simFileS" accept=".csv,text/csv" style="height:auto;padding:6px"></label>
         <label id="simCsvL" style="display:none">Long export (Int_001…csv)<input type="file" id="simFileL" accept=".csv,text/csv" style="height:auto;padding:6px"></label>
-        <label id="simCsvM" style="display:none">Replay the export<select id="simLive" style="height:34px;padding:0 10px;border-radius:8px;border:1px solid var(--line-2);background:var(--panel-2);color:var(--text);font:13px Inter,sans-serif">
-            <option value="0">Every 15-min candle in the file</option>
-            <option value="1">Only when a new stock appears (experimental, unverified)</option></select></label>
       </div>
       <div class="simbar">
         <label>From<input type="date" id="simFrom"></label>
@@ -773,7 +770,7 @@
   const readFile = (inp, key) => inp.onchange = () => { const f = inp.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { csvText[key] = String(r.result); csvRange(); }; r.readAsText(f); };
   readFile($("simFileS"), "S"); readFile($("simFileL"), "L");
   $("simSrc").onchange = () => { const csv = $("simSrc").value === "csv";
-    $("simCsvS").style.display = $("simCsvL").style.display = $("simCsvM").style.display = csv ? "" : "none";
+    $("simCsvS").style.display = $("simCsvL").style.display = csv ? "" : "none";
     if (csv) csvRange(); else simAvail(simDays); };
   $("simRun").onclick = async () => {
     if ($("simSrc").value === "csv" && !csvText.S && !csvText.L) { $("simMsg").innerHTML = '<span class="down">Pick at least one Chartink export file first.</span>'; return; }
@@ -781,7 +778,7 @@
     try {
       const res = await fetch(SIM, {method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify(Object.assign({from: $("simFrom").value, to: $("simTo").value || $("simFrom").value},
-          $("simSrc").value === "csv" ? {short_csv: csvText.S || null, long_csv: csvText.L || null, live_like: $("simLive").value === "1"} : {}))});
+          $("simSrc").value === "csv" ? {short_csv: csvText.S || null, long_csv: csvText.L || null} : {}))});
       simShow(await res.json());
     } catch (e) { $("simMsg").innerHTML = `<span class="down">Couldn't start the simulation.</span>`; $("simRun").disabled = false; }
   };
@@ -881,7 +878,7 @@
         <td class="barcell hide-sm"><div class="hbar"><i style="${r.net >= 0 ? "left:50%" : "right:50%"};width:${Math.abs(r.net) / m * 50}%;background:var(--${r.net >= 0 ? "up" : "down"})"></i></div></td>
         <td class="r num">${money(r.net)}</td><td class="hide-sm">${verdict}</td></tr>`; }).join("") || `<tr><td colspan="6" class="empty">You didn't miss any signal</td></tr>`;
     $("simOut").innerHTML = `
-      <div class="muted" style="font-size:12px"><b>${esc(R.source || "live alerts")}</b> · ${R.days > 1 ? `${esc(R.day_from)} to ${esc(R.day_to)} · ${R.days} trading days` : esc(R.day_from)} · ${R.alerts.short} short-scan and ${R.alerts.long} long-scan alerts · your trade window ${esc(R.rules)} · ${inr(R.margin_per_trade)} margin a trade · Groww prices${R.price_data ? ` (candles: ${R.price_data[1] || R.price_data["1"] || 0} stocks 1-min, ${R.price_data[5] || R.price_data["5"] || 0} 5-min, ${R.price_data[15] || R.price_data["15"] || 0} 15-min, ${R.price_data[0] || R.price_data["0"] || 0} none)` : ""}${R.price_method ? ` · from Groww's newer call ${R.price_method.new || 0}, older call ${R.price_method.old || 0}` : ""}</div>
+      <div class="muted" style="font-size:12px"><b>${esc(R.source || "live alerts")}</b> · ${R.days > 1 ? `${esc(R.day_from)} to ${esc(R.day_to)} · ${R.days} trading days` : esc(R.day_from)} · ${R.alerts.short} short-scan and ${R.alerts.long} long-scan alerts · your trade window ${esc(R.rules)} · ${inr(R.margin_per_trade)} margin a trade · Groww prices${R.price_data ? ` (candles: ${R.price_data[1] || R.price_data["1"] || 0} stocks 1-min, ${R.price_data[5] || R.price_data["5"] || 0} 5-min, ${R.price_data[15] || R.price_data["15"] || 0} 15-min, ${R.price_data[0] || R.price_data["0"] || 0} none)` : ""}${R.price_method ? ` · from Groww's newer call ${R.price_method.new || 0}, older call ${R.price_method.old || 0}` : ""}${R.code_version ? ` · code ${esc(R.code_version)}` : ""}</div>
       ${(R.price_notes || []).length && (R.price_data[0] || R.price_data["0"] || 0) ? `<details class="muted" style="font-size:11.5px;margin-top:4px"><summary class="down">Some stocks had no Groww prices: why (send this to Claude)</summary><div class="mono" style="white-space:pre-wrap">${R.price_notes.map(esc).join("\n")}</div></details>` : ""}
       ${simStory(R)}
       ${R.days > 1 ? `<div class="sub" style="margin-top:12px"><h3>Day by day</h3><div class="scroll"><table>

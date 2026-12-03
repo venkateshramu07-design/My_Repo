@@ -10,6 +10,7 @@ Dashboard: the Simulator tab.  Command line:
 """
 import dataclasses
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -483,7 +484,7 @@ _job = {"state": "idle"}
 _job_lock = threading.Lock()
 
 
-def parse_chartink_export(text, book, live_like=False):
+def parse_chartink_export(text, book):
     """A Chartink backtest export (Date, Symbol, ...) as alerts: {date: [(alert time, book, payload)]}.
     Chartink labels each 15-minute candle by its start; the alert for it arrives when it closes (+15 min)."""
     import csv as _csv
@@ -499,18 +500,23 @@ def parse_chartink_export(text, book, live_like=False):
             slots[t].append(sym)
     out = defaultdict(list)
     for t, syms in sorted(slots.items()):
-        if live_like:
-            # Chartink's live alert only fires when the scan finds a stock that wasn't in its previous run
-            # (15 minutes earlier). A backtest lists every candle, so drop the candles live Chartink wouldn't send.
-            if not set(syms) - set(slots.get(t - timedelta(minutes=15), [])):
-                continue
         when = (t + timedelta(minutes=15, seconds=9)).replace(tzinfo=IST)
         out[when.date()].append((when, book, {"stocks": ",".join(syms), "trigger_prices": "",
                                               "scan_name": "Chartink export (long)" if book == "long" else "Chartink export"}))
     return out
 
 
-def start_job(engine, store, day_from, day_to=None, uploads=None, live_like=False):
+def code_version():
+    """The bot's git commit, so an export shows which code produced it."""
+    import subprocess
+    try:
+        return subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=os.path.dirname(os.path.abspath(__file__)),
+                              capture_output=True, text=True, timeout=5).stdout.strip() or "unknown"
+    except Exception:
+        return "unknown"
+
+
+def start_job(engine, store, day_from, day_to=None, uploads=None):
     """uploads: {"main": csv_text, "long": csv_text} to replay Chartink exports instead of the logged live alerts."""
     from dashboard import _groww
     day_to = day_to or day_from
@@ -527,7 +533,7 @@ def start_job(engine, store, day_from, day_to=None, uploads=None, live_like=Fals
             merged = defaultdict(list)
             for book, text in uploads.items():
                 if text and book in engine.books:
-                    for day, alerts in parse_chartink_export(text, book, live_like).items():
+                    for day, alerts in parse_chartink_export(text, book).items():
                         merged[day] += alerts
             for day, alerts in merged.items():
                 if day_from <= day <= day_to and day.weekday() < 5:
@@ -551,14 +557,15 @@ def start_job(engine, store, day_from, day_to=None, uploads=None, live_like=Fals
         _job.clear()
         _job.update(state="running", progress="Starting…",
                     params=dict(day_from=day_from.isoformat(), day_to=day_to.isoformat(),
-                                source=("Chartink export, replayed as live alerts (only when a new stock appears)" if live_like
-                                        else "Chartink export, every candle") if uploads else "live alerts"))
+                                source="Chartink export, every candle" if uploads else "live alerts"))
 
     def work():
         try:
             _stop.clear()
             res = simulate_range(engine.cfg, by_day, g.client(), progress=lambda msg: _job.update(progress=msg))
-            res["source"] = "Chartink export (uploaded)" if uploads else "live alerts logged by the bot"
+            res["source"] = ("Chartink export (uploaded), an alert every 15-min candle the stock is in the file"
+                             if uploads else "live alerts logged by the bot")
+            res["code_version"] = code_version()
             _job.update(state="done", result=res, finished=now_ist().strftime("%H:%M:%S"))
         except Stopped:
             _job.update(state="error", error="Simulation stopped.")
