@@ -64,6 +64,9 @@ class Config:
     initial_trades: int = 2
     long_stop_after_loss: bool = False
     long_initial_trades: int = 1     # several longs ready at once: take the biggest volume surge first
+    # the long side's own entry window; None = the same as ENTRY_START / ENTRY_END
+    long_entry_start: object = None
+    long_entry_end: object = None
 
     @classmethod
     def from_env(cls):
@@ -110,6 +113,8 @@ class Config:
         cfg.long_stop_after_loss = _bool("LONG_STOP_AFTER_LOSS", False)
         cfg.long_initial_trades = int(os.getenv("LONG_INITIAL_TRADES", "1"))
         cfg.long_pick_by_volume = _bool("LONG_PICK_BY_VOLUME", True)
+        cfg.long_entry_start = _time("LONG_ENTRY_START", "00:00") if os.getenv("LONG_ENTRY_START", "").strip() else None
+        cfg.long_entry_end = _time("LONG_ENTRY_END", "00:00") if os.getenv("LONG_ENTRY_END", "").strip() else None
         cfg.decision_start = _time("DECISION_START", "00:00") if os.getenv("DECISION_START", "").strip() else None
         if not cfg.signal_timeout_minutes:
             cfg.signal_timeout_minutes = cfg.alert_interval_minutes + 1
@@ -130,6 +135,10 @@ class Config:
             raise ValueError("MARGIN_PER_TRADE and LEVERAGE must be positive")
         if self.stop_loss_pct < 0:
             raise ValueError("STOP_LOSS_PCT can't be negative (0 turns it off)")
+        if self.entry_start >= self.entry_end:
+            raise ValueError("ENTRY_START must be before ENTRY_END")
+        if (self.long_entry_start or self.entry_start) >= (self.long_entry_end or self.entry_end):
+            raise ValueError("LONG_ENTRY_START must be before LONG_ENTRY_END")
         if self.max_open_trades < 1:
             raise ValueError("MAX_OPEN_TRADES must be at least 1")
         if self.max_trades_per_day < 1:

@@ -1240,3 +1240,26 @@ def test_long_keeps_going_until_a_loss(monkeypatch):
     b.at("11:35")
     r = post("CCC")                                                # BBB lost: stop
     assert "a long trade lost today: no more longs" in r
+
+
+def test_long_side_has_its_own_entry_window(monkeypatch):
+    b = both(monkeypatch, entry_start=t("9:30"), entry_end=t("10:30"),
+             long_entry_start=t("10:15"), long_entry_end=t("11:00"))
+    b.at("9:30"); b.along("A"); b.at("9:45"); b.along("A")
+    b.at("10:00"); assert "outside long entry window 10:15-11:00" in b.along("A")   # long too early
+    assert "entered SELL INFY" in b.alert("INFY")                                    # short is fine at 10:00
+    b.at("10:15"); b.along("C"); b.at("10:30"); b.along("C")
+    b.at("10:45"); assert "entered BUY C" in b.along("C")                            # long inside its window
+    assert "outside entry window 09:30-10:30" in b.alert("TCS")                      # short window is over
+
+
+def test_long_window_defaults_to_the_shared_one(monkeypatch):
+    b = both(monkeypatch, entry_start=t("9:30"), entry_end=t("10:30"))
+    assert (b.app.engine.books["long"].start, b.app.engine.books["long"].end) == (t("9:30"), t("10:30"))
+
+
+def test_missed_signal_reason_uses_the_long_window():
+    import simulate_day as sd
+    cfg = make_cfg(entry_start=t("10:15"), entry_end=t("12:00"))
+    r = sd.miss_reason("no entry: outside long entry window 11:00-12:46", "2026-11-27T10:30:00+05:30", cfg)
+    assert r == "Before the trade window (11:00)"

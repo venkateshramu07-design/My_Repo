@@ -10,6 +10,7 @@ Dashboard: the Simulator tab.  Command line:
 """
 import dataclasses
 import json
+import re
 import sqlite3
 import sys
 import threading
@@ -242,6 +243,15 @@ REASONS = [  # (text in the bot's decision, reason shown to you) — checked in 
 ]
 
 
+def window_text(cfg):
+    """The trade window, with the long side's own window when it has one."""
+    text = f"{cfg.entry_start:%H:%M}–{cfg.entry_end:%H:%M}"
+    ls, le = getattr(cfg, "long_entry_start", None), getattr(cfg, "long_entry_end", None)
+    if cfg.long_enabled and (ls or le):
+        text += f" (longs {(ls or cfg.entry_start):%H:%M}–{(le or cfg.entry_end):%H:%M})"
+    return text
+
+
 def miss_reason(decision, entry_at, cfg, symbol=None):
     """Why your rules didn't take a signal, from the bot's own decision on that alert."""
     text = (decision or "").lower()
@@ -249,10 +259,12 @@ def miss_reason(decision, entry_at, cfg, symbol=None):
         part = text.split("skipped (quality below", 1)[1].split(";")[0]
         if f" {symbol.lower()} " in f" {part.replace(',', ' ').replace(':', ' ')} ":
             return "Quality score too low"
-    if "outside entry window" in text:
+    m = re.search(r"outside (?:long )?entry window (\d\d:\d\d)-(\d\d:\d\d)", text)
+    if m or "outside entry window" in text:
+        start, end = (time.fromisoformat(m.group(1)), time.fromisoformat(m.group(2))) if m else (cfg.entry_start, cfg.entry_end)
         t = datetime.fromisoformat(entry_at).time()
-        return (f"Before the trade window ({cfg.entry_start:%H:%M})" if t < cfg.entry_start
-                else f"After the trade window ({cfg.entry_end:%H:%M})")
+        return (f"Before the trade window ({start:%H:%M})" if t < start
+                else f"After the trade window ({end:%H:%M})")
     for key, label in REASONS:
         if key in text:
             return label
@@ -294,6 +306,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None):
     # shadow: every signal all day, each traded on its own with the same entry and exit rules
     shadow = dataclasses.replace(base, **quiet, entry_start=time(9, 15), entry_end=time(15, 1), max_open_trades=999,
                                  max_trades_per_day=999, long_max_open=999, long_max_per_day=999,
+                                 long_entry_start=None, long_entry_end=None,
                                  long_second_only_after_win=False, second_only_after_win=False, daily_loss_limit=0,
                                  min_quality_score=0, min_quality_score_long=0)   # every signal, weak ones included
     clock = [datetime.combine(day, time(9, 15), tzinfo=IST)]
@@ -327,7 +340,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None):
     return dict(
         day=day.isoformat(),
         alerts=dict(short=sum(1 for x in alerts if x[1] == "main"), long=sum(1 for x in alerts if x[1] == "long")),
-        rules=f"{base.entry_start:%H:%M}–{base.entry_end:%H:%M}",
+        rules=window_text(base),
         current=dict(label="Your rules", **a),
         taken=_sum([o for o in opps if o["taken"]]), missed=_sum(missed), all=_sum(opps),
         missed_winners=round(sum(o["net"] for o in missed if (o["net"] or 0) > 0), 2),

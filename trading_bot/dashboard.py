@@ -46,16 +46,26 @@ def _hms(iso):
 
 
 # ---------- session ----------
+def span(cfg):
+    """Earliest start and latest end of entries over both sides (longs can have their own window)."""
+    starts, ends = [cfg.entry_start], [cfg.entry_end]
+    if cfg.long_enabled:
+        starts.append(getattr(cfg, "long_entry_start", None) or cfg.entry_start)
+        ends.append(getattr(cfg, "long_entry_end", None) or cfg.entry_end)
+    return min(starts), max(ends)
+
+
 def phase(cfg, now):
     if now.weekday() >= 5:
         return "closed", "Weekend: market closed"
     t = now.time()
     if t < MARKET_OPEN:
         return "pre", "Pre-market: waiting for the open"
-    if t < cfg.entry_start:
-        return "open", f"Market open: entries start at {cfg.entry_start:%H:%M}"
-    if t < cfg.entry_end:
-        return "entry", f"Entry window open until {cfg.entry_end:%H:%M}"
+    start, end = span(cfg)
+    if t < start:
+        return "open", f"Market open: entries start at {start:%H:%M}"
+    if t < end:
+        return "entry", f"Entry window open until {end:%H:%M}"
     if t < cfg.square_off_time:
         return "manage", f"No new entries: managing open trades until {cfg.square_off_time:%H:%M}"
     if t < MARKET_CLOSE:
@@ -384,8 +394,8 @@ def build(engine, store, cfg):
         now=now.isoformat(timespec="seconds"), phase=code, phase_label=label,
         dry_run=cfg.dry_run, trading_enabled=cfg.trading_enabled, price_feed=feed,
         margin_per_trade=cfg.margin_per_trade, leverage=cfg.leverage,
-        session=dict(open="09:15", close="15:30", entry_start=f"{cfg.entry_start:%H:%M}",
-                     entry_end=f"{cfg.entry_end:%H:%M}", square_off=f"{cfg.square_off_time:%H:%M}",
+        session=dict(open="09:15", close="15:30", entry_start=f"{span(cfg)[0]:%H:%M}",
+                     entry_end=f"{span(cfg)[1]:%H:%M}", square_off=f"{cfg.square_off_time:%H:%M}",
                      alert_every_min=cfg.alert_interval_minutes, last_alert=last_alert),
         today=dict(realized=round(realized, 2), unrealized=round(unrealized, 2),
                    total=round(realized + unrealized, 2), closed=len(todays), wins=wins, losses=losses,
@@ -408,6 +418,7 @@ def build(engine, store, cfg):
             books={n: dict(side=b.side, max_open=b.max_open, max_per_day=b.max_per_day, confirm=b.confirm,
                            second_only_after_win=b.second_only_after_win,
                            stop_after_loss=getattr(b, "stop_after_loss", False), initial=getattr(b, "initial", 1),
+                           window=f"{(b.start or cfg.entry_start):%H:%M}–{(b.end or cfg.entry_end):%H:%M}",
                            pick="volume" if n == "long" and getattr(cfg, "long_pick_by_volume", False) else "list")
                    for n, b in engine.books.items()},
         ),
@@ -450,6 +461,7 @@ def report_text(engine, store, cfg, day=None):
     wins = sum(1 for r in done if r["net"] > 0)
     books = ", ".join(f"{'long' if n == 'long' else 'short'}: max {b.max_open} open / {b.max_per_day} a day"
                       + (f" / {b.confirm} alerts in a row" if b.confirm > 1 else "")
+                      + (f" / only {b.start:%H:%M}-{b.end:%H:%M}" if b.start and b.end and (b.start, b.end) != (cfg.entry_start, cfg.entry_end) else "")
                       + (" / picks biggest volume surge" if n == "long" and getattr(cfg, "long_pick_by_volume", False) else "")
                       for n, b in engine.books.items())
     out = [f"TRADE BOT DAY REPORT {day} ({'PAPER' if cfg.dry_run else 'LIVE'}) - made {now:%H:%M} IST",

@@ -48,6 +48,8 @@ class Book:
     second_only_after_win: bool = False
     stop_after_loss: bool = False   # after `initial` trades: one more at a time, none once a trade lost today
     initial: int = 1
+    start: object = None   # entry window of this side (None = the shared ENTRY_START / ENTRY_END)
+    end: object = None
 
 
 class Engine:
@@ -73,12 +75,15 @@ class Engine:
         self.books = {"main": Book("main", cfg.side, cfg.max_open_trades, cfg.max_trades_per_day,
                                    second_only_after_win=getattr(cfg, "second_only_after_win", False),
                                    stop_after_loss=getattr(cfg, "stop_after_loss", False),
-                                   initial=getattr(cfg, "initial_trades", 2))}
+                                   initial=getattr(cfg, "initial_trades", 2),
+                                   start=cfg.entry_start, end=cfg.entry_end)}
         if cfg.long_enabled:
             self.books["long"] = Book("long", "BUY", cfg.long_max_open, cfg.long_max_per_day,
                                       cfg.long_confirm_alerts, cfg.long_second_only_after_win,
                                       stop_after_loss=getattr(cfg, "long_stop_after_loss", False),
-                                      initial=getattr(cfg, "long_initial_trades", 1))
+                                      initial=getattr(cfg, "long_initial_trades", 1),
+                                      start=getattr(cfg, "long_entry_start", None) or cfg.entry_start,
+                                      end=getattr(cfg, "long_entry_end", None) or cfg.entry_end)
 
     def last_alert_price(self, book, symbol, before=None):
         """The most recent Chartink trigger price of a stock in this book's alerts (optionally before a time)."""
@@ -293,8 +298,10 @@ class Engine:
             return "trading disabled"
         if now.weekday() >= 5:
             return "weekend"
-        if not (self.cfg.entry_start <= now.time() < self.cfg.entry_end):
-            return f"outside entry window {self.cfg.entry_start:%H:%M}-{self.cfg.entry_end:%H:%M}"
+        start, end = B.start or self.cfg.entry_start, B.end or self.cfg.entry_end
+        if not (start <= now.time() < end):
+            word = "long " if B.name == "long" else ""
+            return f"outside {word}entry window {start:%H:%M}-{end:%H:%M}"
         day = now.date().isoformat()
         hit = self._loss_limit_hit(now)
         if hit is not None:
