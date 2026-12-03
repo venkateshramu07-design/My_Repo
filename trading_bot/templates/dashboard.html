@@ -765,7 +765,7 @@
   function csvRange() {
     const all = new Set([...csvDates(csvText.S), ...csvDates(csvText.L)]); csvDays = [...all].sort();
     if (csvDays.length) { $("simFrom").value = csvDays[Math.max(0, csvDays.length - 10)]; $("simTo").value = csvDays[csvDays.length - 1];
-      $("simAvail").textContent = `Files cover ${csvDays.length} trading days (${csvDays[0]} to ${csvDays[csvDays.length - 1]}). Up to 31 days per run; prices come from Groww's history.`; }
+      $("simAvail").textContent = `Files cover ${csvDays.length} trading days (${csvDays[0]} to ${csvDays[csvDays.length - 1]}). Up to 90 trading days (about 4 months) per run; prices come from Groww's history. A long range takes several minutes.`; }
   }
   const readFile = (inp, key) => inp.onchange = () => { const f = inp.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { csvText[key] = String(r.result); csvRange(); }; r.readAsText(f); };
   readFile($("simFileS"), "S"); readFile($("simFileL"), "L");
@@ -798,7 +798,7 @@
     else if (r === "yday") { const prev = pool.filter(d => d < today); from = to = prev.length ? prev[prev.length - 1] : last; }
     else if (r === "5" || r === "10") { const k = pool.slice(-Number(r)); from = k[0]; to = k[k.length - 1]; }
     else if (r === "month") { from = today.slice(0, 8) + "01"; to = today; }
-    else if (r === "all") { from = pool[Math.max(0, pool.length - 31)]; to = last; }
+    else if (r === "all") { from = pool[Math.max(0, pool.length - 90)]; to = last; }
     $("simFrom").value = from; $("simTo").value = to;
   };
   function simShow(j) {

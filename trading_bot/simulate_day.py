@@ -55,6 +55,26 @@ class HistoryPrices:
         self._date = d
         self._from = (d - timedelta(days=6)).isoformat()   # a few days back, for yesterday's close and volume
 
+    def _candles(self, sym, interval):
+        """Groww's newer backtesting call (data back to 2020) when the SDK has it; otherwise the older call,
+        whose 1- and 5-minute candles only go back about 3 months."""
+        start, end = f"{self._from} 09:15:00", f"{self.day} 15:30:00"
+        const = getattr(self.g, f"CANDLE_INTERVAL_MIN_{interval}", None)
+        if hasattr(self.g, "get_historical_candles") and const is not None and self._new_fails < 3:
+            try:
+                r = self.g.get_historical_candles(exchange=self.g.EXCHANGE_NSE, segment=self.g.SEGMENT_CASH,
+                                                  groww_symbol=f"NSE-{sym}", start_time=start, end_time=end,
+                                                  candle_interval=const, timeout=15)
+                if (r or {}).get("candles"):
+                    return r
+            except Exception:
+                self._new_fails += 1   # e.g. no access to the newer call: after 3 failures use only the older one
+        return self.g.get_historical_candle_data(
+            trading_symbol=sym, exchange=self.g.EXCHANGE_NSE, segment=self.g.SEGMENT_CASH,
+            start_time=start, end_time=end, interval_in_minutes=interval, timeout=15)
+
+    _new_fails = 0
+
     def _fetch(self, sym):
         raw = []
         for interval in (1, 1, 5, 15):   # 1-minute first; older days may only have 5/15-minute candles
@@ -62,9 +82,7 @@ class HistoryPrices:
                 break
             self.used[sym] = interval
             try:
-                r = self.g.get_historical_candle_data(
-                    trading_symbol=sym, exchange=self.g.EXCHANGE_NSE, segment=self.g.SEGMENT_CASH,
-                    start_time=f"{self._from} 09:15:00", end_time=f"{self.day} 15:30:00", interval_in_minutes=interval, timeout=15)
+                r = self._candles(sym, interval)
                 for c in (r or {}).get("candles") or []:
                     ts = c[0]
                     if isinstance(ts, str):
@@ -363,7 +381,7 @@ def parse_alerts(rows):
 
 
 # ---------- several days ----------
-MAX_RANGE_DAYS = 31
+MAX_RANGE_DAYS = 90   # about 4 months of trading days
 
 
 def _add(a, b):
