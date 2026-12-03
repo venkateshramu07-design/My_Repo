@@ -510,7 +510,7 @@ def parse_chartink_export(text, book, live_like=False):
     return out
 
 
-def start_job(engine, store, day_from, day_to=None, uploads=None, live_like=True):
+def start_job(engine, store, day_from, day_to=None, uploads=None, live_like=False):
     """uploads: {"main": csv_text, "long": csv_text} to replay Chartink exports instead of the logged live alerts."""
     from dashboard import _groww
     day_to = day_to or day_from

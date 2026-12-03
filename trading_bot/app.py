@@ -138,7 +138,7 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
             return jsonify(state="error", error="The 'to' date must be on or after the 'from' date"), 400
         uploads = {k: v for k, v in (("main", p.get("short_csv")), ("long", p.get("long_csv"))) if v} or None
         return jsonify(simulate_day.start_job(engine, store, day_from, day_to, uploads=uploads,
-                                              live_like=p.get("live_like", True) is not False))
+                                              live_like=p.get("live_like") is True))
 
     @app.post("/api/simulate/<secret>/stop")
     def simulate_stop(secret):
