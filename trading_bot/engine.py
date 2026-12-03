@@ -46,6 +46,8 @@ class Book:
     max_per_day: int
     confirm: int = 1
     second_only_after_win: bool = False
+    stop_after_loss: bool = False   # after `initial` trades: one more at a time, none once a trade lost today
+    initial: int = 1
 
 
 class Engine:
@@ -69,10 +71,14 @@ class Engine:
         if hasattr(broker, "restore"):  # paper mode: rebuild pretend orders after a restart
             broker.restore(store.active_trades())
         self.books = {"main": Book("main", cfg.side, cfg.max_open_trades, cfg.max_trades_per_day,
-                                   second_only_after_win=getattr(cfg, "second_only_after_win", False))}
+                                   second_only_after_win=getattr(cfg, "second_only_after_win", False),
+                                   stop_after_loss=getattr(cfg, "stop_after_loss", False),
+                                   initial=getattr(cfg, "initial_trades", 2))}
         if cfg.long_enabled:
             self.books["long"] = Book("long", "BUY", cfg.long_max_open, cfg.long_max_per_day,
-                                      cfg.long_confirm_alerts, cfg.long_second_only_after_win)
+                                      cfg.long_confirm_alerts, cfg.long_second_only_after_win,
+                                      stop_after_loss=getattr(cfg, "long_stop_after_loss", False),
+                                      initial=getattr(cfg, "long_initial_trades", 1))
 
     def last_alert_price(self, book, symbol, before=None):
         """The most recent Chartink trigger price of a stock in this book's alerts (optionally before a time)."""
@@ -296,6 +302,13 @@ class Engine:
         taken = self.store.count_trades(day, B.name)
         if taken >= B.max_per_day:
             return f"already took {B.max_per_day} trade(s) today"
+        if B.stop_after_loss:
+            word = "long" if B.name == "long" else "short"
+            closed = [t for t in self.store.trades_on(day) if (t.get("book") or "main") == B.name and t["status"] == "CLOSED"]
+            if any(not self._won(t) for t in closed):
+                return f"a {word} trade lost today: no more {word}s"
+            if taken >= B.initial and self.store.active_trades(B.name):
+                return f"first {B.initial} {word}(s) taken: the next one waits until the open {word} closes in profit"
         if taken and B.second_only_after_win:
             last = self.store.last_closed(day, B.name)
             if not last or not self._won(last):

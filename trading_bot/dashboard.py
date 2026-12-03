@@ -407,6 +407,7 @@ def build(engine, store, cfg):
             decision_start=f"{cfg.decision_start:%H:%M}" if cfg.decision_start else None,
             books={n: dict(side=b.side, max_open=b.max_open, max_per_day=b.max_per_day, confirm=b.confirm,
                            second_only_after_win=b.second_only_after_win,
+                           stop_after_loss=getattr(b, "stop_after_loss", False), initial=getattr(b, "initial", 1),
                            pick="volume" if n == "long" and getattr(cfg, "long_pick_by_volume", False) else "list")
                    for n, b in engine.books.items()},
         ),

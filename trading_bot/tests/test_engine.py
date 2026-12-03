@@ -1201,3 +1201,42 @@ def test_short_keeps_chartink_order(monkeypatch):
     b.broker.candles = lambda s, now: (_ for _ in ()).throw(AssertionError("short side must not rank by volume"))
     b.at("11:05")
     assert b.alert("ZZZ,AAA", "1000,1000") == "entered SELL ZZZ x100; skipped AAA: max 1 open trades reached"
+
+
+def test_short_keeps_going_until_a_loss(monkeypatch):
+    b = Bot(monkeypatch, max_open_trades=2, max_trades_per_day=20, stop_after_loss=True, initial_trades=2,
+            fresh_signal_only=False)
+    b.broker.ltp = lambda s: 1000.0
+    b.at("11:05")
+    r = b.alert("AAA,BBB,CCC", "1000,1000,1000")
+    assert "entered SELL AAA" in r and "entered SELL BBB" in r and "CCC" in r.split("entered SELL BBB")[1]
+    assert len(b.store.active_trades("main")) == 2                 # the first 2 at once
+    b.broker.ltp = lambda s: 990.0                                 # both close in profit
+    b.at("11:20")
+    r = b.alert("DDD,EEE", "1000,1000")
+    assert "entered SELL DDD" in r and "waits until the open short closes" in r   # then one at a time
+    assert len(b.store.active_trades("main")) == 1
+    b.broker.ltp = lambda s: 1010.0                                # DDD closes at a loss
+    b.at("11:35")
+    r = b.alert("FFF", "1000")
+    assert "a short trade lost today: no more shorts" in r
+    rules = b.client.get(f"/api/dashboard/{SECRET}").get_json()["rules"]["books"]["main"]
+    assert rules["stop_after_loss"] and rules["initial"] == 2
+
+
+def test_long_keeps_going_until_a_loss(monkeypatch):
+    b = Bot(monkeypatch, long_enabled=True, long_confirm_alerts=1, long_max_open=1, long_max_per_day=20,
+            long_second_only_after_win=False, long_stop_after_loss=True, long_initial_trades=1,
+            fresh_signal_only=False, long_pick_by_volume=False)
+    post = lambda st: b.client.post(f"/webhook-long/{SECRET}", json={"stocks": st, "trigger_prices": ",".join("100" for _ in st.split(",")),
+                                                                    "scan_name": "L"}).get_json()["result"]
+    b.broker.ltp = lambda s: 100.0
+    b.at("11:05")
+    assert "entered BUY AAA" in post("AAA")
+    b.broker.ltp = lambda s: 102.0
+    b.at("11:20")
+    assert "entered BUY BBB" in post("BBB")                        # AAA won: next one
+    b.broker.ltp = lambda s: 99.0
+    b.at("11:35")
+    r = post("CCC")                                                # BBB lost: stop
+    assert "a long trade lost today: no more longs" in r

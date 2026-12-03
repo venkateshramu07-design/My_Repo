@@ -57,7 +57,13 @@ class Config:
     quality_scores: bool = True          # score each fresh short signal (see quality.py)
     min_quality_score: int = 0           # 0 = take any fresh signal; 5 = only signals scoring 5/6 or more
     min_quality_score_long: int = 0      # the same for the long side
-    long_pick_by_volume: bool = True     # several longs ready at once: take the biggest volume surge first
+    long_pick_by_volume: bool = True
+    # "keep going until a loss": the first INITIAL_TRADES of the day are taken freely; after that one more at a
+    # time (only when nothing is open), and none at all once a trade of that side has closed at a loss today.
+    stop_after_loss: bool = False
+    initial_trades: int = 2
+    long_stop_after_loss: bool = False
+    long_initial_trades: int = 1     # several longs ready at once: take the biggest volume surge first
 
     @classmethod
     def from_env(cls):
@@ -99,6 +105,10 @@ class Config:
         cfg.quality_scores = _bool("QUALITY_SCORES", True)
         cfg.min_quality_score = int(os.getenv("MIN_QUALITY_SCORE", "0") or 0)
         cfg.min_quality_score_long = int(os.getenv("MIN_QUALITY_SCORE_LONG", "0") or 0)
+        cfg.stop_after_loss = _bool("STOP_AFTER_LOSS", False)
+        cfg.initial_trades = int(os.getenv("INITIAL_TRADES", "2"))
+        cfg.long_stop_after_loss = _bool("LONG_STOP_AFTER_LOSS", False)
+        cfg.long_initial_trades = int(os.getenv("LONG_INITIAL_TRADES", "1"))
         cfg.long_pick_by_volume = _bool("LONG_PICK_BY_VOLUME", True)
         cfg.decision_start = _time("DECISION_START", "00:00") if os.getenv("DECISION_START", "").strip() else None
         if not cfg.signal_timeout_minutes:
@@ -130,6 +140,8 @@ class Config:
             raise ValueError("DAILY_LOSS_LIMIT can't be negative (0 turns it off)")
         if not (0 <= self.min_quality_score <= 6 and 0 <= self.min_quality_score_long <= 6):
             raise ValueError("MIN_QUALITY_SCORE and MIN_QUALITY_SCORE_LONG must be between 0 and 6")
+        if self.initial_trades < 1 or self.long_initial_trades < 1:
+            raise ValueError("INITIAL_TRADES and LONG_INITIAL_TRADES must be at least 1")
         if self.alert_interval_minutes < 1:
             raise ValueError("ALERT_INTERVAL_MINUTES must be at least 1")
         if self.signal_timeout_minutes <= 0:
