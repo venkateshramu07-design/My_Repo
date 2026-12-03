@@ -80,6 +80,8 @@ class HistoryPrices:
         for c in (r or {}).get("candles") or []:
             if isinstance(c, dict):
                 c = [c.get(k) for k in ("timestamp", "open", "high", "low", "close", "volume")]
+            if not c or len(c) < 5 or any(v is None for v in c[:5]):
+                continue   # Groww sometimes sends a candle with missing prices: skip that one candle, keep the rest
             ts = c[0]
             if isinstance(ts, str) and ts.strip().isdigit():
                 ts = int(ts)
