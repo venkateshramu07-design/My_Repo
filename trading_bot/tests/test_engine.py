@@ -1263,3 +1263,23 @@ def test_missed_signal_reason_uses_the_long_window():
     cfg = make_cfg(entry_start=t("10:15"), entry_end=t("12:00"))
     r = sd.miss_reason("no entry: outside long entry window 11:00-12:46", "2026-11-27T10:30:00+05:30", cfg)
     assert r == "Before the trade window (11:00)"
+
+
+def test_history_prices_need_candles_on_the_day(monkeypatch):
+    import simulate_day as sd
+    monkeypatch.setattr(sd._time, "sleep", lambda *_: None)
+
+    class G:
+        EXCHANGE_NSE, SEGMENT_CASH, CANDLE_INTERVAL_MIN_1, CANDLE_INTERVAL_MIN_5, CANDLE_INTERVAL_MIN_15 = "NSE", "CASH", "1minute", "5minute", "15minute"
+
+        def get_historical_candles(self, **k):   # a range request only returns the first days; a day request works
+            if k["start_time"].startswith("2026-08-14"):
+                return {"candles": [["2026-08-14T10:30:00", 100, 101, 99, 100.5, 1000, None]]}
+            return {"candles": [["2026-08-08T10:30:00", 98, 98, 98, 98, 10, None]]}
+
+        def get_historical_candle_data(self, **k):
+            return {"candles": []}
+
+    hp = sd.HistoryPrices(G(), "2026-08-14", [datetime(2026, 8, 14, 10, 31, tzinfo=IST)])
+    d = hp._fetch("UPL")
+    assert hp.used["UPL"] == 1 and d["times"] and d["prev_close"] == 98

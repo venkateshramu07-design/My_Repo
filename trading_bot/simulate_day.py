@@ -51,51 +51,86 @@ class HistoryPrices:
         self.g, self.day, self.clock, self.progress = client, day, clock, progress
         self.fetched = 0
         self.used = {}    # symbol -> candle size Groww returned (1, 5, 15 minutes, or 0 = none)
+        self.method = {}  # "new"/"old" Groww call -> stocks it supplied
+        self.notes = []   # a few examples of what went wrong, shown with the result
+        self._new_fails = 0
         d = datetime.strptime(day, "%Y-%m-%d").date()
         self._date = d
         self._from = (d - timedelta(days=6)).isoformat()   # a few days back, for yesterday's close and volume
 
-    def _candles(self, sym, interval):
-        """Groww's newer backtesting call (data back to 2020) when the SDK has it; otherwise the older call,
-        whose 1- and 5-minute candles only go back about 3 months."""
-        start, end = f"{self._from} 09:15:00", f"{self.day} 15:30:00"
-        const = getattr(self.g, f"CANDLE_INTERVAL_MIN_{interval}", None)
-        if hasattr(self.g, "get_historical_candles") and const is not None and self._new_fails < 3:
-            try:
-                r = self.g.get_historical_candles(exchange=self.g.EXCHANGE_NSE, segment=self.g.SEGMENT_CASH,
-                                                  groww_symbol=f"NSE-{sym}", start_time=start, end_time=end,
-                                                  candle_interval=const, timeout=15)
-                if (r or {}).get("candles"):
-                    return r
-            except Exception:
-                self._new_fails += 1   # e.g. no access to the newer call: after 3 failures use only the older one
+    def _call(self, how, sym, interval, start, end):
+        """One Groww history request. how: "new" = get_historical_candles (data back to 2020),
+        "old" = get_historical_candle_data (1- and 5-minute candles only for about the last 3 months)."""
+        if how == "new":
+            const = getattr(self.g, f"CANDLE_INTERVAL_MIN_{interval}", None)
+            if not hasattr(self.g, "get_historical_candles") or const is None:
+                return None
+            return self.g.get_historical_candles(exchange=self.g.EXCHANGE_NSE, segment=self.g.SEGMENT_CASH,
+                                                 groww_symbol=f"NSE-{sym}", start_time=start, end_time=end,
+                                                 candle_interval=const, timeout=15)
         return self.g.get_historical_candle_data(
             trading_symbol=sym, exchange=self.g.EXCHANGE_NSE, segment=self.g.SEGMENT_CASH,
             start_time=start, end_time=end, interval_in_minutes=interval, timeout=15)
 
-    _new_fails = 0
+    @staticmethod
+    def _parse(r):
+        if isinstance(r, dict) and "candles" not in r and isinstance(r.get("payload"), dict):
+            r = r["payload"]
+        out = []
+        for c in (r or {}).get("candles") or []:
+            if isinstance(c, dict):
+                c = [c.get(k) for k in ("timestamp", "open", "high", "low", "close", "volume")]
+            ts = c[0]
+            if isinstance(ts, str) and ts.strip().isdigit():
+                ts = int(ts)
+            if isinstance(ts, str):
+                t = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                t = t.astimezone(IST) if t.tzinfo else t.replace(tzinfo=IST)
+            else:
+                t = datetime.fromtimestamp(ts / 1000 if ts > 1e11 else ts, IST)
+            out.append((t.replace(second=0, microsecond=0), float(c[1]), float(c[2]), float(c[3]), float(c[4]),
+                        float(c[5]) if len(c) > 5 and c[5] is not None else 0.0))
+        return out
+
+    def _note(self, text):
+        if len(self.notes) < 8 and text not in self.notes:
+            self.notes.append(text)
 
     def _fetch(self, sym):
-        raw = []
-        for interval in (1, 1, 5, 15):   # 1-minute first; older days may only have 5/15-minute candles
-            if raw:
-                break
-            self.used[sym] = interval
+        """The simulated day's candles (plus a few days before, for yesterday's close and normal volume).
+        A request only counts when it really returned candles ON the simulated day."""
+        day0, day1 = f"{self.day} 09:15:00", f"{self.day} 15:30:00"
+        rng0 = f"{self._from} 09:15:00"
+        prev1 = f"{(self._date - timedelta(days=1)).isoformat()} 15:30:00"
+        attempts = [("new", 1, day0), ("new", 1, rng0), ("old", 1, rng0), ("old", 1, rng0),
+                    ("new", 5, day0), ("old", 5, rng0), ("new", 15, day0), ("old", 15, rng0)]
+        raw, used = [], 0
+        for how, interval, start in attempts:
+            if how == "new" and self._new_fails >= 3:
+                continue
             try:
-                r = self._candles(sym, interval)
-                for c in (r or {}).get("candles") or []:
-                    ts = c[0]
-                    if isinstance(ts, str):
-                        t = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-                        t = t.astimezone(IST) if t.tzinfo else t.replace(tzinfo=IST)
-                    else:
-                        t = datetime.fromtimestamp(ts / 1000 if ts > 1e11 else ts, IST)
-                    raw.append((t.replace(second=0, microsecond=0), float(c[1]), float(c[2]), float(c[3]), float(c[4]),
-                                float(c[5]) if len(c) > 5 and c[5] is not None else 0.0))
-            except Exception:
-                _time.sleep(1.5)
-        if not raw:
-            self.used[sym] = 0
+                got = self._parse(self._call(how, sym, interval, start, day1))
+            except Exception as e:
+                if how == "new":
+                    self._new_fails += 1
+                self._note(f"{how} {interval}-min {sym}: {type(e).__name__}: {str(e)[:120]}")
+                _time.sleep(0.5)
+                continue
+            if any(x[0].date() == self._date for x in got):
+                raw, used = got, interval
+                self.method[f"{how}"] = self.method.get(how, 0) + 1
+                if start == day0:   # day-only request: add the days before (15-min is enough for close/volume)
+                    try:
+                        raw = self._parse(self._call(how, sym, 15, rng0, prev1)) + raw
+                    except Exception:
+                        pass
+                break
+            if got:
+                ds = sorted({x[0].date().isoformat() for x in got})
+                self._note(f"{how} {interval}-min {sym}: {len(got)} candles on {ds[0]}..{ds[-1]}, none on {self.day}")
+            elif how != "new" or hasattr(self.g, "get_historical_candles"):
+                self._note(f"{how} {interval}-min {sym}: no candles")
+        self.used[sym] = used
         raw.sort(key=lambda x: x[0])
         today = [x for x in raw if x[0].date() == self._date]
         before = [x for x in raw if x[0].date() < self._date]
@@ -367,6 +402,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None):
         curves=dict(taken=a["curve"], missed=_curve(missed), all=_curve(opps)),
         margin_per_trade=base.margin_per_trade,
         price_data={k: sum(1 for v in prices.used.values() if v == k) for k in (1, 5, 15, 0)},
+        price_method=dict(prices.method), price_notes=list(prices.notes),
     )
 
 
@@ -430,6 +466,8 @@ def simulate_range(base, alerts_by_day, client, progress=None):
         opportunities=opps, decisions=decisions, by_score=_by_score(opps),
         curves=single["curves"] if single else None,   # intraday curves only for a single day
         price_data={k: sum(r.get("price_data", {}).get(k, 0) for r in per) for k in (1, 5, 15, 0)},
+        price_method={k: sum(r.get("price_method", {}).get(k, 0) for r in per) for k in ("new", "old")},
+        price_notes=[f"{r['day']}: {n}" for r in per for n in r.get("price_notes", [])][:12],
     )
 
 
