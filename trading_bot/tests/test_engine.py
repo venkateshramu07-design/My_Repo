@@ -1283,3 +1283,30 @@ def test_history_prices_need_candles_on_the_day(monkeypatch):
     hp = sd.HistoryPrices(G(), "2026-08-14", [datetime(2026, 8, 14, 10, 31, tzinfo=IST)])
     d = hp._fetch("UPL")
     assert hp.used["UPL"] == 1 and d["times"] and d["prev_close"] == 98
+
+
+def test_simulator_every_signal_includes_signals_after_a_loss(monkeypatch):
+    """'Every signal' must not stop after a losing trade, even when your rules do (stop_after_loss)."""
+    import simulate_day as sd
+    from datetime import time as dtime, timedelta
+    monkeypatch.setattr(sd._time, "sleep", lambda *_: None)
+
+    class Flat:
+        EXCHANGE_NSE, SEGMENT_CASH = "NSE", "CASH"
+
+        def get_historical_candle_data(self, end_time, **k):
+            d, out = datetime.strptime(end_time[:10], "%Y-%m-%d"), []
+            for back in range(7):
+                m = datetime.combine(d - timedelta(days=back), dtime(9, 15))
+                while m.time() <= dtime(15, 29):
+                    out.append([m.isoformat(), 100, 100, 100, 100, 1000]); m += timedelta(minutes=1)
+            return {"candles": out}
+
+    csv_text = '"Date","Symbol"\n"03-12-2026 10:30 am","IDBI"\n"03-12-2026 10:45 am","NTPCGREEN"\n"03-12-2026 11:00 am","NTPCGREEN"\n'
+    cfg = make_cfg(entry_start=t("10:00"), entry_end=t("12:00"), max_open_trades=2, max_trades_per_day=5,
+                   fresh_signal_only=True, max_prior_move_pct=0, stop_after_loss=True, initial_trades=2)
+    day, alerts = next(iter(sd.parse_chartink_export(csv_text, "main").items()))
+    r = sd.simulate(cfg, sorted(alerts, key=lambda x: x[0]), Flat(), day)
+    got = {o["symbol"]: (o["taken"], o["reason"]) for o in r["opportunities"]}
+    assert got["IDBI"][0] is True                      # taken, closes at a loss (charges)
+    assert got["NTPCGREEN"] == (False, "Stopped after a losing trade")
