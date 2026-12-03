@@ -102,8 +102,10 @@ class HistoryPrices:
         day0, day1 = f"{self.day} 09:15:00", f"{self.day} 15:30:00"
         rng0 = f"{self._from} 09:15:00"
         prev1 = f"{(self._date - timedelta(days=1)).isoformat()} 15:30:00"
-        attempts = [("new", 1, day0), ("new", 1, rng0), ("old", 1, rng0), ("old", 1, rng0),
-                    ("new", 5, day0), ("old", 5, rng0), ("new", 15, day0), ("old", 15, rng0)]
+        # the older call first: it is what the Simulator always used and is proven for recent months;
+        # the newer call is only tried when the older one has nothing for that day (older than ~3 months)
+        attempts = [("old", 1, rng0), ("old", 1, rng0), ("new", 1, day0), ("new", 1, rng0),
+                    ("old", 5, rng0), ("new", 5, day0), ("old", 15, rng0), ("new", 15, day0)]
         raw, used = [], 0
         for how, interval, start in attempts:
             if how == "new" and self._new_fails >= 3:
