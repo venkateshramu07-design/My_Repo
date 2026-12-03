@@ -240,6 +240,11 @@
     .top .wrap { gap: 6px; } .brand { font-size: 13px; } #reportBtn { order: 5; }
     .kpi .v { white-space: normal; } .pos .pnl .pct { white-space: nowrap; font-size: 10.5px; }
   }
+  th.sort { cursor: pointer; user-select: none; } th.sort:hover { color: var(--text); }
+  th.sort .ar { font-size: 9px; margin-left: 3px; color: var(--accent); }
+  tr.filt th { padding: 4px 6px; position: static; }
+  tr.filt input, tr.filt select { width: 100%; min-width: 56px; font: inherit; font-size: 11px; text-transform: none; letter-spacing: 0;
+       padding: 3px 5px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg, var(--panel)); color: var(--text); }
 </style>
 </head>
 <body>
@@ -896,7 +901,8 @@
         <div class="presets" id="simFilters" style="margin-bottom:8px">
           ${[["all", "All"], ["taken", "Taken"], ["missed", "Missed"], ["mwin", "Missed winners"], ["mlose", "Missed losers"]].map(([k, l]) => `<button type="button" data-f="${k}" aria-pressed="${simFilter === k}">${l}</button>`).join("")}
         </div>
-        <div class="scroll" style="max-height:520px;overflow:auto"><table><thead><tr>${R.days > 1 ? "<th>Day</th>" : ""}<th>Time</th><th>Side</th><th>Stock</th><th>Status</th><th>Quality</th><th>Why missed</th><th class="r">Entry → exit</th><th>Out</th><th class="r">Move</th><th class="r">Net</th><th>Exit</th></tr></thead>
+        <div class="muted num" id="oppCount" style="font-size:12px;margin-bottom:6px"></div>
+        <div class="scroll" style="max-height:520px;overflow:auto"><table><thead id="oppHead">${oppHead(R)}</thead>
         <tbody id="oppBody"></tbody></table></div></div>
       <details class="trades"><summary>Your rules: the decision on every alert (${R.decisions.length})</summary>
         <div class="scroll" style="max-height:520px;overflow:auto"><table><thead><tr>${R.days > 1 ? "<th>Day</th>" : ""}<th>Time</th><th>Scan</th><th>Stocks in alert</th><th>Decision</th></tr></thead><tbody>
@@ -904,12 +910,63 @@
           <td class="dec ${/entered/.test(d.result) ? "entered" : ""}" style="white-space:normal">${esc(d.result)}</td></tr>`).join("")}</tbody></table></div></details>`;
     $("simFilters").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; simFilter = b.dataset.f;
       $("simFilters").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x.dataset.f === simFilter)); oppRows(); };
+    $("oppHead").onclick = (e) => { const th = e.target.closest("th.sort"); if (!th) return; const k = th.dataset.k;
+      oppSort = oppSort.k === k ? { k, dir: -oppSort.dir } : { k, dir: OPP_COLS.find(c => c.k === k).num ? -1 : 1 };
+      $("oppHead").querySelectorAll("th.sort").forEach(h => h.querySelector(".ar").textContent = h.dataset.k === k ? (oppSort.dir > 0 ? "▲" : "▼") : "");
+      oppRows(); };
+    $("oppHead").onchange = $("oppHead").oninput = (e) => { const el = e.target.closest("[data-k]"); if (!el) return; oppFilt[el.dataset.k] = el.value; oppRows(); };
     oppRows(); simChart(R);
+  }
+  // ---- "Every signal" table: click a header to sort, type/pick in the box under it to filter ----
+  const OPP_COLS = [
+    { k: "day", l: "Day", v: o => o.day, pick: true, multi: true },
+    { k: "time", l: "Time", v: o => o.entry_time },
+    { k: "side", l: "Side", v: o => o.side === "BUY" ? "Long" : "Short", pick: true },
+    { k: "stock", l: "Stock", v: o => o.symbol },
+    { k: "status", l: "Status", v: o => o.taken ? "Taken" : "Missed", pick: true },
+    { k: "quality", l: "Quality", v: o => o.qscore, num: true },
+    { k: "why", l: "Why missed", v: o => o.taken ? "" : (o.reason || ""), pick: true },
+    { k: "entry", l: "Entry → exit", v: o => o.entry_price, num: true, r: true },
+    { k: "out", l: "Out", v: o => o.exit_time },
+    { k: "move", l: "Move", v: o => o.move_pct, num: true, r: true },
+    { k: "net", l: "Net", v: o => o.net, num: true, r: true },
+    { k: "exit", l: "Exit", v: o => o.exit_reason || "", pick: true },
+  ];
+  let oppSort = { k: null, dir: 1 }, oppFilt = {};
+  const oppCols = (R) => OPP_COLS.filter(c => !c.multi || R.days > 1);
+  function oppHead(R) {
+    const cols = oppCols(R), ph = { time: "10:3", stock: "name", quality: ">=4", entry: ">500", out: "11:", move: "<0", net: ">0" };
+    const box = (c) => {
+      if (c.pick) {
+        const vals = [...new Set(R.opportunities.map(c.v).filter(x => x !== "" && x != null))].sort();
+        return `<select data-k="${c.k}" aria-label="Filter ${esc(c.l)}"><option value="">All</option>${vals.map(x => `<option${oppFilt[c.k] === String(x) ? " selected" : ""}>${esc(x)}</option>`).join("")}</select>`;
+      }
+      return `<input data-k="${c.k}" aria-label="Filter ${esc(c.l)}" placeholder="${ph[c.k] || ""}" value="${esc(oppFilt[c.k] || "")}">`;
+    };
+    return `<tr id="oppHeadRow">${cols.map(c => `<th class="sort${c.r ? " r" : ""}" data-k="${c.k}" title="Sort">${esc(c.l)}<span class="ar">${oppSort.k === c.k ? (oppSort.dir > 0 ? "▲" : "▼") : ""}</span></th>`).join("")}</tr>
+      <tr class="filt" id="oppFiltRow">${cols.map(c => `<th>${box(c)}</th>`).join("")}</tr>`;
+  }
+  function oppMatch(c, val, f) {
+    f = (f || "").trim(); if (!f) return true;
+    if (c.pick) return String(val ?? "") === f;
+    const m = c.num && f.match(/^(>=|<=|>|<|=)?\s*(-?[\d.]+)$/);
+    if (m) { if (val == null) return false; const n = +m[2];
+      return { ">": val > n, "<": val < n, ">=": val >= n, "<=": val <= n, "=": val === n, undefined: val === n }[m[1]]; }
+    return String(val ?? "").toLowerCase().includes(f.toLowerCase());
   }
   function oppRows() {
     const R = simShown, f = simFilter;
+    const cols = oppCols(R);
     const rows = R.opportunities.filter(o => f === "all" || (f === "taken" && o.taken) || (f === "missed" && !o.taken)
-      || (f === "mwin" && !o.taken && (o.net || 0) > 0) || (f === "mlose" && !o.taken && o.net != null && o.net <= 0));
+      || (f === "mwin" && !o.taken && (o.net || 0) > 0) || (f === "mlose" && !o.taken && o.net != null && o.net <= 0))
+      .filter(o => cols.every(c => oppMatch(c, c.v(o), oppFilt[c.k])));
+    const sc = oppSort.k && OPP_COLS.find(c => c.k === oppSort.k);
+    if (sc) rows.sort((a, b) => { const x = sc.v(a), y = sc.v(b);
+      if (x == null || x === "") return 1; if (y == null || y === "") return -1;   // blanks always last
+      const d = sc.num ? x - y : String(x).localeCompare(String(y)) || (a.day + a.entry_time).localeCompare(b.day + b.entry_time);
+      return d * oppSort.dir; });
+    const tot = rows.reduce((t, o) => t + (o.net || 0), 0), won = rows.filter(o => (o.net || 0) > 0).length;
+    if ($("oppCount")) $("oppCount").textContent = `${rows.length} shown · ${won} won · net `; if ($("oppCount")) $("oppCount").insertAdjacentHTML("beforeend", money(Math.round(tot)));
     $("oppBody").innerHTML = rows.map(o => `<tr style="${o.taken ? "" : "opacity:.92"}">${R.days > 1 ? `<td class="num">${esc(o.day.slice(8))}/${esc(o.day.slice(5, 7))}</td>` : ""}
       <td class="num">${esc(o.entry_time)}</td><td>${sideTag(o.side)}</td><td><b>${esc(o.symbol)}</b></td>
       <td>${o.taken ? '<span class="status st-OPEN">TAKEN</span>' : '<span class="status st-CLOSED">MISSED</span>'}</td>
