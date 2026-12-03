@@ -901,6 +901,7 @@
         <div class="presets" id="simFilters" style="margin-bottom:8px">
           ${[["all", "All"], ["taken", "Taken"], ["missed", "Missed"], ["mwin", "Missed winners"], ["mlose", "Missed losers"]].map(([k, l]) => `<button type="button" data-f="${k}" aria-pressed="${simFilter === k}">${l}</button>`).join("")}
         </div>
+        <div class="muted" style="font-size:11.5px;margin-bottom:4px">Tap a column name to sort. Use the boxes under the names to filter: pick from a list, or type text, or for numbers type e.g. <b>&gt;0</b> (winners), <b>&lt;0</b> (losers), <b>&gt;=4</b>.</div>
         <div class="muted num" id="oppCount" style="font-size:12px;margin-bottom:6px"></div>
         <div class="scroll" style="max-height:520px;overflow:auto"><table><thead id="oppHead">${oppHead(R)}</thead>
         <tbody id="oppBody"></tbody></table></div></div>
@@ -935,7 +936,7 @@
   let oppSort = { k: null, dir: 1 }, oppFilt = {};
   const oppCols = (R) => OPP_COLS.filter(c => !c.multi || R.days > 1);
   function oppHead(R) {
-    const cols = oppCols(R), ph = { time: "10:3", stock: "name", quality: ">=4", entry: ">500", out: "11:", move: "<0", net: ">0" };
+    const cols = oppCols(R), ph = {};
     const box = (c) => {
       if (c.pick) {
         const vals = [...new Set(R.opportunities.map(c.v).filter(x => x !== "" && x != null))].sort();
