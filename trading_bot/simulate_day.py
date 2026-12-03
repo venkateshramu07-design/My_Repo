@@ -483,7 +483,7 @@ _job = {"state": "idle"}
 _job_lock = threading.Lock()
 
 
-def parse_chartink_export(text, book):
+def parse_chartink_export(text, book, live_like=False):
     """A Chartink backtest export (Date, Symbol, ...) as alerts: {date: [(alert time, book, payload)]}.
     Chartink labels each 15-minute candle by its start; the alert for it arrives when it closes (+15 min)."""
     import csv as _csv
@@ -498,14 +498,19 @@ def parse_chartink_export(text, book):
         if sym and sym not in slots[t]:
             slots[t].append(sym)
     out = defaultdict(list)
-    for t, syms in slots.items():
+    for t, syms in sorted(slots.items()):
+        if live_like:
+            # Chartink's live alert only fires when the scan finds a stock that wasn't in its previous run
+            # (15 minutes earlier). A backtest lists every candle, so drop the candles live Chartink wouldn't send.
+            if not set(syms) - set(slots.get(t - timedelta(minutes=15), [])):
+                continue
         when = (t + timedelta(minutes=15, seconds=9)).replace(tzinfo=IST)
         out[when.date()].append((when, book, {"stocks": ",".join(syms), "trigger_prices": "",
                                               "scan_name": "Chartink export (long)" if book == "long" else "Chartink export"}))
     return out
 
 
-def start_job(engine, store, day_from, day_to=None, uploads=None):
+def start_job(engine, store, day_from, day_to=None, uploads=None, live_like=True):
     """uploads: {"main": csv_text, "long": csv_text} to replay Chartink exports instead of the logged live alerts."""
     from dashboard import _groww
     day_to = day_to or day_from
@@ -522,7 +527,7 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
             merged = defaultdict(list)
             for book, text in uploads.items():
                 if text and book in engine.books:
-                    for day, alerts in parse_chartink_export(text, book).items():
+                    for day, alerts in parse_chartink_export(text, book, live_like).items():
                         merged[day] += alerts
             for day, alerts in merged.items():
                 if day_from <= day <= day_to and day.weekday() < 5:
@@ -546,7 +551,8 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
         _job.clear()
         _job.update(state="running", progress="Starting…",
                     params=dict(day_from=day_from.isoformat(), day_to=day_to.isoformat(),
-                                source="Chartink export" if uploads else "live alerts"))
+                                source=("Chartink export, replayed as live alerts (only when a new stock appears)" if live_like
+                                        else "Chartink export, every candle") if uploads else "live alerts"))
 
     def work():
         try:

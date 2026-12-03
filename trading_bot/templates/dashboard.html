@@ -341,6 +341,9 @@
           </select></label>
         <label id="simCsvS" style="display:none">Short export (Test_000…csv)<input type="file" id="simFileS" accept=".csv,text/csv" style="height:auto;padding:6px"></label>
         <label id="simCsvL" style="display:none">Long export (Int_001…csv)<input type="file" id="simFileL" accept=".csv,text/csv" style="height:auto;padding:6px"></label>
+        <label id="simCsvM" style="display:none">Replay the export<select id="simLive" style="height:34px;padding:0 10px;border-radius:8px;border:1px solid var(--line-2);background:var(--panel-2);color:var(--text);font:13px Inter,sans-serif">
+            <option value="1">As live Chartink alerts (only when a new stock appears)</option>
+            <option value="0">Every 15-min candle in the file</option></select></label>
       </div>
       <div class="simbar">
         <label>From<input type="date" id="simFrom"></label>
@@ -770,7 +773,7 @@
   const readFile = (inp, key) => inp.onchange = () => { const f = inp.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { csvText[key] = String(r.result); csvRange(); }; r.readAsText(f); };
   readFile($("simFileS"), "S"); readFile($("simFileL"), "L");
   $("simSrc").onchange = () => { const csv = $("simSrc").value === "csv";
-    $("simCsvS").style.display = $("simCsvL").style.display = csv ? "" : "none";
+    $("simCsvS").style.display = $("simCsvL").style.display = $("simCsvM").style.display = csv ? "" : "none";
     if (csv) csvRange(); else simAvail(simDays); };
   $("simRun").onclick = async () => {
     if ($("simSrc").value === "csv" && !csvText.S && !csvText.L) { $("simMsg").innerHTML = '<span class="down">Pick at least one Chartink export file first.</span>'; return; }
@@ -778,7 +781,7 @@
     try {
       const res = await fetch(SIM, {method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify(Object.assign({from: $("simFrom").value, to: $("simTo").value || $("simFrom").value},
-          $("simSrc").value === "csv" ? {short_csv: csvText.S || null, long_csv: csvText.L || null} : {}))});
+          $("simSrc").value === "csv" ? {short_csv: csvText.S || null, long_csv: csvText.L || null, live_like: $("simLive").value === "1"} : {}))});
       simShow(await res.json());
     } catch (e) { $("simMsg").innerHTML = `<span class="down">Couldn't start the simulation.</span>`; $("simRun").disabled = false; }
   };
