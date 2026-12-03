@@ -1335,3 +1335,35 @@ def test_chartink_export_every_candle_is_an_alert():
     alerts = next(iter(sd.parse_chartink_export(csv_text, "main").values()))
     assert [w.strftime("%H:%M") for w, _, _ in alerts] == ["10:15", "10:30", "10:45", "11:15"]
     assert alerts[2][2]["stocks"] == "A,B"
+
+
+def test_margin_from_groww_sizes_by_the_stocks_own_leverage(monkeypatch):
+    b = Bot(monkeypatch, margin_per_trade=25000, leverage=5, margin_from_groww=True)
+    b.broker.margin_per_share = lambda sym, side, price, qty: {"AAA": price / 2, "BBB": price / 5}.get(sym)
+    r = b.alert("AAA", "100")
+    assert "entered SELL AAA x500 (Groww leverage 2.0x)" in r          # 25,000 x 2 / 100
+    b.at("11:15"); b.alert("", "")
+    b.at("11:30"); r = b.alert("BBB", "100")
+    assert "BBB x1250 (Groww leverage 5.0x)" in r                      # 25,000 x 5 / 100
+    b.at("11:45"); b.alert("", "")
+    b.at("12:00"); r = b.alert("CCC", "100")                           # Groww says nothing: LEVERAGE
+    assert "CCC x1250 (Groww margin unavailable, used 5x)" in r
+
+
+def test_groww_margin_response_parsing():
+    from broker import groww_mis_margin_per_share
+
+    class G:
+        SEGMENT_CASH, ORDER_TYPE_LIMIT, PRODUCT_MIS = "CASH", "LIMIT", "MIS"
+
+        def __init__(self, resp):
+            self.resp, self.sent = resp, None
+
+        def get_order_margin_details(self, segment, orders, timeout=None):
+            self.sent = orders
+            return self.resp
+
+    g = G({"status": "SUCCESS", "payload": {"cash_mis_margin_required": 5000.0, "total_requirement": 5020.0}})
+    assert groww_mis_margin_per_share(g, "AAA", "SELL", 100, 250) == 20.0     # 5,000 / 250 shares = 5x
+    assert g.sent[0]["product"] == "MIS" and g.sent[0]["quantity"] == 250
+    assert groww_mis_margin_per_share(G({"cash_cnc_margin_required": 100}), "AAA", "BUY", 100, 1) is None

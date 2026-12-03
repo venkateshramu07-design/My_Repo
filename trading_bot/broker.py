@@ -31,6 +31,21 @@ def _ts(v):
         return None
 
 
+def groww_mis_margin_per_share(g, symbol, side, price, qty, exchange="NSE"):
+    """Rupees of intraday (MIS) margin Groww blocks per share of `symbol`, from Groww's own margin calculator
+    for an order of `qty` shares at `price`. None if Groww doesn't give a usable number."""
+    r = g.get_order_margin_details(segment=g.SEGMENT_CASH, orders=[dict(
+        trading_symbol=symbol, transaction_type=side, quantity=int(qty), price=float(price),
+        order_type=g.ORDER_TYPE_LIMIT, product=g.PRODUCT_MIS, exchange=exchange)], timeout=5) or {}
+    if isinstance(r.get("payload"), dict):
+        r = r["payload"]
+    need = r.get("cash_mis_margin_required")
+    if need is None:
+        return None
+    need = float(need)
+    return need / qty if need > 0 and qty > 0 else None
+
+
 class GrowwBroker:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -39,6 +54,7 @@ class GrowwBroker:
         self._lock = threading.Lock()
         self._ltp_cache = {}
         self._nifty_hist = []   # (time, Nifty price) seen today, for "Nifty's last 30 minutes"
+        self._margin_cache = {}
 
     # Groww access tokens expire every day (around 6 AM), so log in again each trading day.
     def client(self):
@@ -166,6 +182,15 @@ class GrowwBroker:
         m = self.client().get_available_margin_details(timeout=5) or {}
         v = (m.get("equity_margin_details") or {}).get("mis_balance_available")
         return float(v) if v is not None else None
+
+    def margin_per_share(self, symbol, side, price, qty):
+        """Groww's real intraday margin per share for this stock (its own leverage), cached for the day."""
+        key = (now_ist().date(), symbol, side)
+        if key not in self._margin_cache:   # remember the stock's leverage (price / margin per share) for the day
+            per_share = groww_mis_margin_per_share(self.client(), symbol, side, price, qty, self.cfg.exchange)
+            self._margin_cache[key] = price / per_share if per_share else None
+        lev = self._margin_cache[key]
+        return price / lev if lev else None
 
     def orders_today(self):
         """Today's cash-segment orders in your Groww account."""
@@ -318,6 +343,11 @@ class PaperBroker:
 
     def available_margin(self):
         return None  # paper trades use no real margin, so the check is skipped
+
+    def margin_per_share(self, symbol, side, price, qty):
+        """Groww's real intraday margin per share (from the price source's Groww login), if there is one."""
+        f = getattr(self.data, "margin_per_share", None)
+        return f(symbol, side, price, qty) if f else None
 
     def candles(self, symbol, now):
         return self.data.candles(symbol, now) if self.data and hasattr(self.data, "candles") else None

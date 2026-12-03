@@ -384,7 +384,8 @@ def build(engine, store, cfg):
                            price=r["exit_price"], qty=r["qty"], net=r["net"], reason=r["reason"]))
     events.sort(key=lambda e: e["at"] or "")
 
-    margin_in_use = sum(r["margin"] for r in open_rows) / (cfg.leverage or 1)
+    margin_in_use = (len(open_rows) * cfg.margin_per_trade if getattr(cfg, "margin_from_groww", False)   # each trade is sized to use exactly that
+                     else sum(r["margin"] for r in open_rows) / (cfg.leverage or 1))
     capacity = sum(b.max_open for b in engine.books.values()) * cfg.margin_per_trade
     sources = {r["price_source"] for r in open_rows}
     feed = ("groww" if "live" in sources else "chartink" if sources - {""} else
@@ -393,7 +394,7 @@ def build(engine, store, cfg):
     return dict(
         now=now.isoformat(timespec="seconds"), phase=code, phase_label=label,
         dry_run=cfg.dry_run, trading_enabled=cfg.trading_enabled, price_feed=feed,
-        margin_per_trade=cfg.margin_per_trade, leverage=cfg.leverage,
+        margin_per_trade=cfg.margin_per_trade, leverage=cfg.leverage, margin_from_groww=getattr(cfg, "margin_from_groww", False),
         session=dict(open="09:15", close="15:30", entry_start=f"{span(cfg)[0]:%H:%M}",
                      entry_end=f"{span(cfg)[1]:%H:%M}", square_off=f"{cfg.square_off_time:%H:%M}",
                      alert_every_min=cfg.alert_interval_minutes, last_alert=last_alert),
@@ -467,7 +468,7 @@ def report_text(engine, store, cfg, day=None):
     out = [f"TRADE BOT DAY REPORT {day} ({'PAPER' if cfg.dry_run else 'LIVE'}) - made {now:%H:%M} IST",
            f"Rules: window {cfg.entry_start:%H:%M}-{cfg.entry_end:%H:%M}, fresh only={cfg.fresh_signal_only}, {books}, "
            f"SL {cfg.stop_loss_pct:g}%, timeout {f"{cfg.signal_timeout_minutes:g} min" if cfg.signal_timeout_minutes else "off"}, square-off {cfg.square_off_time:%H:%M}, "
-           f"margin Rs{cfg.margin_per_trade:,.0f} x{cfg.leverage:g}, daily loss limit Rs{cfg.daily_loss_limit:,.0f}, "
+           f"margin Rs{cfg.margin_per_trade:,.0f} x{'Groww per-stock leverage' if getattr(cfg, 'margin_from_groww', False) else f'{cfg.leverage:g}'}, daily loss limit Rs{cfg.daily_loss_limit:,.0f}, "
            f"min quality short {getattr(cfg, 'min_quality_score', 0)}/6, long {getattr(cfg, 'min_quality_score_long', 0)}/6",
            f"RESULT: {len(rows)} trades, {wins} won, {len(done) - wins} lost, net after charges Rs{net:+,.0f}",
            "", "TRADES (side symbol qty | in > out | entry > exit/now | gross charges NET | reason | price source)"]

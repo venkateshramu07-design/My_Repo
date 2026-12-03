@@ -353,6 +353,23 @@ class Engine:
         """Fixed margin per trade: qty = margin x leverage / price, rounded down."""
         return math.floor(self.cfg.margin_per_trade * self.cfg.leverage / price)
 
+    def sizing(self, symbol, side, price):
+        """(qty, margin per share, how). With MARGIN_FROM_GROWW, Groww's margin calculator says what one share
+        of this stock really needs intraday (its own leverage); otherwise, or if Groww can't say, LEVERAGE is used."""
+        if getattr(self.cfg, "margin_from_groww", False):
+            guess = max(1, self.quantity(price))
+            try:
+                per_share = self.broker.margin_per_share(symbol, side, price, guess)
+            except Exception as e:
+                self.log.warning("Groww margin check failed for %s (%s); using leverage %g", symbol, e, self.cfg.leverage)
+                per_share = None
+            if per_share and per_share > 0:
+                return (math.floor(self.cfg.margin_per_trade / per_share), per_share,
+                        f"Groww leverage {price / per_share:.1f}x")
+            return (self.quantity(price), price / self.cfg.leverage,
+                    f"Groww margin unavailable, used {self.cfg.leverage:g}x")
+        return self.quantity(price), price / self.cfg.leverage, f"{self.cfg.leverage:g}x"
+
     @staticmethod
     def tick_size(price):
         """A step that is valid on NSE for this price (multiples of the exchange tick)."""
@@ -393,10 +410,10 @@ class Engine:
             price = alert_price
         if not price:
             return f"no entry: no price for {symbol}"
-        qty = self.quantity(price)
+        qty, per_share, how = self.sizing(symbol, side, price)
         if qty < 1:
-            return f"no entry: margin too small for 1 share of {symbol} @ {price}"
-        need = price * qty / self.cfg.leverage
+            return f"no entry: margin too small for 1 share of {symbol} @ {price} ({how})"
+        need = per_share * qty
         try:
             free = self.broker.available_margin()
         except Exception as e:  # can't read it: let Groww decide
@@ -425,11 +442,11 @@ class Engine:
         trade = self.store.get_trade(trade_id)
         self.place_stop(trade)
         word = "SHORT SOLD" if side == "SELL" else "BOUGHT"
-        margin = entry * filled / self.cfg.leverage
+        margin = per_share * filled
         sl = f" | stop-loss {trade['sl_price']:.2f}" if trade.get("sl_price") else ""
-        self.notify(f"{word} {symbol} x{filled} @ {entry:.2f} (margin ~ ₹{margin:,.0f}){sl}"
+        self.notify(f"{word} {symbol} x{filled} @ {entry:.2f} (margin ~ ₹{margin:,.0f}, {how}){sl}"
                     + (" [PAPER]" if self.cfg.dry_run else ""))
-        return f"entered {side} {symbol} x{filled}"
+        return f"entered {side} {symbol} x{filled}" + (f" ({how})" if getattr(self.cfg, "margin_from_groww", False) else "")
 
     # ---------- exits ----------
     def _stop_hit(self, trade):

@@ -20,7 +20,7 @@ from collections import defaultdict
 from datetime import datetime, time, timedelta
 
 import dashboard
-from broker import IST, GrowwBroker, PaperBroker, now_ist
+from broker import IST, GrowwBroker, PaperBroker, groww_mis_margin_per_share, now_ist
 from config import Config
 from engine import Engine
 from store import Store
@@ -42,6 +42,9 @@ class SimBroker(PaperBroker):
         oid = f"PAPER-SL-{len(self.stops) + 1}"
         self.stops[oid] = {"symbol": symbol, "side": side, "qty": qty, "trigger": trigger, "status": "OPEN"}
         return oid
+
+
+_leverage = {}   # (symbol, side) -> Groww's intraday leverage today (price / margin per share), shared by runs
 
 
 class HistoryPrices:
@@ -194,6 +197,22 @@ class HistoryPrices:
 
     def ltp(self, sym):
         return self._price_at(self._load(sym), self.clock[0])
+
+    def margin_per_share(self, sym, side, price, qty):
+        """Groww's intraday margin per share, from its margin calculator. Groww only knows today's leverage,
+        so past days are sized with today's leverage for that stock."""
+        key = (sym, side)
+        if key not in _leverage:
+            if not hasattr(self.g, "get_order_margin_details"):
+                return None
+            try:
+                per_share = groww_mis_margin_per_share(self.g, sym, side, price, qty)
+            except Exception as e:
+                self._note(f"Groww margin for {sym}: {str(e)[:120]}")
+                per_share = None
+            _leverage[key] = price / per_share if per_share else None
+        lev = _leverage[key]
+        return price / lev if lev else None
 
     def day_change_pct(self, sym):
         d = self._load(sym)

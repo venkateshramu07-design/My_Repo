@@ -501,7 +501,7 @@
     const cap = t.capacity || 1;
     $("vExp").innerHTML = `${inr(t.margin_in_use)}<span class="muted" style="font-size:13px"> / ${inr(cap)}</span>`;
     $("mExp").innerHTML = d.open_trades.map(r => `<i title="${esc(r.symbol)}" style="width:${r.margin / d.leverage / cap * 100}%;background:var(--${r.side === "SELL" ? "short" : "long"})"></i>`).join("");
-    $("sExp").textContent = `${Math.round(t.margin_in_use / cap * 100)}% of capacity · ${d.leverage}× leverage`;
+    $("sExp").textContent = `${Math.round(t.margin_in_use / cap * 100)}% of capacity · ${d.margin_from_groww ? "Groww's leverage per stock" : d.leverage + "× leverage"}`;
     const maxDay = Object.values(d.rules.books).reduce((a, b) => a + b.max_per_day, 0) || 1;
     $("vUsed").innerHTML = `${t.entered}<span class="muted" style="font-size:13px"> / ${maxDay}</span>`;
     $("mUsed").innerHTML = `<i style="width:${Math.min(100, t.entered / maxDay * 100)}%;background:var(--accent)"></i>`;
@@ -621,7 +621,7 @@
       <dt>Daily loss limit</dt><dd>${D.loss_limit && D.loss_limit.limit ? `Stop for the day at −${inr(D.loss_limit.limit)} (booked + open, after charges): close everything, no new trades` : "Off"}</dd>
       <dt>Quality check</dt><dd>Short: ${r.min_quality_score ? `only signals scoring <b>${r.min_quality_score}/6</b>+, best first` : "scores shown, not used to filter"} · Long: ${r.min_quality_score_long ? `only signals scoring <b>${r.min_quality_score_long}/6</b>+, best first` : "scores shown, not used to filter"}</dd>
       <dt>Chartink alerts</dt><dd>every ${r.alert_interval || 15} minutes${r.decision_start ? ` · only alerts from ${esc(r.decision_start)} count for fresh / in-a-row checks` : ""}</dd>
-      <dt>Size</dt><dd>${inr(D.margin_per_trade)} margin × ${D.leverage} per trade</dd>`;
+      <dt>Size</dt><dd>${inr(D.margin_per_trade)} margin per trade × ${D.margin_from_groww ? "each stock's own Groww intraday leverage" : D.leverage}</dd>`;
   }
 
   // ---------- intraday P&L chart ----------
@@ -815,7 +815,7 @@
       $("simMsg").innerHTML = `<span class="muted">Finished ${esc(j.finished || "")}</span> <button class="btn" id="simDl" type="button" style="height:28px;padding:0 12px;font-size:12px">⬇ Download results (send to Claude)</button>`;
       $("simDl").onclick = () => {
         const R = j.result, rules = D ? D.rules : null;
-        const blob = new Blob([JSON.stringify({exported_at: new Date().toISOString(), rules, settings: D ? {margin_per_trade: D.margin_per_trade, leverage: D.leverage} : null, result: R}, null, 1)], {type: "application/json"});
+        const blob = new Blob([JSON.stringify({exported_at: new Date().toISOString(), rules, settings: D ? {margin_per_trade: D.margin_per_trade, leverage: D.leverage, margin_from_groww: !!D.margin_from_groww} : null, result: R}, null, 1)], {type: "application/json"});
         const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
         a.download = `simulation_${R.day_from}_to_${R.day_to}_${(R.source || "live").startsWith("Chartink") ? "export" : "live"}.json`; a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 2000);

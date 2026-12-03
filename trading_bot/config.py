@@ -77,6 +77,8 @@ class Config:
     # the long side's own entry window; None = the same as ENTRY_START / ENTRY_END
     long_entry_start: object = None
     long_entry_end: object = None
+    # size each trade with Groww's own intraday margin for that stock (its real leverage) instead of LEVERAGE
+    margin_from_groww: bool = False
 
     @classmethod
     def from_env(cls):
@@ -123,6 +125,7 @@ class Config:
         cfg.long_stop_after_loss = _bool("LONG_STOP_AFTER_LOSS", False)
         cfg.long_initial_trades = int(os.getenv("LONG_INITIAL_TRADES", "1"))
         cfg.long_pick_by_volume = _bool("LONG_PICK_BY_VOLUME", True)
+        cfg.margin_from_groww = _bool("MARGIN_FROM_GROWW", False)
         cfg.long_entry_start = _time("LONG_ENTRY_START", "00:00") if os.getenv("LONG_ENTRY_START", "").strip() else None
         cfg.long_entry_end = _time("LONG_ENTRY_END", "00:00") if os.getenv("LONG_ENTRY_END", "").strip() else None
         cfg.decision_start = _time("DECISION_START", "00:00") if os.getenv("DECISION_START", "").strip() else None
