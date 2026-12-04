@@ -1385,3 +1385,46 @@ def test_dashboard_capacity_is_the_paper_capital(monkeypatch):
             paper_capital=180724)
     d = b.client.get(f"/api/dashboard/{SECRET}").get_json()
     assert d["today"]["capacity"] == 180724      # not 12 x 25,000 = 3,00,000
+
+
+def test_groww_token_renewed_after_6am_and_on_rejection(monkeypatch):
+    import broker as broker_mod
+    from broker import GrowwBroker, IST
+
+    class AuthError(Exception):
+        pass
+    AuthError.__name__ = "GrowwAPIAuthenticationException"
+
+    logins = []
+
+    class FakeGroww:
+        SEGMENT_CASH = "CASH"
+
+        def __init__(self, n):
+            self.n, self.calls = n, 0
+
+        def get_quote(self, **k):
+            self.calls += 1
+            if self.n == 1 and self.calls >= 2:      # the first token dies mid-session
+                raise AuthError("Authentication failed. Your API token has either expired or is invalid.")
+            return {"token": self.n}
+
+    g = GrowwBroker(make_cfg())
+    clock = [datetime(2026, 12, 4, 1, 0, tzinfo=IST)]
+    monkeypatch.setattr(broker_mod, "now_ist", lambda: clock[0])
+
+    def login():
+        logins.append(clock[0])
+        g._client, g._login_at = FakeGroww(len(logins)), clock[0]
+    monkeypatch.setattr(g, "_login", login)
+
+    assert g.client().get_quote() == {"token": 1} and len(logins) == 1     # logged in at 1 AM
+    assert g.client().SEGMENT_CASH == "CASH"
+    clock[0] = datetime(2026, 12, 4, 5, 59, tzinfo=IST)
+    g.client()
+    assert len(logins) == 1                                                # same token until 6:05
+    clock[0] = datetime(2026, 12, 4, 9, 15, tzinfo=IST)
+    assert g.client().get_quote() == {"token": 2} and len(logins) == 2     # a 1 AM login is renewed after 6:05
+    # a token Groww rejects during the day: log in again and retry the call once
+    g._client = FakeGroww(1); g._client.calls = 1
+    assert g.client().get_quote() == {"token": 3} and len(logins) == 3

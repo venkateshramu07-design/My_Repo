@@ -46,37 +46,87 @@ def groww_mis_margin_per_share(g, symbol, side, price, qty, exchange="NSE"):
     return need / qty if need > 0 and qty > 0 else None
 
 
+def _auth_failed(e):
+    return type(e).__name__ == "GrowwAPIAuthenticationException" or "token has either expired or is invalid" in str(e)
+
+
+class _Relogin:
+    """Stands in for the Groww client: the same attributes, but a call Groww rejects for an expired or invalid
+    token logs in again and is retried once."""
+
+    def __init__(self, broker):
+        self._b = broker
+        self._g = broker._client
+
+    def __getattr__(self, name):
+        attr = getattr(self._g, name)
+        if not callable(attr):
+            return attr
+
+        def call(*a, **k):
+            try:
+                return getattr(self._g, name)(*a, **k)
+            except Exception as e:
+                if not _auth_failed(e):
+                    raise
+                self._g = self._b._relogin(self._g)
+                return getattr(self._g, name)(*a, **k)
+        return call
+
+
 class GrowwBroker:
     def __init__(self, cfg):
         self.cfg = cfg
         self._client = None
-        self._token_day = None
+        self._login_at = None
         self._lock = threading.Lock()
         self._ltp_cache = {}
         self._nifty_hist = []   # (time, Nifty price) seen today, for "Nifty's last 30 minutes"
         self._margin_cache = {}
 
-    # Groww access tokens expire every day (around 6 AM), so log in again each trading day.
+    # Groww access tokens expire every day around 6 AM. Log in again when the current login is from before the
+    # latest 6:05 AM (a login made at 1 AM is already dead by 9:15), and again at once if Groww rejects the token.
+    TOKEN_RENEW_AT = (6, 5)
+
+    def _stale(self, now):
+        if self._client is None or self._login_at is None:
+            return True
+        boundary = now.replace(hour=self.TOKEN_RENEW_AT[0], minute=self.TOKEN_RENEW_AT[1], second=0, microsecond=0)
+        if now < boundary:
+            boundary -= timedelta(days=1)
+        return self._login_at < boundary
+
+    def _login(self):
+        from growwapi import GrowwAPI
+
+        if self.cfg.groww_totp_secret:
+            import pyotp
+
+            token = GrowwAPI.get_access_token(
+                api_key=self.cfg.groww_api_key,
+                totp=pyotp.TOTP(self.cfg.groww_totp_secret).now(),
+            )
+        else:
+            token = GrowwAPI.get_access_token(
+                api_key=self.cfg.groww_api_key, secret=self.cfg.groww_api_secret
+            )
+        self._client = GrowwAPI(token)
+        self._login_at = now_ist()
+        log.info("Logged in to Groww")
+
     def client(self):
+        """The Groww client, logged in with a token that is valid now. Every call through it that Groww rejects
+        with "token expired or invalid" logs in again and is retried once (a rejected call did nothing)."""
         with self._lock:
-            today = now_ist().date()
-            if self._client is None or self._token_day != today:
-                from growwapi import GrowwAPI
+            if self._stale(now_ist()):
+                self._login()
+            return _Relogin(self)
 
-                if self.cfg.groww_totp_secret:
-                    import pyotp
-
-                    token = GrowwAPI.get_access_token(
-                        api_key=self.cfg.groww_api_key,
-                        totp=pyotp.TOTP(self.cfg.groww_totp_secret).now(),
-                    )
-                else:
-                    token = GrowwAPI.get_access_token(
-                        api_key=self.cfg.groww_api_key, secret=self.cfg.groww_api_secret
-                    )
-                self._client = GrowwAPI(token)
-                self._token_day = today
-                log.info("Logged in to Groww")
+    def _relogin(self, failed_client):
+        with self._lock:
+            if self._client is failed_client:   # nobody else has logged in again since this call failed
+                log.warning("Groww rejected the access token; logging in again")
+                self._login()
             return self._client
 
     LTP_CACHE_SECONDS = 15  # Groww allows 5,000 live-data calls a day; the dashboard and stop checks share this
