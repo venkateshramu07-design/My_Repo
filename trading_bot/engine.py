@@ -68,6 +68,7 @@ class Engine:
         self._warned_exit_fail = set()
         self._warned_stop_fail = set()
         self._pending_exit = {}  # trade id -> reason, for exits that failed and must be retried
+        self._groww_warned = False
         self._loss_hit = None  # (day, P&L) once today's loss limit was hit
         self._last_stop_check = {}  # trade id -> monotonic seconds of the last stop-loss check
         if hasattr(broker, "restore"):  # paper mode: rebuild pretend orders after a restart
@@ -577,10 +578,28 @@ class Engine:
     def tick(self):
         """Run every few seconds for every open trade: stop-loss, timeout, end-of-day exit, daily loss limit."""
         with self.lock:
+            self._watch_groww()
             for active in self.store.active_trades():
                 self._tick_one(active)
             if self.store.active_trades():
                 self.check_loss_limit()
+
+    GROWW_DOWN_WARN_SECONDS = 120
+
+    def _watch_groww(self):
+        """Telegram warning when Groww has stopped answering for 2 minutes, and again when it is back."""
+        b = self.broker if hasattr(self.broker, "groww_down") else getattr(self.broker, "data", None)
+        if not hasattr(b, "groww_down"):
+            return
+        down = b.groww_down()
+        if down is not None and down >= self.GROWW_DOWN_WARN_SECONDS and not self._groww_warned:
+            self._groww_warned = True
+            self.notify(f"WARNING: Groww is not answering ({b.health.get('error') or 'unknown error'}). "
+                        + ("Paper prices fall back to Chartink's." if self.cfg.dry_run
+                           else "Orders and stop-loss checks may fail: watch your positions in the Groww app."))
+        elif down is None and self._groww_warned:
+            self._groww_warned = False
+            self.notify("Groww is answering again.")
 
     def _tick_one(self, active):
         now = self.now()

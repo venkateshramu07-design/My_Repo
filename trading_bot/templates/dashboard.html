@@ -480,9 +480,11 @@
     $("pMode").innerHTML = `<span class="dot"></span>${d.dry_run ? "PAPER" : "LIVE · REAL ORDERS"}`;
     $("pTrading").className = "pill " + (d.trading_enabled ? "ok" : "bad");
     $("pTrading").innerHTML = `<span class="dot ${d.trading_enabled ? "pulse" : ""}"></span>TRADING ${d.trading_enabled ? "ON" : "OFF"}`;
-    const feed = {groww: ["ok", "GROWW LIVE PRICES"], "groww-ready": ["ok", "GROWW CONNECTED"], chartink: ["paper", "CHARTINK PRICES (FALLBACK)"], none: ["", "NO PRICE FEED"]}[d.price_feed] || ["", d.price_feed];
-    $("pFeed").className = "pill hide-sm " + feed[0]; $("pFeed").innerHTML = `<span class="dot"></span>${feed[1]}`;
-    $("phase").textContent = d.loss_limit && d.loss_limit.hit ? "Daily loss limit hit: all trades closed, no new trades today" : d.phase_label;
+    const feed = {groww: ["ok", "GROWW LIVE PRICES"], "groww-ready": ["ok", "GROWW CONNECTED"], "groww-error": ["bad", "GROWW NOT ANSWERING"], chartink: ["paper", "CHARTINK PRICES (FALLBACK)"], none: ["", "NO PRICE FEED"]}[d.price_feed] || ["", d.price_feed];
+    $("pFeed").className = "pill " + (d.groww_error ? "" : "hide-sm ") + feed[0]; $("pFeed").innerHTML = `<span class="dot"></span>${feed[1]}`;
+    $("pFeed").title = d.groww_error ? `Groww error: ${d.groww_error}` : "";
+    $("phase").textContent = d.loss_limit && d.loss_limit.hit ? "Daily loss limit hit: all trades closed, no new trades today"
+      : d.groww_error ? `Groww is not answering: ${d.groww_error}` : d.phase_label;
     $("pLoss").style.display = d.loss_limit && d.loss_limit.hit ? "" : "none";
     document.title = `${t.total > 0 ? "▲" : t.total < 0 ? "▼" : "•"} ${sgn(t.total)} · Trade Bot`;
 

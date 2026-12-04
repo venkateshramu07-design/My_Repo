@@ -65,12 +65,18 @@ class _Relogin:
 
         def call(*a, **k):
             try:
-                return getattr(self._g, name)(*a, **k)
+                try:
+                    out = getattr(self._g, name)(*a, **k)
+                except Exception as e:
+                    if not _auth_failed(e):
+                        raise
+                    self._g = self._b._relogin(self._g)
+                    out = getattr(self._g, name)(*a, **k)
             except Exception as e:
-                if not _auth_failed(e):
-                    raise
-                self._g = self._b._relogin(self._g)
-                return getattr(self._g, name)(*a, **k)
+                self._b.record(False, e)
+                raise
+            self._b.record(True)
+            return out
         return call
 
 
@@ -79,6 +85,7 @@ class GrowwBroker:
         self.cfg = cfg
         self._client = None
         self._login_at = None
+        self.health = dict(ok_at=None, fail_at=None, down_since=None, error="")
         self._lock = threading.Lock()
         self._ltp_cache = {}
         self._nifty_hist = []   # (time, Nifty price) seen today, for "Nifty's last 30 minutes"
@@ -119,8 +126,29 @@ class GrowwBroker:
         with "token expired or invalid" logs in again and is retried once (a rejected call did nothing)."""
         with self._lock:
             if self._stale(now_ist()):
-                self._login()
+                try:
+                    self._login()
+                except Exception as e:
+                    self.record(False, e)
+                    raise
             return _Relogin(self)
+
+    def record(self, ok, error=None):
+        """Remember whether Groww is answering: the dashboard and the Telegram warning read self.health."""
+        h, now = self.health, time.time()
+        if ok:
+            h.update(ok_at=now, down_since=None)
+        else:
+            if not h["down_since"]:
+                h["down_since"] = now
+            h.update(fail_at=now, error=str(error)[:200])
+
+    def groww_down(self):
+        """Seconds Groww has been failing (the latest call failed), or None if it is answering."""
+        h = self.health
+        if h["fail_at"] and (not h["ok_at"] or h["fail_at"] > h["ok_at"]) and h["down_since"]:
+            return time.time() - h["down_since"]
+        return None
 
     def _relogin(self, failed_client):
         with self._lock:

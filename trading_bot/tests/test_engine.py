@@ -1428,3 +1428,36 @@ def test_groww_token_renewed_after_6am_and_on_rejection(monkeypatch):
     # a token Groww rejects during the day: log in again and retry the call once
     g._client = FakeGroww(1); g._client.calls = 1
     assert g.client().get_quote() == {"token": 3} and len(logins) == 3
+
+
+def test_groww_not_answering_shows_on_dashboard_and_warns(monkeypatch):
+    import time as _t
+    import broker as broker_mod
+    from broker import GrowwBroker
+
+    class Dead:
+        def get_available_margin_details(self, **k):
+            raise RuntimeError("Authentication failed. Your API token has either expired or is invalid.")
+
+        def get_quote(self, **k):
+            raise RuntimeError("Authentication failed. Your API token has either expired or is invalid.")
+
+    g = GrowwBroker(make_cfg())
+    monkeypatch.setattr(g, "_login", lambda: (setattr(g, "_client", Dead()), setattr(g, "_login_at", broker_mod.now_ist())))
+    b = Bot(monkeypatch)
+    b.broker.data = g
+    import dashboard
+    monkeypatch.setitem(dashboard._probe, "at", -1e9)            # no Groww check made recently
+    sent = []
+    monkeypatch.setattr(b.app.engine, "notify", lambda m: sent.append(m))
+    d = b.client.get(f"/api/dashboard/{SECRET}").get_json()     # nothing talked to Groww yet: the dashboard asks once
+    assert d["price_feed"] == "groww-error" and "Authentication failed" in d["groww_error"]
+    b.tick()
+    assert not sent                                               # not yet 2 minutes
+    g.health["down_since"] -= 121
+    b.tick()
+    assert sent and "Groww is not answering" in sent[0]
+    g.record(True)                                                # Groww answers again
+    b.tick()
+    assert sent[-1] == "Groww is answering again."
+    assert b.client.get(f"/api/dashboard/{SECRET}").get_json()["groww_error"] is None

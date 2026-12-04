@@ -221,6 +221,27 @@ def _groww(engine):
     return b if hasattr(b, "orders_today") else getattr(b, "data", None)
 
 
+_probe = {"at": 0.0}
+GROWW_PROBE_SECONDS = 300
+
+
+def groww_health(engine):
+    """None if Groww is answering, else the error. If nothing has talked to Groww for 5 minutes, ask it once
+    (a margin read, which uses no live-price quota), so a dead login shows up even on a quiet day."""
+    g = _groww(engine)
+    if g is None or not hasattr(g, "health"):
+        return None
+    h = g.health
+    last = max(h["ok_at"] or 0, h["fail_at"] or 0)
+    if _time.time() - last > GROWW_PROBE_SECONDS and _time.monotonic() - _probe["at"] > GROWW_PROBE_SECONDS:
+        _probe["at"] = _time.monotonic()
+        try:
+            g.client().get_available_margin_details(timeout=5)
+        except Exception:
+            pass   # recorded in g.health
+    return (h.get("error") or "Groww is not answering") if g.groww_down() is not None else None
+
+
 def groww_account(engine, bot_symbols):
     """Today's orders and positions straight from your Groww account (refreshed at most once a minute)."""
     g = _groww(engine)
@@ -392,10 +413,13 @@ def build(engine, store, cfg):
     sources = {r["price_source"] for r in open_rows}
     feed = ("groww" if "live" in sources else "chartink" if sources - {""} else
             "groww-ready" if _groww(engine) is not None else "none")
+    groww_error = groww_health(engine)
+    if groww_error:
+        feed = "groww-error"
 
     return dict(
         now=now.isoformat(timespec="seconds"), phase=code, phase_label=label,
-        dry_run=cfg.dry_run, trading_enabled=cfg.trading_enabled, price_feed=feed,
+        dry_run=cfg.dry_run, trading_enabled=cfg.trading_enabled, price_feed=feed, groww_error=groww_error,
         margin_per_trade=cfg.margin_per_trade, leverage=cfg.leverage, margin_from_groww=getattr(cfg, "margin_from_groww", False),
         session=dict(open="09:15", close="15:30", entry_start=f"{span(cfg)[0]:%H:%M}",
                      entry_end=f"{span(cfg)[1]:%H:%M}", square_off=f"{cfg.square_off_time:%H:%M}",
