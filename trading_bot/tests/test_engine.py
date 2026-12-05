@@ -1477,3 +1477,25 @@ def test_export_candle_size_is_read_from_the_file():
     assert (c5.alert_interval_minutes, c5.signal_timeout_minutes) == (5, 6)
     assert sd.config_for_candle(make_cfg(signal_timeout_minutes=31), 5).signal_timeout_minutes == 31
     assert sd.config_for_candle(cfg, 15) is cfg
+
+
+def test_total_limits_count_long_and_short_together(monkeypatch):
+    b = Bot(monkeypatch, entry_start=t("10:00"), entry_end=t("12:00"), max_open_trades=6, max_trades_per_day=6,
+            long_enabled=True, long_confirm_alerts=1, long_max_open=6, long_max_per_day=6, fresh_signal_only=False,
+            total_max_open=2, total_max_per_day=5)
+    r = (b.at("10:15"), b.alert("S1,S2,S3"))[1]
+    assert "entered SELL S1" in r and "entered SELL S2" in r and "skipped S3: max 2 open trades reached, long + short" in r
+    r = _long_alert(b, "10:15", "L1")
+    assert "entered" not in r and "long + short (max 2)" in r
+    e = b.app.engine
+    for tr in list(e.store.active_trades()):
+        e.exit(tr, "test", {})
+    _long_alert(b, "10:30", "L1,L2")          # 2 more -> 3 taken
+    for tr in list(e.store.active_trades()):
+        e.exit(tr, "test", {})
+    r = (b.at("10:45"), b.alert("S3,S4,S5"))[1]          # only 2 more allowed today (5 in all)
+    assert "entered SELL S3" in r and "entered SELL S4" in r and "S5" in r and "long + short" in r
+    for tr in list(e.store.active_trades()):
+        e.exit(tr, "test", {})
+    assert "already took 5 trade(s) today, long + short" in _long_alert(b, "11:00", "L9")
+    assert "outside" in (b.at("12:00"), b.alert("S9"))[1]

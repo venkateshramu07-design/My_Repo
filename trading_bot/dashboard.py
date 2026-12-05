@@ -407,7 +407,10 @@ def build(engine, store, cfg):
 
     margin_in_use = (len(open_rows) * cfg.margin_per_trade if getattr(cfg, "margin_from_groww", False)   # each trade is sized to use exactly that
                      else sum(r["margin"] for r in open_rows) / (cfg.leverage or 1))
-    capacity = sum(b.max_open for b in engine.books.values()) * cfg.margin_per_trade
+    capacity = sum(b.max_open for b in engine.books.values())
+    if getattr(cfg, "total_max_open", 0):
+        capacity = min(capacity, cfg.total_max_open)
+    capacity *= cfg.margin_per_trade
     if cfg.dry_run and getattr(cfg, "paper_capital", 0):   # the paper account only holds PAPER_CAPITAL
         capacity = min(capacity, cfg.paper_capital)
     sources = {r["price_source"] for r in open_rows}
@@ -442,6 +445,7 @@ def build(engine, store, cfg):
             min_quality_score=getattr(cfg, "min_quality_score", 0),
             min_quality_score_long=getattr(cfg, "min_quality_score_long", 0),
             decision_start=f"{cfg.decision_start:%H:%M}" if cfg.decision_start else None,
+            total_max_open=getattr(cfg, "total_max_open", 0), total_max_per_day=getattr(cfg, "total_max_per_day", 0),
             books={n: dict(side=b.side, max_open=b.max_open, max_per_day=b.max_per_day, confirm=b.confirm,
                            second_only_after_win=b.second_only_after_win,
                            stop_after_loss=getattr(b, "stop_after_loss", False), initial=getattr(b, "initial", 1),
@@ -491,6 +495,10 @@ def report_text(engine, store, cfg, day=None):
                       + (f" / only {b.start:%H:%M}-{b.end:%H:%M}" if b.start and b.end and (b.start, b.end) != (cfg.entry_start, cfg.entry_end) else "")
                       + (" / picks biggest volume surge" if n == "long" and getattr(cfg, "long_pick_by_volume", False) else "")
                       for n, b in engine.books.items())
+    if getattr(cfg, "total_max_open", 0) or getattr(cfg, "total_max_per_day", 0):
+        books += ", long + short together: " + " / ".join(x for x in (
+            f"max {cfg.total_max_open} open" if cfg.total_max_open else "",
+            f"{cfg.total_max_per_day} a day" if cfg.total_max_per_day else "") if x)
     out = [f"TRADE BOT DAY REPORT {day} ({'PAPER' if cfg.dry_run else 'LIVE'}) - made {now:%H:%M} IST",
            f"Rules: window {cfg.entry_start:%H:%M}-{cfg.entry_end:%H:%M}, fresh only={cfg.fresh_signal_only}, {books}, "
            f"SL {cfg.stop_loss_pct:g}%, timeout {f"{cfg.signal_timeout_minutes:g} min" if cfg.signal_timeout_minutes else "off"}, square-off {cfg.square_off_time:%H:%M}, "

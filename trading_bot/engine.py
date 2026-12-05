@@ -199,10 +199,10 @@ class Engine:
                     results.append(msg)
                 return "; ".join(results) if results else "nothing to do"
 
-            open_now = self.store.active_trades(book)
-            if len(open_now) >= B.max_open:
+            full = self._open_full(B)
+            if full:
                 missed = self._fresh_now(signals, alert_id, book, scan, now, B)
-                note = f"no entry: {len(open_now)} trade(s) already open (max {B.max_open})"
+                note = f"no entry: {full}"
                 return done(note + (f", so fresh signal {', '.join(missed)} was skipped" if missed else ""))
             reason = self._entry_blocked(now, B)
             if reason:
@@ -249,8 +249,9 @@ class Engine:
             entered = 0
             for n, (symbol, price) in enumerate(candidates):  # first eligible stocks (best quality first if filtering)
                 rest = [s for s, _ in candidates[n:]]
-                if len(self.store.active_trades(book)) >= B.max_open:
-                    results.append(f"skipped {', '.join(rest)}: max {B.max_open} open trades reached")
+                full = self._open_full(B, during=True)
+                if full:
+                    results.append(f"skipped {', '.join(rest)}: {full}")
                     break
                 if self._entry_blocked(now, B):  # daily limit reached after an entry
                     results.append(f"skipped {', '.join(rest)}: {self._entry_blocked(now, B)}")
@@ -293,6 +294,18 @@ class Engine:
         except Exception:
             return []
 
+    def _open_full(self, B, during=False):
+        """Why no more trades can be open now (this side's MAX_OPEN, or TOTAL_MAX_OPEN for long + short), or None.
+        during: worded for slots that filled up during this alert."""
+        mine = len(self.store.active_trades(B.name))
+        if mine >= B.max_open:
+            return f"max {B.max_open} open trades reached" if during else f"{mine} trade(s) already open (max {B.max_open})"
+        total = getattr(self.cfg, "total_max_open", 0)
+        if total and len(self.store.active_trades()) >= total:
+            return (f"max {total} open trades reached, long + short" if during
+                    else f"{len(self.store.active_trades())} trade(s) already open, long + short (max {total})")
+        return None
+
     def _entry_blocked(self, now, B=None):
         B = B or self.books["main"]
         if not self.cfg.trading_enabled:
@@ -310,6 +323,9 @@ class Engine:
         taken = self.store.count_trades(day, B.name)
         if taken >= B.max_per_day:
             return f"already took {B.max_per_day} trade(s) today"
+        total = getattr(self.cfg, "total_max_per_day", 0)
+        if total and self.store.count_trades(day) >= total:
+            return f"already took {total} trade(s) today, long + short"
         if B.stop_after_loss:
             word = "long" if B.name == "long" else "short"
             closed = [t for t in self.store.trades_on(day) if (t.get("book") or "main") == B.name and t["status"] == "CLOSED"]
