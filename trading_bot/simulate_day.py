@@ -504,11 +504,38 @@ _job = {"state": "idle"}
 _job_lock = threading.Lock()
 
 
-def parse_chartink_export(text, book):
-    """A Chartink backtest export (Date, Symbol, ...) as alerts: {date: [(alert time, book, payload)]}.
-    Chartink labels each 15-minute candle by its start; the alert for it arrives when it closes (+15 min)."""
+CANDLE_SIZES = (1, 2, 3, 5, 10, 15, 30, 60, 75)
+
+
+def export_candle_minutes(text):
+    """The candle size of a Chartink backtest export, in minutes, read from its row times.
+
+    The market opens at 9:15, so every candle starts a whole number of candles after it: the biggest
+    size that divides every row's distance from 9:15 is the scan's candle (15 when it can't be told)."""
     import csv as _csv
     import io
+    from math import gcd
+    g = 0
+    for r in _csv.DictReader(io.StringIO(text.lstrip("\ufeff"))):
+        try:
+            t = datetime.strptime((r.get("Date") or "").strip(), "%d-%m-%Y %I:%M %p")
+        except ValueError:
+            continue
+        g = gcd(g, (t.hour * 60 + t.minute - 555) % 1440)
+        if g == 1:
+            break
+    if g == 0:
+        return 15
+    return max((c for c in CANDLE_SIZES if g % c == 0), default=1)
+
+
+def parse_chartink_export(text, book, candle=None):
+    """A Chartink backtest export (Date, Symbol, ...) as alerts: {date: [(alert time, book, payload)]}.
+    Chartink labels each candle by its start; the alert for it arrives when it closes (+1 candle).
+    candle: the scan's candle in minutes (read from the file when not given)."""
+    import csv as _csv
+    import io
+    candle = candle or export_candle_minutes(text)
     slots = defaultdict(list)
     for r in _csv.DictReader(io.StringIO(text.lstrip("\ufeff"))):
         try:
@@ -520,10 +547,22 @@ def parse_chartink_export(text, book):
             slots[t].append(sym)
     out = defaultdict(list)
     for t, syms in sorted(slots.items()):
-        when = (t + timedelta(minutes=15, seconds=9)).replace(tzinfo=IST)
+        when = (t + timedelta(minutes=candle, seconds=9)).replace(tzinfo=IST)
         out[when.date()].append((when, book, {"stocks": ",".join(syms), "trigger_prices": "",
                                               "scan_name": "Chartink export (long)" if book == "long" else "Chartink export"}))
     return out
+
+
+def config_for_candle(cfg, candle):
+    """The rules for replaying a scan on `candle`-minute candles: alerts that many minutes apart, and the
+    no-alert timeout scaled with them when it is the usual one candle + 1 minute (a timeout you set to
+    something else, or switched off, is kept)."""
+    if candle == cfg.alert_interval_minutes:
+        return cfg
+    timeout = cfg.signal_timeout_minutes
+    if timeout == cfg.alert_interval_minutes + 1:
+        timeout = candle + 1
+    return dataclasses.replace(cfg, alert_interval_minutes=candle, signal_timeout_minutes=timeout)
 
 
 def code_version():
@@ -549,12 +588,21 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
             _job.update(state="error", error="Groww keys aren't set, so price history can't be loaded.")
             return dict(_job)
         by_day = {}
+        cfg, candle = engine.cfg, None
         if uploads:
+            texts = {b: t for b, t in uploads.items() if t and b in engine.books}
+            sizes = {export_candle_minutes(t) for t in texts.values()}
+            if len(sizes) > 1:
+                _job.clear()
+                _job.update(state="error", error="The two files use different candle sizes ("
+                            + " and ".join(f"{c}-min" for c in sorted(sizes)) + "). Upload scans with the same candle.")
+                return dict(_job)
+            candle = sizes.pop() if sizes else 15
+            cfg = config_for_candle(engine.cfg, candle)
             merged = defaultdict(list)
-            for book, text in uploads.items():
-                if text and book in engine.books:
-                    for day, alerts in parse_chartink_export(text, book).items():
-                        merged[day] += alerts
+            for book, text in texts.items():
+                for day, alerts in parse_chartink_export(text, book, candle).items():
+                    merged[day] += alerts
             for day, alerts in merged.items():
                 if day_from <= day <= day_to and day.weekday() < 5:
                     by_day[day] = sorted(alerts, key=lambda a: (a[0], a[1]))
@@ -582,9 +630,12 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
     def work():
         try:
             _stop.clear()
-            res = simulate_range(engine.cfg, by_day, g.client(), progress=lambda msg: _job.update(progress=msg))
-            res["source"] = ("Chartink export (uploaded), an alert every 15-min candle the stock is in the file"
+            res = simulate_range(cfg, by_day, g.client(), progress=lambda msg: _job.update(progress=msg))
+            res["source"] = (f"Chartink export (uploaded), {candle}-min candles: an alert every candle the stock is in the file"
+                             + (f", so alerts {candle} min apart and the no-alert timeout {cfg.signal_timeout_minutes:g} min"
+                                if candle != engine.cfg.alert_interval_minutes else "")
                              if uploads else "live alerts logged by the bot")
+            res["candle_minutes"] = candle or engine.cfg.alert_interval_minutes
             res["code_version"] = code_version()
             _job.update(state="done", result=res, finished=now_ist().strftime("%H:%M:%S"))
         except Stopped:

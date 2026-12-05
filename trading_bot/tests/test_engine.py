@@ -1461,3 +1461,19 @@ def test_groww_not_answering_shows_on_dashboard_and_warns(monkeypatch):
     b.tick()
     assert sent[-1] == "Groww is answering again."
     assert b.client.get(f"/api/dashboard/{SECRET}").get_json()["groww_error"] is None
+
+
+def test_export_candle_size_is_read_from_the_file():
+    import simulate_day as sd
+    five = 'Date,Symbol\n"04-12-2026 9:15 am",A\n"04-12-2026 9:20 am",A\n"04-12-2026 9:35 am",B\n'
+    fifteen = 'Date,Symbol\n"04-12-2026 9:15 am",A\n"04-12-2026 10:00 am",A\n"04-12-2026 1:15 pm",B\n'
+    assert sd.export_candle_minutes(five) == 5
+    assert sd.export_candle_minutes(fifteen) == 15
+    assert sd.export_candle_minutes("Date,Symbol\n") == 15
+    alerts = next(iter(sd.parse_chartink_export(five, "main").values()))
+    assert [a[0].strftime("%H:%M:%S") for a in alerts] == ["09:20:09", "09:25:09", "09:40:09"]
+    cfg = make_cfg(alert_interval_minutes=15, signal_timeout_minutes=16)
+    c5 = sd.config_for_candle(cfg, 5)
+    assert (c5.alert_interval_minutes, c5.signal_timeout_minutes) == (5, 6)
+    assert sd.config_for_candle(make_cfg(signal_timeout_minutes=31), 5).signal_timeout_minutes == 31
+    assert sd.config_for_candle(cfg, 15) is cfg
