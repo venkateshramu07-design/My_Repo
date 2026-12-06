@@ -302,6 +302,7 @@ def advise(cfg, books, opps, tests=None):
         return dict(ready=False, why="Run at least 5 trading days to get suggestions (more is better: 2–3 months).",
                     perspectives=_perspectives(taken, opps))
     rules = rules_of(cfg, books)
+    enough = len(days) >= 20 and len(taken) >= 30    # "strong" needs enough days to mean something
     base_rows = replay(opps, rules)
     ids = lambda rows: {(o["day"], o.get("id"), o["symbol"]) for o in rows}
     matched = len(ids(base_rows) & ids(taken))
@@ -322,7 +323,7 @@ def advise(cfg, books, opps, tests=None):
         seen.add(same)
         tried.append(row)
         if d >= need and s["trades"] >= 10:
-            row["confidence"] = "strong" if both else "possible"
+            row["confidence"] = "strong" if both and enough else "possible"
             row["risk"] = _risk(s, base)
             good.append(row)
         else:
@@ -340,7 +341,7 @@ def advise(cfg, books, opps, tests=None):
             exit_tests.append(row)
             if d >= need2 and st["trades"] >= 10:
                 both = st["first_half"] >= tb["first_half"] and st["second_half"] >= tb["second_half"]
-                good.append(dict(row, confidence="strong" if both else "possible", risk=_risk(st, tb), base=tb))
+                good.append(dict(row, confidence="strong" if both and enough else "possible", risk=_risk(st, tb), base=tb))
             else:
                 keep[next(iter(v["settings"]))].append(d)
         exit_tests.sort(key=lambda x: -x["delta"])
@@ -363,7 +364,7 @@ def advise(cfg, books, opps, tests=None):
             good.insert(0, dict(title=f"{strong[0]['title']} + {strong[1]['title'].lower()}",
                                 change=f"{strong[0]['change']}, and {strong[1]['change']}",
                                 settings={**strong[0]["settings"], **strong[1]["settings"]}, delta=d,
-                                confidence="strong" if both else "possible", combined=True, **s))
+                                confidence="strong" if both and enough else "possible", combined=True, **s))
     once, seen_keys = [], set()      # one suggestion per setting: the best one
     for g in good:
         k = tuple(sorted(g["settings"]))
@@ -386,7 +387,7 @@ def advise(cfg, books, opps, tests=None):
     caveats = []
     if len(taken) < 60 or len(days) < 30:
         caveats.append(f"Only {len(taken)} trades on {len(days)} days: differences of a few thousand rupees can be luck."
-                       " Run 2–3 months for firmer answers.")
+                       " Run 2–3 months for firmer answers." + ("" if enough else " Nothing is marked STRONG on so few days."))
     if matched < 0.9 * max(1, len(taken)):
         caveats.append(f"The re-check matched {matched} of your {len(taken)} trades, so treat the numbers as rough.")
     caveats.append("Chartink's backtest file can differ from the alerts sent live, so live results will differ too.")
