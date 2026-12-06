@@ -5,8 +5,8 @@ exit rules. A change to WHICH signals are taken (trade windows, how many open at
 day, one side only) doesn't change how each trade ends, so it can be tested by picking again from those trades.
 Changes to how trades ENTER or EXIT (alerts in a row, stop-loss, timeout) need a full Simulator run and aren't tried.
 
-A change is only suggested when it would have made clearly more money; it is "strong" when it is also better in
-both halves of the period (so not one lucky week), else "possible"."""
+A change is only suggested when it would have made clearly more money even without its single best day; it is
+"strong" when it is also better in both halves of the period and still clearly better without that day."""
 from collections import defaultdict
 from datetime import datetime, time, timedelta
 
@@ -30,6 +30,7 @@ def rules_of(cfg, books):
              stop=bool(getattr(cfg, "total_stop_after_loss", False)),
              losses=getattr(cfg, "total_losses_allowed", 1) or 1,
              initial=getattr(cfg, "total_initial_trades", 0) or 0,
+             loss_limit=getattr(cfg, "daily_loss_limit", 0) or 0,
              sides={})
     for name, b in books.items():
         r["sides"][name] = dict(start=b.start or cfg.entry_start, end=b.end or cfg.entry_end, open=b.max_open,
@@ -47,7 +48,7 @@ def replay(opps, rules):
     picked = []
     for day in sorted(by_day):
         rows = sorted(by_day[day], key=lambda o: (o["entry_at"], o["book"] != "main", o.get("id", 0)))
-        open_, taken, lost = [], defaultdict(int), defaultdict(int)
+        open_, taken, lost, booked = [], defaultdict(int), defaultdict(int), [0.0]
         for o in rows:
             side = rules["sides"].get(o["book"])
             if not side or not side["on"]:
@@ -57,9 +58,12 @@ def replay(opps, rules):
                 continue
             for x in [x for x in open_ if x["exit_at"] <= o["entry_at"]]:
                 open_.remove(x)
+                booked[0] += x["net"]
                 if (x.get("gross") if x.get("gross") is not None else x["net"]) <= 0:
                     lost[x["book"]] += 1
                     lost["all"] += 1
+            if rules.get("loss_limit") and booked[0] <= -rules["loss_limit"]:
+                continue    # daily loss limit hit (open trades it would close early are not re-priced here)
             if any(x["symbol"] == o["symbol"] for x in open_):
                 continue
             mine = [x for x in open_ if x["book"] == o["book"]]
@@ -98,6 +102,22 @@ def stats(rows, days):
                 worst_day=round(min(per_day.values())) if per_day else 0, drawdown=round(dd),
                 first_half=round(sum(v for d, v in per_day.items() if d < mid)),
                 second_half=round(sum(v for d, v in per_day.items() if d >= mid)))
+
+
+def per_day(rows):
+    out = defaultdict(float)
+    for o in rows:
+        out[o["day"]] += o["net"]
+    return out
+
+
+def _one_day(new, old):
+    """(day, rupees): the single day that added the most to a change's gain over your rules."""
+    gains = {d: new.get(d, 0.0) - old.get(d, 0.0) for d in set(new) | set(old)}
+    if not gains:
+        return None, 0
+    d = max(gains, key=gains.get)
+    return d, round(max(0.0, gains[d]))
 
 
 def _hm(t):
@@ -307,12 +327,25 @@ def advise(cfg, books, opps, tests=None):
     ids = lambda rows: {(o["day"], o.get("id"), o["symbol"]) for o in rows}
     matched = len(ids(base_rows) & ids(taken))
     base = stats(base_rows, days)
+    base_days = per_day(base_rows)
     need = max(500, abs(base["net"]) * 0.05)
+
+    def judge(row, d, both, need, new_days, old_days):
+        """Suggest only a gain that is not one lucky day: without its best day it must still clear the bar."""
+        day, top = _one_day(new_days, old_days)
+        row["best_day"], row["best_day_gain"] = day, top
+        if d >= need and row["trades"] >= 10 and d - top < need:
+            row["lucky"] = True     # better only because of one day
+        if d < need or row["trades"] < 10 or d - top < need:
+            return False
+        row["confidence"] = "strong" if both and enough and d - top >= 2 * need else "possible"
+        return True
     tried, good, keep, seen = [], [], defaultdict(list), set()
     fns = {}
     for title, change, settings, r, fn in _variants(rules):
         fns[title] = fn
-        s = stats(replay(opps, r), days)
+        picked = replay(opps, r)
+        s = stats(picked, days)
         d = s["net"] - base["net"]
         both = s["first_half"] >= base["first_half"] and s["second_half"] >= base["second_half"]
         row = dict(title=title, change=change, settings=settings, delta=d, **s)
@@ -322,8 +355,7 @@ def advise(cfg, books, opps, tests=None):
             continue
         seen.add(same)
         tried.append(row)
-        if d >= need and s["trades"] >= 10:
-            row["confidence"] = "strong" if both and enough else "possible"
+        if judge(row, d, both, need, per_day(picked), base_days):
             row["risk"] = _risk(s, base)
             good.append(row)
         else:
@@ -339,9 +371,10 @@ def advise(cfg, books, opps, tests=None):
             d = st["net"] - tb["net"]
             row = dict(title=v["title"], change=v["change"], settings=v["settings"], delta=d, full=True, **st)
             exit_tests.append(row)
-            if d >= need2 and st["trades"] >= 10:
-                both = st["first_half"] >= tb["first_half"] and st["second_half"] >= tb["second_half"]
-                good.append(dict(row, confidence="strong" if both and enough else "possible", risk=_risk(st, tb), base=tb))
+            both = st["first_half"] >= tb["first_half"] and st["second_half"] >= tb["second_half"]
+            if judge(row, d, both, need2, {k: x["net"] for k, x in tests[v["key"]].items()},
+                     {k: x["net"] for k, x in tests["base"].items()}):
+                good.append(dict(row, risk=_risk(st, tb), base=tb))
             else:
                 keep[next(iter(v["settings"]))].append(d)
         exit_tests.sort(key=lambda x: -x["delta"])
@@ -356,15 +389,16 @@ def advise(cfg, books, opps, tests=None):
         r = copy.deepcopy(rules)
         fns[strong[0]["title"]](r)
         fns[strong[1]["title"]](r)
-        s = stats(replay(opps, r), days)
+        picked = replay(opps, r)
+        s = stats(picked, days)
         d = s["net"] - base["net"]
-        if d > max(strong[0]["delta"], strong[1]["delta"]):
-            both = s["first_half"] >= base["first_half"] and s["second_half"] >= base["second_half"]
-            s["risk"] = _risk(s, base)
-            good.insert(0, dict(title=f"{strong[0]['title']} + {strong[1]['title'].lower()}",
-                                change=f"{strong[0]['change']}, and {strong[1]['change']}",
-                                settings={**strong[0]["settings"], **strong[1]["settings"]}, delta=d,
-                                confidence="strong" if both and enough else "possible", combined=True, **s))
+        both = s["first_half"] >= base["first_half"] and s["second_half"] >= base["second_half"]
+        row = dict(title=f"{strong[0]['title']} + {strong[1]['title'].lower()}",
+                   change=f"{strong[0]['change']}, and {strong[1]['change']}",
+                   settings={**strong[0]["settings"], **strong[1]["settings"]}, delta=d, combined=True,
+                   risk=_risk(s, base), **s)
+        if d > max(strong[0]["delta"], strong[1]["delta"]) and judge(row, d, both, need, per_day(picked), base_days):
+            good.insert(0, row)
     once, seen_keys = [], set()      # one suggestion per setting: the best one
     for g in good:
         k = tuple(sorted(g["settings"]))
@@ -390,6 +424,11 @@ def advise(cfg, books, opps, tests=None):
                        " Run 2–3 months for firmer answers." + ("" if enough else " Nothing is marked STRONG on so few days."))
     if matched < 0.9 * max(1, len(taken)):
         caveats.append(f"The re-check matched {matched} of your {len(taken)} trades, so treat the numbers as rough.")
+    lucky = sorted((r for r in tried + exit_tests if r.get("lucky")), key=lambda r: -r["delta"])
+    if lucky:
+        caveats.append("Not suggested, because the gain came from one day only: " + "; ".join(
+            f"{r['title']} (+₹{r['delta']:,.0f} overall, +₹{r['best_day_gain']:,.0f} of it on {r['best_day']})"
+            for r in lucky[:4]) + ".")
     caveats.append("Chartink's backtest file can differ from the alerts sent live, so live results will differ too.")
     mid = days[len(days) // 2]
     halves = [f"{days[0]} to {days[len(days) // 2 - 1]}", f"{mid} to {days[-1]}"]

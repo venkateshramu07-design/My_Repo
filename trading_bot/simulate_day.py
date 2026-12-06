@@ -411,11 +411,15 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
             if progress:
                 progress(f"Testing other entry/exit rules ({n} of {len(tests)})…")
             tested[t["key"]] = day_total(run_variant(dataclasses.replace(current, **t["over"]), alerts, prices, clock, day)[0])
-    taken = {(r["book"], r["symbol"], r["entry_at"]) for r in a["trades_list"]}
+    # a trade your rules took counts as it ended in YOUR run: e.g. the daily loss limit can close it early,
+    # which the every-signal run (no loss limit) doesn't do
+    taken = {(r["book"], r["symbol"], r["entry_at"]): r for r in a["trades_list"]}
     decision_at = {(d["book"], d["at"]): d["result"] for d in a["decisions"]}
     opps = []
     for r in sorted(all_rows, key=lambda r: (r["entry_at"], r["symbol"])):
         took = (r["book"], r["symbol"], r["entry_at"]) in taken
+        if took:
+            r = taken[(r["book"], r["symbol"], r["entry_at"])]
         opps.append(dict(r, exit_reason=r["reason"], taken=took,
                          reason="" if took else miss_reason(decision_at.get((r["book"], r["entry_at"])), r["entry_at"], base,
                                                             r["symbol"])))

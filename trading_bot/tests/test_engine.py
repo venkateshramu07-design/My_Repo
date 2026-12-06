@@ -1602,3 +1602,65 @@ def test_entry_exit_variants_are_valid_settings():
     for v in vs:
         dataclasses.replace(cfg, **v["over"])          # every override is a real setting
         assert v["settings"]
+
+
+def test_advisor_ignores_a_gain_from_one_lucky_day():
+    import advisor
+    from engine import Book
+    opps = []
+    days = [f"2026-11-{d:02d}" for d in range(1, 31)]
+    for i, day in enumerate(days):
+        opps.append(dict(day=day, id=1, book="main", symbol="S", entry_time="10:30",
+                         entry_at=f"{day}T10:30:09+05:30", exit_at=f"{day}T11:30:00+05:30",
+                         net=100, gross=190, held_min=60, exit_reason="signal no longer true", taken=True))
+    cfg = make_cfg(entry_start=t("10:00"), entry_end=t("12:00"), stop_loss_pct=2, margin_per_trade=25000)
+    books = {"main": Book("main", "SELL", 6, 6, 2, start=t("10:00"), end=t("12:00"))}
+    base = {d: dict(net=100, count=1, wins=1) for d in days}
+    lucky = dict(base, **{days[3]: dict(net=9000, count=1, wins=1)})     # +8,900, all on one day
+    steady = {d: dict(net=400, count=1, wins=1) for d in days}            # +300 every day
+    a = advisor.advise(cfg, books, opps, {"base": base, "sl=1": lucky, "sl=1.5": steady})
+    titles = [s["title"] for s in a["suggestions"]]
+    assert "Stop-loss 1.5%" in titles and "Stop-loss 1%" not in titles
+    assert any("one day only" in c and days[3] in c for c in a["caveats"])
+    assert next(x for x in a["exit_tests"] if x["title"] == "Stop-loss 1%")["lucky"]
+
+
+def test_simulator_taken_trade_counts_as_your_rules_closed_it(monkeypatch):
+    """The daily loss limit closes open trades early; the trade shown as taken must carry that result,
+    not the every-signal run's (which has no loss limit)."""
+    import dataclasses
+    import simulate_day as sd
+    from datetime import time as dtime, timedelta
+    monkeypatch.setattr(sd._time, "sleep", lambda *_: None)
+
+    class Moves:
+        EXCHANGE_NSE, SEGMENT_CASH = "NSE", "CASH"
+
+        def get_historical_candle_data(self, trading_symbol, end_time, **k):
+            d, out = datetime.strptime(end_time[:10], "%Y-%m-%d"), []
+            for back in range(7):
+                m = datetime.combine(d - timedelta(days=back), dtime(9, 15))
+                while m.time() <= dtime(15, 29):
+                    late = back == 0 and m.time() >= dtime(11, 0)
+                    p = 110 if late and trading_symbol == "LOSER" else 100   # the short LOSER rises: stop-loss at 11:00
+                    if back == 0 and trading_symbol == "WINNER" and m.time() >= dtime(11, 30):
+                        p = 80
+                    out.append([m.isoformat(), p, p, p, p, 1000]); m += timedelta(minutes=1)
+            return {"candles": out}
+
+    csv_text = ('"Date","Symbol"\n"03-12-2026 10:15 am","LOSER"\n"03-12-2026 10:15 am","WINNER"\n'
+                + "".join(f'"03-12-2026 {h} am","LOSER"\n"03-12-2026 {h} am","WINNER"\n'
+                          for h in ("10:30", "10:45", "11:00", "11:15", "11:30", "11:45")))
+    cfg = make_cfg(entry_start=t("10:00"), entry_end=t("12:00"), max_open_trades=2, max_trades_per_day=5,
+                   fresh_signal_only=False, max_prior_move_pct=0, stop_loss_pct=2, daily_loss_limit=1000,
+                   margin_per_trade=25000, leverage=5)
+    day, alerts = next(iter(sd.parse_chartink_export(csv_text, "main").items()))
+    r = sd.simulate(cfg, sorted(alerts, key=lambda x: x[0]), Moves(), day)
+    w = next(o for o in r["opportunities"] if o["symbol"] == "WINNER" and o["taken"])
+    assert w["exit_reason"] == "daily loss limit" and w["exit_time"] == "11:00"     # closed with the loser
+    clock = [datetime.combine(day, dtime(9, 15), tzinfo=IST)]
+    shadow = sd.run_variant(dataclasses.replace(cfg, dry_run=True, daily_loss_limit=0, db_path=":memory:",
+                                                telegram_bot_token=""), sorted(alerts, key=lambda x: x[0]),
+                            sd.HistoryPrices(Moves(), day.isoformat(), clock), clock, day)[0]
+    assert next(x for x in shadow if x["symbol"] == "WINNER")["net"] > w["net"] + 1000   # it would have run on
+    assert r["taken"]["net"] == round(sum(x["net"] for x in r["current"]["trades_list"]), 2)
