@@ -493,7 +493,9 @@ def report_text(engine, store, cfg, day=None):
     done = [r for r in rows if r["net"] is not None]
     net = sum(r["net"] for r in done)
     wins = sum(1 for r in done if r["net"] > 0)
-    books = ", ".join(f"{'long' if n == 'long' else 'short'}: max {b.max_open} open / {b.max_per_day} a day"
+    cap = lambda v, total: min(v, total) if total else v   # the long + short limit caps each side
+    books = ", ".join(f"{'long' if n == 'long' else 'short'}: max {cap(b.max_open, getattr(cfg, 'total_max_open', 0))} open"
+                      f" / {cap(b.max_per_day, getattr(cfg, 'total_max_per_day', 0))} a day"
                       + (f" / {b.confirm} alerts in a row" if b.confirm > 1 else "")
                       + (f" / only {b.start:%H:%M}-{b.end:%H:%M}" if b.start and b.end and (b.start, b.end) != (cfg.entry_start, cfg.entry_end) else "")
                       + (" / picks biggest volume surge" if n == "long" and getattr(cfg, "long_pick_by_volume", False) else "")
