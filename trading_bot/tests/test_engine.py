@@ -1499,3 +1499,39 @@ def test_total_limits_count_long_and_short_together(monkeypatch):
         e.exit(tr, "test", {})
     assert "already took 5 trade(s) today, long + short" in _long_alert(b, "11:00", "L9")
     assert "outside" in (b.at("12:00"), b.alert("S9"))[1]
+
+
+def test_two_in_a_row_then_one_at_a_time_until_a_loss(monkeypatch):
+    b = Bot(monkeypatch, entry_start=t("10:00"), entry_end=t("12:30"), max_open_trades=6, max_trades_per_day=6,
+            long_enabled=True, long_confirm_alerts=2, long_max_open=6, long_max_per_day=6, fresh_signal_only=True,
+            confirm_alerts=2, total_max_open=2, total_stop_after_loss=True, total_initial_trades=2,
+            quality_scores=False, long_pick_by_volume=False, max_prior_move_pct=0, daily_loss_limit=0)
+    e = b.app.engine
+    say = lambda hhmm, s: (b.at(hhmm), b.alert(s))[1]
+    shut = lambda sym, px: e.exit(next(x for x in e.store.active_trades() if x["symbol"] == sym), "test", {sym: px})
+    assert "2 alerts in a row" in say("10:00", "S1,S2")
+    r = say("10:15", "S1,S2")                                   # 2nd alert in a row: both enter
+    assert "entered SELL S1" in r and "entered SELL S2" in r
+    _long_alert(b, "10:15", "L1")
+    assert "long + short (max 2)" in _long_alert(b, "10:30", "L1")   # 2 open already
+    shut("S1", 990)                                             # short won
+    r = _long_alert(b, "10:45", "L1,L2")
+    _long_alert(b, "10:30", "L2")
+    r = _long_alert(b, "10:45", "L2")
+    assert "waits until the open trade closes in profit" in r   # 2 taken, S2 still open
+    shut("S2", 995)                                             # won too: one more allowed
+    b.at("11:00"); assert e._entry_blocked(e.now(), e.books["long"]) is None
+    _long_alert(b, "10:45", "L3")
+    r = _long_alert(b, "11:00", "L3")
+    assert "entered BUY L3" in r
+    shut("L3", 90)                                              # long lost: no more trades at all
+    b.at("11:15")
+    assert "lost today" in e._entry_blocked(e.now(), e.books["main"])
+    assert "lost today" in e._entry_blocked(e.now(), e.books["long"])
+
+
+def test_short_confirm_alerts_setting(monkeypatch):
+    monkeypatch.setenv("CONFIRM_ALERTS", "2")
+    monkeypatch.setenv("WEBHOOK_SECRET", "x" * 20)
+    from config import Config
+    assert Config.from_env().confirm_alerts == 2

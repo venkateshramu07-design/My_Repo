@@ -446,6 +446,8 @@ def build(engine, store, cfg):
             min_quality_score_long=getattr(cfg, "min_quality_score_long", 0),
             decision_start=f"{cfg.decision_start:%H:%M}" if cfg.decision_start else None,
             total_max_open=getattr(cfg, "total_max_open", 0), total_max_per_day=getattr(cfg, "total_max_per_day", 0),
+            total_stop_after_loss=getattr(cfg, "total_stop_after_loss", False),
+            total_initial=getattr(cfg, "total_initial_trades", 2),
             books={n: dict(side=b.side, max_open=b.max_open, max_per_day=b.max_per_day, confirm=b.confirm,
                            second_only_after_win=b.second_only_after_win,
                            stop_after_loss=getattr(b, "stop_after_loss", False), initial=getattr(b, "initial", 1),
@@ -495,10 +497,11 @@ def report_text(engine, store, cfg, day=None):
                       + (f" / only {b.start:%H:%M}-{b.end:%H:%M}" if b.start and b.end and (b.start, b.end) != (cfg.entry_start, cfg.entry_end) else "")
                       + (" / picks biggest volume surge" if n == "long" and getattr(cfg, "long_pick_by_volume", False) else "")
                       for n, b in engine.books.items())
-    if getattr(cfg, "total_max_open", 0) or getattr(cfg, "total_max_per_day", 0):
+    if getattr(cfg, "total_max_open", 0) or getattr(cfg, "total_max_per_day", 0) or getattr(cfg, "total_stop_after_loss", False):
         books += ", long + short together: " + " / ".join(x for x in (
             f"max {cfg.total_max_open} open" if cfg.total_max_open else "",
-            f"{cfg.total_max_per_day} a day" if cfg.total_max_per_day else "") if x)
+            f"{cfg.total_max_per_day} a day" if cfg.total_max_per_day else "",
+            f"first {cfg.total_initial_trades} freely, then one at a time until a loss" if cfg.total_stop_after_loss else "") if x)
     out = [f"TRADE BOT DAY REPORT {day} ({'PAPER' if cfg.dry_run else 'LIVE'}) - made {now:%H:%M} IST",
            f"Rules: window {cfg.entry_start:%H:%M}-{cfg.entry_end:%H:%M}, fresh only={cfg.fresh_signal_only}, {books}, "
            f"SL {cfg.stop_loss_pct:g}%, timeout {f"{cfg.signal_timeout_minutes:g} min" if cfg.signal_timeout_minutes else "off"}, square-off {cfg.square_off_time:%H:%M}, "

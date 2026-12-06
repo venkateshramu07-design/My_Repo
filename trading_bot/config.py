@@ -83,6 +83,11 @@ class Config:
     paper_capital: float = 0.0
     total_max_open: int = 0       # long + short open at the same time; 0 = only the per-side limits
     total_max_per_day: int = 0    # long + short trades a day; 0 = only the per-side limits
+    # "keep going until a loss" for long + short together: the first TOTAL_INITIAL_TRADES of the day freely, then
+    # one more at a time (only when nothing is open, and the last one closed in profit), none once any trade lost
+    total_stop_after_loss: bool = False
+    total_initial_trades: int = 2
+    confirm_alerts: int = 1       # short side: enter after the stock is in this many alerts in a row
 
     @classmethod
     def from_env(cls):
@@ -133,6 +138,9 @@ class Config:
         cfg.paper_capital = float(os.getenv("PAPER_CAPITAL", "0") or 0)
         cfg.total_max_open = int(os.getenv("TOTAL_MAX_OPEN", "0") or 0)
         cfg.total_max_per_day = int(os.getenv("TOTAL_MAX_PER_DAY", "0") or 0)
+        cfg.total_stop_after_loss = _bool("TOTAL_STOP_AFTER_LOSS", False)
+        cfg.total_initial_trades = int(os.getenv("TOTAL_INITIAL_TRADES", "2") or 2)
+        cfg.confirm_alerts = int(os.getenv("CONFIRM_ALERTS", "1") or 1)
         cfg.long_entry_start = _time("LONG_ENTRY_START", "00:00") if os.getenv("LONG_ENTRY_START", "").strip() else None
         cfg.long_entry_end = _time("LONG_ENTRY_END", "00:00") if os.getenv("LONG_ENTRY_END", "").strip() else None
         cfg.decision_start = _time("DECISION_START", "00:00") if os.getenv("DECISION_START", "").strip() else None
@@ -171,6 +179,8 @@ class Config:
             raise ValueError("MIN_QUALITY_SCORE and MIN_QUALITY_SCORE_LONG must be between 0 and 6")
         if self.initial_trades < 1 or self.long_initial_trades < 1:
             raise ValueError("INITIAL_TRADES and LONG_INITIAL_TRADES must be at least 1")
+        if self.confirm_alerts < 1 or self.total_initial_trades < 1:
+            raise ValueError("CONFIRM_ALERTS and TOTAL_INITIAL_TRADES must be at least 1")
         if self.alert_interval_minutes < 1:
             raise ValueError("ALERT_INTERVAL_MINUTES must be at least 1")
         if self.signal_timeout_minutes < 0:

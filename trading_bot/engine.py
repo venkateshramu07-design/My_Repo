@@ -74,6 +74,7 @@ class Engine:
         if hasattr(broker, "restore"):  # paper mode: rebuild pretend orders after a restart
             broker.restore(store.active_trades())
         self.books = {"main": Book("main", cfg.side, cfg.max_open_trades, cfg.max_trades_per_day,
+                                   getattr(cfg, "confirm_alerts", 1),
                                    second_only_after_win=getattr(cfg, "second_only_after_win", False),
                                    stop_after_loss=getattr(cfg, "stop_after_loss", False),
                                    initial=getattr(cfg, "initial_trades", 2),
@@ -326,6 +327,13 @@ class Engine:
         total = getattr(self.cfg, "total_max_per_day", 0)
         if total and self.store.count_trades(day) >= total:
             return f"already took {total} trade(s) today, long + short"
+        if getattr(self.cfg, "total_stop_after_loss", False):
+            closed = [t for t in self.store.trades_on(day) if t["status"] == "CLOSED"]
+            if any(not self._won(t) for t in closed):
+                return "a trade lost today: no more trades (long + short)"
+            first = self.cfg.total_initial_trades
+            if self.store.count_trades(day) >= first and self.store.active_trades():
+                return f"first {first} trades taken: the next one waits until the open trade closes in profit (long + short)"
         if B.stop_after_loss:
             word = "long" if B.name == "long" else "short"
             closed = [t for t in self.store.trades_on(day) if (t.get("book") or "main") == B.name and t["status"] == "CLOSED"]
