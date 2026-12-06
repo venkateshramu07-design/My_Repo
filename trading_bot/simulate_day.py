@@ -638,6 +638,11 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
                                 if candle != engine.cfg.alert_interval_minutes else "")
                              if uploads else "live alerts logged by the bot")
             res["candle_minutes"] = candle or engine.cfg.alert_interval_minutes
+            try:
+                import advisor
+                res["advice"] = advisor.advise(cfg, engine.books, res["opportunities"])
+            except Exception as e:   # suggestions are extra: never lose the run over them
+                res["advice"] = dict(ready=False, why=f"Suggestions failed: {type(e).__name__}: {str(e)[:200]}")
             res["code_version"] = code_version()
             _job.update(state="done", result=res, finished=now_ist().strftime("%H:%M:%S"))
         except Stopped:

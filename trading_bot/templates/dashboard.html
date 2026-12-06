@@ -786,7 +786,7 @@
     } catch (e) { $("simMsg").innerHTML = `<span class="down">Couldn't start the simulation.</span>`; $("simRun").disabled = false; }
   };
   let simDays = [];
-  async function simPoll() { try { const r = await fetch(SIM, {cache: "no-store"}); const j = await r.json(); simAvail(j.days_available); simShow(j); } catch (e) {} }
+  async function simPoll() { try { const r = await fetch(SIM, {cache: "no-store"}); const j = await r.json(); simAvail(j.days_available); simShow(j); } catch (e) { console.error("simulator:", e); } }
   function simAvail(days) {
     if (!days) return; simDays = days; if ($("simSrc").value === "csv") return;
     $("simAvail").textContent = days.length ? `Days with logged alerts: ${days.length} (${days[0]} to ${days[days.length - 1]}). Only these can be simulated.` : "No logged alerts yet.";
@@ -869,6 +869,55 @@
       </div>`;
   }
 
+  // ---- "How to improve": rule changes tested on this run, and the run seen from several angles ----
+  function adviceHtml(R) {
+    const A = R.advice;
+    if (!A) return "";
+    const persp = (A.perspectives || []).map(p => `<div class="vcard v-all" style="padding:10px 12px">
+        <div class="h" style="margin-bottom:4px">${esc(p.title)}</div>
+        ${p.note ? `<div style="font-size:12.5px;line-height:1.5;margin-bottom:6px">${esc(p.note)}</div>` : ""}
+        <details><summary class="muted" style="font-size:11.5px;cursor:pointer">Numbers</summary><div class="scroll"><table class="brk" style="font-size:12px">
+          <thead><tr><th></th><th class="r">Trades</th><th class="r">Won</th><th class="r">Avg</th><th class="r">Total</th></tr></thead><tbody>
+          ${p.rows.map(r => `<tr><td>${esc(r.label)}</td><td class="r num">${r.count}</td><td class="r num">${r.win_rate}%</td><td class="r num">${money(r.avg)}</td><td class="r num">${money(r.net)}</td></tr>`).join("")}
+        </tbody></table></div></details></div>`).join("");
+    const perspBlock = persp ? `<div class="sub" style="margin-top:12px"><h3>Your results from different angles</h3>
+        <div class="cmp" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">${persp}</div></div>` : "";
+    if (!A.ready) return `<div class="sub" style="margin-top:12px"><h3>How to improve</h3><div class="muted" style="font-size:12.5px">${esc(A.why || "")}</div></div>` + perspBlock;
+    const b = A.base;
+    const cmd = (st) => `cd ~/My_Repo/trading_bot && sed -i '${Object.keys(st).map(k => `/^${k}=/d`).join(";")}' .env && printf '${Object.entries(st).map(([k, v]) => `${k}=${v}\\n`).join("")}' >> .env && sudo systemctl restart tradebot`;
+    const badge = (c) => c === "strong"
+      ? `<span class="status st-OPEN" title="Better overall AND in both halves of the period">STRONG</span>`
+      : `<span class="status st-CLOSED" title="Better overall, but worse in one half of the period: could be luck">POSSIBLE</span>`;
+    const half = (x, y) => `<span class="${x >= y ? "up" : "down"}">${money(x)}</span> <span class="muted">(now ${money(y)})</span>`;
+    const cards = (A.suggestions || []).map((g, i) => `<div class="vcard ${g.confidence === "strong" ? "v-good" : "v-all"}">
+        <div class="h" style="justify-content:space-between;display:flex;gap:6px"><span>${i + 1}. ${esc(g.title)}</span>${badge(g.confidence)}</div>
+        <div class="net num"><span class="up">+${inr(g.delta)}</span> <span class="muted" style="font-size:13px">more</span></div>
+        <div class="dim" style="font-size:12.5px;margin-bottom:6px">${esc(g.change)}: ${money(b.net)} → <b>${money(g.net)}</b></div>
+        ${[["Trades", `${g.trades} <span class="muted">(now ${b.trades})</span>`], ["Win rate", `${g.win_rate ?? "–"}% <span class="muted">(now ${b.win_rate ?? "–"}%)</span>`],
+           ["Worst day", half(g.worst_day, b.worst_day)], ["Biggest fall from a high", half(g.drawdown, b.drawdown)],
+           [`1st half <span class="muted">${esc((A.halves || [])[0] || "")}</span>`, half(g.first_half, b.first_half)],
+           [`2nd half <span class="muted">${esc((A.halves || [])[1] || "")}</span>`, half(g.second_half, b.second_half)]]
+          .map(([l, v]) => `<div style="display:flex;justify-content:space-between;gap:8px;font-size:12px"><span class="dim">${l}</span><span class="num">${v}</span></div>`).join("")}
+        ${g.risk ? `<div class="down" style="font-size:11.5px;margin-top:4px">⚠ ${esc(g.risk)}</div>` : ""}
+        ${g.settings.TOTAL_MAX_OPEN ? `<div class="muted" style="font-size:11.5px;margin-top:4px">Needs up to ${inr(g.settings.TOTAL_MAX_OPEN * (A.margin_per_trade || 0))} of margin at once.</div>` : ""}
+        <details style="margin-top:6px"><summary style="font-size:12px;cursor:pointer">How to switch it on</summary>
+          <div class="muted" style="font-size:11.5px;margin:4px 0">Setting${Object.keys(g.settings).length > 1 ? "s" : ""}: <span class="mono">${Object.entries(g.settings).map(([k, v]) => esc(`${k}=${v}`)).join(" · ")}</span>. Run this on the server, then re-run the Simulator to confirm:</div>
+          <div class="mono" style="font-size:11px;white-space:pre-wrap;word-break:break-all;background:var(--surface-2,rgba(127,127,127,.08));padding:6px;border-radius:6px">${esc(cmd(g.settings))}</div>
+          <button class="iconbtn" type="button" style="margin-top:4px" data-copy="${esc(cmd(g.settings))}">Copy command</button></details>
+      </div>`).join("");
+    const none = `<div class="sub" style="font-size:13px;line-height:1.6;border-left:3px solid var(--up)">None of the ${A.tried} changes I tried would have made clearly more (at least ${inr(A.need)} more). <b>Your current rules look right for this period: keep them.</b></div>`;
+    return `<div class="sub" style="margin-top:12px"><h3>How to improve</h3>
+        <div class="muted" style="font-size:12px;line-height:1.5;margin-bottom:8px">I tried ${A.tried} changes to your rules on these ${A.days} days (${A.signals} signals, each traded on its own) and kept the ones that would have made at least ${inr(A.need)} more.
+          <b>Strong</b> = better overall <i>and</i> in both halves of the period. <b>Possible</b> = better overall but worse in one half, so it could be luck.
+          Your rules re-checked this way make ${money(b.net)} (${b.trades} trades; ${A.matched} of your ${A.taken} trades matched). Changes to entries and exits (alerts in a row, stop-loss, timeout) need a full Simulator run and aren't tried here.</div>
+        ${(A.suggestions || []).length ? `<div class="cmp" style="grid-template-columns:repeat(auto-fit,minmax(270px,1fr))">${cards}</div>` : none}
+        ${(A.fine || []).length ? `<div style="font-size:12.5px;margin-top:8px"><span class="up">✓</span> <b>Already right</b> (no change helped): ${A.fine.map(esc).join(" · ")}</div>` : ""}
+        ${(A.caveats || []).length ? `<ul class="muted" style="font-size:11.5px;margin:8px 0 0 16px;padding:0">${A.caveats.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}
+      </div>` + perspBlock;
+  }
+  document.addEventListener("click", (e) => { const b = e.target.closest("[data-copy]"); if (!b) return;
+    (navigator.clipboard ? navigator.clipboard.writeText(b.dataset.copy) : Promise.reject()).then(() => { b.textContent = "Copied ✓"; setTimeout(() => b.textContent = "Copy command", 1500); }, () => {}); });
+
   function simRender(R) {
     simShown = R;
     const tk = R.taken, ms = R.missed, al = R.all, diff = tk.net - al.net;
@@ -884,6 +933,7 @@
       <div class="muted" style="font-size:12px"><b>${esc(R.source || "live alerts")}</b> · ${R.days > 1 ? `${esc(R.day_from)} to ${esc(R.day_to)} · ${R.days} trading days` : esc(R.day_from)} · ${R.alerts.short} short-scan and ${R.alerts.long} long-scan alerts · your trade window ${esc(R.rules)} · ${inr(R.margin_per_trade)} margin a trade · Groww prices${R.price_data ? ` (candles: ${R.price_data[1] || R.price_data["1"] || 0} stocks 1-min, ${R.price_data[5] || R.price_data["5"] || 0} 5-min, ${R.price_data[15] || R.price_data["15"] || 0} 15-min, ${R.price_data[0] || R.price_data["0"] || 0} none)` : ""}${R.price_method ? ` · from Groww's newer call ${R.price_method.new || 0}, older call ${R.price_method.old || 0}` : ""}${R.code_version ? ` · code ${esc(R.code_version)}` : ""}</div>
       ${(R.price_notes || []).length && (R.price_data[0] || R.price_data["0"] || 0) ? `<details class="muted" style="font-size:11.5px;margin-top:4px"><summary class="down">Some stocks had no Groww prices: why (send this to Claude)</summary><div class="mono" style="white-space:pre-wrap">${R.price_notes.map(esc).join("\n")}</div></details>` : ""}
       ${simStory(R)}
+      ${adviceHtml(R)}
       ${R.days > 1 ? `<div class="sub" style="margin-top:12px"><h3>Day by day</h3><div class="scroll"><table>
         <thead><tr><th>Day</th><th class="r">Your rules</th><th class="r">Missed (would be)</th><th class="r">Every signal</th><th class="r">Taken / missed</th><th class="r">Running: your rules</th><th class="r">Running: every signal</th></tr></thead><tbody>
         ${R.daily.map(d => `<tr><td class="num">${esc(d.day)}</td><td class="r num"><b>${money(d.taken.net)}</b></td><td class="r num">${money(d.missed.net)}</td><td class="r num">${money(d.all.net)}</td>

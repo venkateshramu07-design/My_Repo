@@ -1,0 +1,316 @@
+"""Automatic suggestions for a Simulator run: which rule changes would have done better, and how sure we can be.
+
+Every signal of the run was already traded on its own (the "every signal" replay), each with the same entry and
+exit rules. A change to WHICH signals are taken (trade windows, how many open at once, stop after losses, trades a
+day, one side only) doesn't change how each trade ends, so it can be tested by picking again from those trades.
+Changes to how trades ENTER or EXIT (alerts in a row, stop-loss, timeout) need a full Simulator run and aren't tried.
+
+A change is only suggested when it would have made clearly more money; it is "strong" when it is also better in
+both halves of the period (so not one lucky week), else "possible"."""
+from collections import defaultdict
+from datetime import datetime, time, timedelta
+
+WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+
+def _t(s):
+    h, m = map(int, s.split(":"))
+    return time(h, m)
+
+
+def _shift(t, minutes):
+    d = datetime(2000, 1, 1, t.hour, t.minute) + timedelta(minutes=minutes)
+    return d.time()
+
+
+def rules_of(cfg, books):
+    """The selection rules of the run, as plain values the replay below understands."""
+    r = dict(total_open=getattr(cfg, "total_max_open", 0) or 0,
+             total_day=getattr(cfg, "total_max_per_day", 0) or 0,
+             stop=bool(getattr(cfg, "total_stop_after_loss", False)),
+             losses=getattr(cfg, "total_losses_allowed", 1) or 1,
+             initial=getattr(cfg, "total_initial_trades", 0) or 0,
+             sides={})
+    for name, b in books.items():
+        r["sides"][name] = dict(start=b.start or cfg.entry_start, end=b.end or cfg.entry_end, open=b.max_open,
+                                day=b.max_per_day, stop=bool(getattr(b, "stop_after_loss", False)),
+                                initial=getattr(b, "initial", 1), on=True)
+    return r
+
+
+def replay(opps, rules):
+    """Pick trades from every signal of the run the way the bot's rules would: [opportunity]."""
+    by_day = defaultdict(list)
+    for o in opps:
+        if o.get("net") is not None and o.get("entry_at") and o.get("exit_at"):
+            by_day[o["day"]].append(o)
+    picked = []
+    for day in sorted(by_day):
+        rows = sorted(by_day[day], key=lambda o: (o["entry_at"], o["book"] != "main", o.get("id", 0)))
+        open_, taken, lost = [], defaultdict(int), defaultdict(int)
+        for o in rows:
+            side = rules["sides"].get(o["book"])
+            if not side or not side["on"]:
+                continue
+            t = _t(o["entry_time"])
+            if not (side["start"] <= t < side["end"]):
+                continue
+            for x in [x for x in open_ if x["exit_at"] <= o["entry_at"]]:
+                open_.remove(x)
+                if (x.get("gross") if x.get("gross") is not None else x["net"]) <= 0:
+                    lost[x["book"]] += 1
+                    lost["all"] += 1
+            if any(x["symbol"] == o["symbol"] for x in open_):
+                continue
+            mine = [x for x in open_ if x["book"] == o["book"]]
+            if len(mine) >= side["open"] or taken[o["book"]] >= side["day"]:
+                continue
+            if side["stop"] and (lost[o["book"]] or (taken[o["book"]] >= side["initial"] and mine)):
+                continue
+            if rules["total_open"] and len(open_) >= rules["total_open"]:
+                continue
+            if rules["total_day"] and taken["all"] >= rules["total_day"]:
+                continue
+            if rules["stop"] and (lost["all"] >= rules["losses"]
+                                  or (rules["initial"] and taken["all"] >= rules["initial"] and open_)):
+                continue
+            open_.append(o)
+            picked.append(o)
+            taken[o["book"]] += 1
+            taken["all"] += 1
+    return picked
+
+
+def stats(rows, days):
+    """Totals of picked trades, with each half of the period on its own."""
+    net = sum(o["net"] for o in rows)
+    wins = sum(1 for o in rows if o["net"] > 0)
+    per_day = defaultdict(float)
+    for o in rows:
+        per_day[o["day"]] += o["net"]
+    mid = days[len(days) // 2] if days else ""
+    cum = peak = dd = 0.0
+    for d in days:
+        cum += per_day.get(d, 0.0)
+        peak = max(peak, cum)
+        dd = min(dd, cum - peak)
+    return dict(net=round(net), trades=len(rows), win_rate=round(wins / len(rows) * 100) if rows else None,
+                worst_day=round(min(per_day.values())) if per_day else 0, drawdown=round(dd),
+                first_half=round(sum(v for d, v in per_day.items() if d < mid)),
+                second_half=round(sum(v for d, v in per_day.items() if d >= mid)))
+
+
+def _hm(t):
+    return f"{t:%H:%M}"
+
+
+def _variants(rules):
+    """(title, what changes, settings to write, rules) for each change worth trying."""
+    import copy
+    out = []
+
+    def v(title, change, settings, fn):
+        r = copy.deepcopy(rules)
+        fn(r)
+        out.append((title, change, settings, r, fn))
+
+    sides = rules["sides"]
+    word = {"main": "short", "long": "long"}
+    for name, s in sides.items():
+        start_key, end_key = ("ENTRY_START", "ENTRY_END") if name == "main" else ("LONG_ENTRY_START", "LONG_ENTRY_END")
+        keep_long = {}
+        if name == "main" and "long" in sides:   # the long window follows ENTRY_* unless set: pin it
+            keep_long = {"LONG_ENTRY_START": _hm(sides["long"]["start"]), "LONG_ENTRY_END": _hm(sides["long"]["end"])}
+        for m in (-30, 30, -60, 60, 90):
+            end = _shift(s["end"], m)
+            if not (time(10, 0) < end <= time(15, 0)) or end <= s["start"]:
+                continue
+            v(f"{word[name].capitalize()} trades until {_hm(end)}",
+              f"{word[name]} window ends at {_hm(end)} instead of {_hm(s['end'])}",
+              {end_key: _hm(end), **keep_long},
+              lambda r, n=name, e=end: r["sides"][n].update(end=e))
+        for m in (-15, 15, -30, 30, 60):
+            st = _shift(s["start"], m)
+            if not (time(9, 15) <= st < s["end"]):
+                continue
+            v(f"{word[name].capitalize()} trades from {_hm(st)}",
+              f"{word[name]} window starts at {_hm(st)} instead of {_hm(s['start'])}",
+              {start_key: _hm(st), **keep_long},
+              lambda r, n=name, st=st: r["sides"][n].update(start=st))
+    if rules["total_open"]:
+        for n in (rules["total_open"] - 1, rules["total_open"] + 1, rules["total_open"] + 2):
+            if n >= 1:
+                v(f"Max {n} trades open at a time", f"{n} open at once (long + short) instead of {rules['total_open']}",
+                  {"TOTAL_MAX_OPEN": str(n)}, lambda r, n=n: r.update(total_open=n))
+    if rules["stop"]:
+        for n in (rules["losses"] - 1, rules["losses"] + 1, rules["losses"] + 2):
+            if n >= 1:
+                v(f"Stop after {n} losing trade{'s' if n > 1 else ''}",
+                  f"stop for the day after {n} loss{'es' if n > 1 else ''} instead of {rules['losses']}",
+                  {"TOTAL_LOSSES_ALLOWED": str(n)}, lambda r, n=n: r.update(losses=n))
+        v("Don't stop after losses", "keep trading after losing trades",
+          {"TOTAL_STOP_AFTER_LOSS": "false"}, lambda r: r.update(stop=False))
+    else:
+        for n in (1, 2):
+            v(f"Stop after {n} losing trade{'s' if n > 1 else ''}", f"stop for the day after {n} loss{'es' if n > 1 else ''}",
+              {"TOTAL_STOP_AFTER_LOSS": "true", "TOTAL_LOSSES_ALLOWED": str(n), "TOTAL_INITIAL_TRADES": "0"},
+              lambda r, n=n: r.update(stop=True, losses=n, initial=0))
+    for n in (2, 3, 4, 5):
+        if not rules["total_day"] or n < rules["total_day"]:
+            v(f"Max {n} trades a day", f"at most {n} trades a day (long + short)",
+              {"TOTAL_MAX_PER_DAY": str(n)}, lambda r, n=n: r.update(total_day=n))
+    if rules["total_day"]:
+        v("No daily trade count", "no limit on trades a day", {"TOTAL_MAX_PER_DAY": "0"}, lambda r: r.update(total_day=0))
+    if "long" in sides and "main" in sides:
+        v("Shorts only", "trade only the short scan", {"LONG_ENABLED": "false"},
+          lambda r: r["sides"]["long"].update(on=False))
+    return out
+
+
+def _bucket_table(rows, key, order=None):
+    g = defaultdict(list)
+    for o in rows:
+        k = key(o)
+        if k is not None:
+            g[k].append(o)
+    keys = order if order else sorted(g)
+    out = []
+    for k in keys:
+        v = g.get(k)
+        if not v:
+            continue
+        net = sum(o["net"] for o in v)
+        out.append(dict(label=k, count=len(v), win_rate=round(sum(o["net"] > 0 for o in v) / len(v) * 100),
+                        net=round(net), avg=round(net / len(v))))
+    return out
+
+
+def _held(o):
+    m = o.get("held_min") or 0
+    return "up to 30 min" if m <= 31 else "30 min – 1 hour" if m <= 61 else "1 – 2 hours" if m <= 121 else "over 2 hours"
+
+
+def _perspectives(taken, everything):
+    """Your trades (and every signal) broken down several ways, each with a plain-language note."""
+    def note(rows, what):
+        big = [r for r in rows if r["count"] >= 5]
+        if len(big) < 2:
+            return ""
+        best, worst = max(big, key=lambda r: r["avg"]), min(big, key=lambda r: r["avg"])
+        if best["avg"] - worst["avg"] < 100:
+            return f"No big difference by {what}."
+        return (f"Best: {best['label']} ({best['win_rate']}% won, ₹{best['avg']:+,} a trade). "
+                f"Worst: {worst['label']} ({worst['win_rate']}% won, ₹{worst['avg']:+,} a trade).")
+
+    seq, n = {}, defaultdict(int)
+    for o in sorted(taken, key=lambda o: (o["day"], o["entry_at"])):
+        n[o["day"]] += 1
+        seq[id(o)] = f"trade #{n[o['day']]}" if n[o["day"]] < 4 else "trade #4 or later"
+    side = lambda o: "short" if o["book"] == "main" else "long"
+    hour = lambda o: f"{o['entry_time'][:2]}:00 – {int(o['entry_time'][:2]) + 1:02d}:00"
+    day = lambda o: WEEKDAYS[datetime.strptime(o["day"], "%Y-%m-%d").weekday()]
+    out = []
+    for title, rows, key, order, what in (
+            ("Long vs short (your trades)", taken, side, ["short", "long"], "side"),
+            ("Time of entry (every signal)", everything, hour, None, "entry time"),
+            ("How long the trade lasted (your trades)", taken, _held,
+             ["up to 30 min", "30 min – 1 hour", "1 – 2 hours", "over 2 hours"], "how long a trade lasted"),
+            ("How the trade ended (your trades)", taken, lambda o: o.get("exit_reason") or "?", None, "exit"),
+            ("Day of the week (your trades)", taken, day, WEEKDAYS[:5], "weekday"),
+            ("Order in the day (your trades)", taken, lambda o: seq.get(id(o)), None, "order in the day")):
+        t = _bucket_table(rows, key, order)
+        if t:
+            n = note(t, what)
+            if what == "how long a trade lasted" and n:
+                n += (" You can't know this when you enter, but it shows where the money comes from: a few trades"
+                      " that run for hours. Exits that close trades early cut those winners.")
+            out.append(dict(title=title, rows=t, note=n))
+    return out
+
+
+def _risk(s, base):
+    """A warning when a change makes the bad stretches clearly worse, even if it makes more overall."""
+    worse = []
+    if s["drawdown"] < base["drawdown"] * 1.2 - 300:
+        worse.append(f"biggest fall from a high ₹{s['drawdown']:,} (now ₹{base['drawdown']:,})")
+    if s["worst_day"] < base["worst_day"] * 1.2 - 300:
+        worse.append(f"worst day ₹{s['worst_day']:,} (now ₹{base['worst_day']:,})")
+    return ("More risk: " + " and ".join(worse) + ".") if worse else ""
+
+
+def advise(cfg, books, opps):
+    """Suggestions and breakdowns for one Simulator result (see the module doc)."""
+    opps = [o for o in opps if o.get("net") is not None]
+    days = sorted({o["day"] for o in opps})
+    taken = [o for o in opps if o.get("taken")]
+    if len(days) < 5 or len(opps) < 20:
+        return dict(ready=False, why="Run at least 5 trading days to get suggestions (more is better: 2–3 months).",
+                    perspectives=_perspectives(taken, opps))
+    rules = rules_of(cfg, books)
+    base_rows = replay(opps, rules)
+    ids = lambda rows: {(o["day"], o.get("id"), o["symbol"]) for o in rows}
+    matched = len(ids(base_rows) & ids(taken))
+    base = stats(base_rows, days)
+    need = max(500, abs(base["net"]) * 0.05)
+    tried, good, keep, seen = [], [], defaultdict(list), set()
+    fns = {}
+    for title, change, settings, r, fn in _variants(rules):
+        fns[title] = fn
+        s = stats(replay(opps, r), days)
+        d = s["net"] - base["net"]
+        both = s["first_half"] >= base["first_half"] and s["second_half"] >= base["second_half"]
+        row = dict(title=title, change=change, settings=settings, delta=d, **s)
+        group = next(iter(settings))
+        same = (group, s["net"], s["trades"])
+        if same in seen:     # the same trades as a smaller change of this setting: keep only the smaller one
+            continue
+        seen.add(same)
+        tried.append(row)
+        if d >= need and s["trades"] >= 10:
+            row["confidence"] = "strong" if both else "possible"
+            row["risk"] = _risk(s, base)
+            good.append(row)
+        else:
+            keep[group].append(d)
+    good.sort(key=lambda x: (x["confidence"] != "strong", -x["delta"]))
+    # the best two strong changes of different kinds, together
+    strong = []
+    for g in good:
+        if g["confidence"] == "strong" and all(not (set(g["settings"]) & set(x["settings"])) for x in strong):
+            strong.append(g)
+    if len(strong) >= 2:
+        import copy
+        r = copy.deepcopy(rules)
+        fns[strong[0]["title"]](r)
+        fns[strong[1]["title"]](r)
+        s = stats(replay(opps, r), days)
+        d = s["net"] - base["net"]
+        if d > max(strong[0]["delta"], strong[1]["delta"]):
+            both = s["first_half"] >= base["first_half"] and s["second_half"] >= base["second_half"]
+            s["risk"] = _risk(s, base)
+            good.insert(0, dict(title=f"{strong[0]['title']} + {strong[1]['title'].lower()}",
+                                change=f"{strong[0]['change']}, and {strong[1]['change']}",
+                                settings={**strong[0]["settings"], **strong[1]["settings"]}, delta=d,
+                                confidence="strong" if both else "possible", combined=True, **s))
+    fine = []
+    names = {"ENTRY_END": "Short window end", "ENTRY_START": "Short window start", "LONG_ENTRY_END": "Long window end",
+             "LONG_ENTRY_START": "Long window start", "TOTAL_MAX_OPEN": "Trades open at a time",
+             "TOTAL_LOSSES_ALLOWED": "Stop after losses", "TOTAL_STOP_AFTER_LOSS": "Stop after losses",
+             "TOTAL_MAX_PER_DAY": "Trades a day", "LONG_ENABLED": "Trading both sides"}
+    suggested = {names.get(k, k) for g in good for k in g["settings"]}
+    for group, deltas in keep.items():
+        if names.get(group, group) not in suggested and deltas and max(deltas) < need:
+            fine.append(names.get(group, group))
+    caveats = []
+    if len(taken) < 60 or len(days) < 30:
+        caveats.append(f"Only {len(taken)} trades on {len(days)} days: differences of a few thousand rupees can be luck."
+                       " Run 2–3 months for firmer answers.")
+    if matched < 0.9 * max(1, len(taken)):
+        caveats.append(f"The re-check matched {matched} of your {len(taken)} trades, so treat the numbers as rough.")
+    caveats.append("Chartink's backtest file can differ from the alerts sent live, so live results will differ too.")
+    mid = days[len(days) // 2]
+    halves = [f"{days[0]} to {days[len(days) // 2 - 1]}", f"{mid} to {days[-1]}"]
+    return dict(ready=True, days=len(days), signals=len(opps), halves=halves,
+                margin_per_trade=getattr(cfg, "margin_per_trade", 0), matched=matched, taken=len(taken), base=base,
+                need=round(need), suggestions=good[:6], fine=sorted(set(fine)), tried=len(tried),
+                perspectives=_perspectives(taken, opps), caveats=caveats)

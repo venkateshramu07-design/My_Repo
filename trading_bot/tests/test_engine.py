@@ -1567,3 +1567,23 @@ def test_stop_after_two_losses_with_three_open(monkeypatch):
     b.at("10:30"); assert "entered SELL S5" in b.alert("S2,S3,S5")
     shut("S2", 1010)                                   # 2nd loss: stop
     b.at("10:45"); assert "2 trades lost today" in b.alert("S3,S5,S6")
+
+
+def test_advisor_suggests_a_change_that_would_have_made_more():
+    import advisor
+    from engine import Book
+    opps = []
+    for i in range(30):   # every day: a short at 10:30 that wins, and one at 12:30 (outside 10-12) that wins more
+        day = f"2026-11-{(i % 28) + 1:02d}" if i < 28 else f"2026-10-{i:02d}"
+        for n, (hhmm, out, net) in enumerate((("10:30", "11:30", 100), ("12:30", "13:30", 900))):
+            opps.append(dict(day=day, id=n + 1, book="main", symbol=f"S{n}", entry_time=hhmm,
+                             entry_at=f"{day}T{hhmm}:09+05:30", exit_at=f"{day}T{out}:00+05:30",
+                             net=net, gross=net + 90, held_min=60, exit_reason="signal no longer true",
+                             taken=hhmm == "10:30"))
+    cfg = make_cfg(entry_start=t("10:00"), entry_end=t("12:00"), total_max_open=2, margin_per_trade=25000)
+    a = advisor.advise(cfg, {"main": Book("main", "SELL", 6, 6, 2, start=t("10:00"), end=t("12:00"))}, opps)
+    assert a["ready"] and a["base"]["net"] == 3000 and a["matched"] == 30
+    top = a["suggestions"][0]
+    assert top["settings"] == {"ENTRY_END": "13:00"} and top["confidence"] == "strong" and top["delta"] == 27000
+    assert any(p["title"].startswith("Time of entry") for p in a["perspectives"])
+    assert advisor.advise(cfg, {}, opps[:4])["ready"] is False
