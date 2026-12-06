@@ -1,4 +1,5 @@
 """Numbers for the dashboard: live P&L after charges, price history, session timing, performance stats."""
+from config import NO_LIMIT
 import json
 import threading
 import time as _time
@@ -410,9 +411,9 @@ def build(engine, store, cfg):
     capacity = sum(b.max_open for b in engine.books.values())
     if getattr(cfg, "total_max_open", 0):
         capacity = min(capacity, cfg.total_max_open)
-    capacity *= cfg.margin_per_trade
+    capacity = None if capacity >= NO_LIMIT else capacity * cfg.margin_per_trade   # None: no limit on open trades
     if cfg.dry_run and getattr(cfg, "paper_capital", 0):   # the paper account only holds PAPER_CAPITAL
-        capacity = min(capacity, cfg.paper_capital)
+        capacity = min(capacity or cfg.paper_capital, cfg.paper_capital)
     sources = {r["price_source"] for r in open_rows}
     feed = ("groww" if "live" in sources else "chartink" if sources - {""} else
             "groww-ready" if _groww(engine) is not None else "none")
@@ -494,8 +495,10 @@ def report_text(engine, store, cfg, day=None):
     net = sum(r["net"] for r in done)
     wins = sum(1 for r in done if r["net"] > 0)
     cap = lambda v, total: min(v, total) if total else v   # the long + short limit caps each side
-    books = ", ".join(f"{'long' if n == 'long' else 'short'}: max {cap(b.max_open, getattr(cfg, 'total_max_open', 0))} open"
-                      f" / {cap(b.max_per_day, getattr(cfg, 'total_max_per_day', 0))} a day"
+    o = lambda v: "no limit open" if v >= NO_LIMIT else f"max {v} open"
+    a = lambda v: "no daily limit" if v >= NO_LIMIT else f"{v} a day"
+    books = ", ".join(f"{'long' if n == 'long' else 'short'}: {o(cap(b.max_open, getattr(cfg, 'total_max_open', 0)))}"
+                      f" / {a(cap(b.max_per_day, getattr(cfg, 'total_max_per_day', 0)))}"
                       + (f" / {b.confirm} alerts in a row" if b.confirm > 1 else "")
                       + (f" / only {b.start:%H:%M}-{b.end:%H:%M}" if b.start and b.end and (b.start, b.end) != (cfg.entry_start, cfg.entry_end) else "")
                       + (" / picks biggest volume surge" if n == "long" and getattr(cfg, "long_pick_by_volume", False) else "")

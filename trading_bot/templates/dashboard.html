@@ -394,6 +394,9 @@
   // a side's limit as it really works: the long + short limit caps it when smaller
   const capOpen = (r, b) => r.total_max_open ? Math.min(b.max_open, r.total_max_open) : b.max_open;
   const capDay = (r, b) => r.total_max_per_day ? Math.min(b.max_per_day, r.total_max_per_day) : b.max_per_day;
+  const NO_LIMIT = 999;   // a limit this high means "no limit"
+  const openTxt = (v) => v >= NO_LIMIT ? "no limit on open trades" : `max ${v} open`;
+  const dayTxt = (v) => v >= NO_LIMIT ? "no daily trade limit" : `${v} a day`;
 
 (() => {
   "use strict";
@@ -504,14 +507,15 @@
     const hit = t.wins + t.losses;
     $("vHit").innerHTML = hit ? `${Math.round(t.wins / hit * 100)}<span class="muted" style="font-size:14px">%</span> <span class="dim" style="font-size:13px">${t.wins}W ${t.losses}L</span>` : `<span class="muted">–</span>`;
     $("mHit").innerHTML = hit ? `<i style="width:${t.wins / hit * 100}%;background:var(--up)"></i>${t.losses ? '<i style="flex:1;background:var(--down)"></i>' : ""}` : "";
-    const cap = t.capacity || 1;
-    $("vExp").innerHTML = `${inr(t.margin_in_use)}<span class="muted" style="font-size:13px"> / ${inr(cap)}</span>`;
+    const cap = t.capacity || Math.max(t.margin_in_use, 1);
+    $("vExp").innerHTML = `${inr(t.margin_in_use)}<span class="muted" style="font-size:13px"> / ${t.capacity ? inr(cap) : "no limit"}</span>`;
     $("mExp").innerHTML = d.open_trades.map(r => `<i title="${esc(r.symbol)}" style="width:${r.margin / d.leverage / cap * 100}%;background:var(--${r.side === "SELL" ? "short" : "long"})"></i>`).join("");
-    $("sExp").textContent = `${Math.round(t.margin_in_use / cap * 100)}% of capacity · ${d.margin_from_groww ? "Groww's leverage per stock" : d.leverage + "× leverage"}`;
+    $("sExp").textContent = `${t.capacity ? Math.round(t.margin_in_use / cap * 100) + "% of capacity" : d.open_trades.length + " open"} · ${d.margin_from_groww ? "Groww's leverage per stock" : d.leverage + "× leverage"}`;
     const maxDay = Math.min(Object.values(d.rules.books).reduce((a, b) => a + b.max_per_day, 0), d.rules.total_max_per_day || Infinity) || 1;
-    $("vUsed").innerHTML = `${t.entered}<span class="muted" style="font-size:13px"> / ${maxDay}</span>`;
-    $("mUsed").innerHTML = `<i style="width:${Math.min(100, t.entered / maxDay * 100)}%;background:var(--accent)"></i>`;
-    $("sUsed").textContent = Object.entries(d.rules.books).map(([n, b]) => `${n === "long" ? "Long" : "Short"} ${d.open_trades.filter(r => r.book === n).length}/${capOpen(d.rules, b)} open`).join(" · ") + (d.rules.total_max_open ? ` · together ${d.open_trades.length}/${d.rules.total_max_open}` : "");
+    const noDay = maxDay >= NO_LIMIT;
+    $("vUsed").innerHTML = `${t.entered}<span class="muted" style="font-size:13px"> / ${noDay ? "no limit" : maxDay}</span>`;
+    $("mUsed").innerHTML = noDay ? "" : `<i style="width:${Math.min(100, t.entered / maxDay * 100)}%;background:var(--accent)"></i>`;
+    $("sUsed").textContent = Object.entries(d.rules.books).map(([n, b]) => { const c = capOpen(d.rules, b); return `${n === "long" ? "Long" : "Short"} ${d.open_trades.filter(r => r.book === n).length}${c >= NO_LIMIT ? "" : "/" + c} open`; }).join(" · ") + (d.rules.total_max_open ? ` · together ${d.open_trades.length}/${d.rules.total_max_open}` : "");
 
     renderPositions(); renderBlotter(); renderAlerts(); renderGroww(); renderRules();
     drawEquity(); if ($("pane-perf").classList.contains("on")) drawPerf();
@@ -622,7 +626,7 @@
     const r = D.rules;
     $("rules").innerHTML = `<dt>Mode</dt><dd>${D.dry_run ? "Paper: no real orders" : "Live: real orders on Groww"}</dd>
       <dt>Entry window</dt><dd>${esc(r.window)}${r.fresh_only ? " · fresh signals only" : ""}</dd>` +
-      Object.entries(r.books).map(([n, b]) => `<dt>${n === "long" ? "Long side" : "Short side"}</dt><dd>${b.side === "SELL" ? "Short sell" : "Buy"}${b.window && b.window !== r.window ? ` · only ${esc(b.window)}` : ""} · max ${capOpen(r, b)} open · ${b.stop_after_loss ? `first ${b.initial} freely, then one more at a time until a ${b.side === "SELL" ? "short" : "long"} loses (max ${capDay(r, b)} a day)` : `${capDay(r, b)} a day`}${b.second_only_after_win ? " · next one only after a profitable trade" : ""} · ${b.confirm > 1 ? `enters after ${b.confirm} alerts in a row (${(b.confirm - 1) * (r.alert_interval || 15)} min)` : "enters on the first fresh alert"} · ${b.pick === "volume" ? "several ready at once: picks the biggest volume surge" : "several at once: takes them in Chartink's order"}</dd>`).join("") +
+      Object.entries(r.books).map(([n, b]) => `<dt>${n === "long" ? "Long side" : "Short side"}</dt><dd>${b.side === "SELL" ? "Short sell" : "Buy"}${b.window && b.window !== r.window ? ` · only ${esc(b.window)}` : ""} · ${openTxt(capOpen(r, b))} · ${b.stop_after_loss ? `first ${b.initial} freely, then one more at a time until a ${b.side === "SELL" ? "short" : "long"} loses (${dayTxt(capDay(r, b))})` : dayTxt(capDay(r, b))}${b.second_only_after_win ? " · next one only after a profitable trade" : ""} · ${b.confirm > 1 ? `enters after ${b.confirm} alerts in a row (${(b.confirm - 1) * (r.alert_interval || 15)} min)` : "enters on the first fresh alert"} · ${b.pick === "volume" ? "several ready at once: picks the biggest volume surge" : "several at once: takes them in Chartink's order"}</dd>`).join("") +
       (r.total_max_open || r.total_max_per_day || r.total_stop_after_loss ? `<dt>Long + short together</dt><dd>${[r.total_max_open ? `max ${r.total_max_open} open at a time` : "", r.total_max_per_day ? `max ${r.total_max_per_day} trades a day` : "", r.total_stop_after_loss ? (r.total_initial ? `first ${r.total_initial} trades freely, then one at a time, each only after the open one closes in profit; ` : "") + ((r.total_losses_allowed || 1) > 1 ? `no more trades once ${r.total_losses_allowed} trades have closed at a loss` : "no more trades once any trade closes at a loss") : ""].filter(Boolean).join(" · ")}</dd>` : "") +
       `<dt>Exit</dt><dd>When Chartink stops sending the stock · ${r.timeout_min ? r.timeout_min + "-min signal timeout" : "no signal timeout"} · ${r.stop_loss_pct}% stop-loss · all closed at ${esc(r.square_off)}</dd>
       <dt>Daily loss limit</dt><dd>${D.loss_limit && D.loss_limit.limit ? `Stop for the day at −${inr(D.loss_limit.limit)} (booked + open, after charges): close everything, no new trades` : "Off"}</dd>

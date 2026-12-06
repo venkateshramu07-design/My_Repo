@@ -1664,3 +1664,15 @@ def test_simulator_taken_trade_counts_as_your_rules_closed_it(monkeypatch):
                             sd.HistoryPrices(Moves(), day.isoformat(), clock), clock, day)[0]
     assert next(x for x in shadow if x["symbol"] == "WINNER")["net"] > w["net"] + 1000   # it would have run on
     assert r["taken"]["net"] == round(sum(x["net"] for x in r["current"]["trades_list"]), 2)
+
+
+def test_trade_limits_of_zero_mean_no_limit(monkeypatch):
+    import config
+    for k in ("MAX_OPEN_TRADES", "MAX_TRADES_PER_DAY", "LONG_MAX_OPEN", "LONG_MAX_PER_DAY"):
+        monkeypatch.setenv(k, "0")
+    monkeypatch.setenv("WEBHOOK_SECRET", SECRET)
+    cfg = config.Config.from_env()
+    assert cfg.max_open_trades == cfg.max_trades_per_day == cfg.long_max_open == cfg.long_max_per_day == config.NO_LIMIT
+    b = Bot(monkeypatch, max_open_trades=config.NO_LIMIT, max_trades_per_day=config.NO_LIMIT)
+    r = b.alert("AAA,BBB,CCC,DDD,EEE,FFF,GGG", "100,100,100,100,100,100,100")
+    assert r.count("entered SELL") == 7

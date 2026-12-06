@@ -26,6 +26,14 @@ def _timeout():
     return float(raw)
 
 
+NO_LIMIT = 999   # a trade limit set to 0 means no limit
+
+
+def _limit(name, default):
+    v = int(os.getenv(name, default) or 0)
+    return NO_LIMIT if v <= 0 else v
+
+
 def _time(name, default):
     h, m = os.getenv(name, default).strip().split(":")
     return time(int(h), int(m))
@@ -110,8 +118,8 @@ class Config:
             entry_end=_time("ENTRY_END", "11:30"),
             square_off_time=_time("SQUARE_OFF_TIME", "15:15"),
             signal_timeout_minutes=_timeout(),
-            max_trades_per_day=int(os.getenv("MAX_TRADES_PER_DAY", "4")),
-            max_open_trades=int(os.getenv("MAX_OPEN_TRADES", "2")),
+            max_trades_per_day=_limit("MAX_TRADES_PER_DAY", "4"),
+            max_open_trades=_limit("MAX_OPEN_TRADES", "2"),
             stop_loss_pct=float(os.getenv("STOP_LOSS_PCT", "2")),
             fresh_signal_only=_bool("FRESH_SIGNAL_ONLY", True),
             max_prior_move_pct=float(os.getenv("MAX_PRIOR_MOVE_PCT", "0")),
@@ -120,8 +128,8 @@ class Config:
             db_path=db,
             long_enabled=_bool("LONG_ENABLED", False),
             long_confirm_alerts=int(os.getenv("LONG_CONFIRM_ALERTS", "3")),
-            long_max_open=int(os.getenv("LONG_MAX_OPEN", "1")),
-            long_max_per_day=int(os.getenv("LONG_MAX_PER_DAY", "1")),
+            long_max_open=_limit("LONG_MAX_OPEN", "1"),
+            long_max_per_day=_limit("LONG_MAX_PER_DAY", "1"),
             long_second_only_after_win=_bool("LONG_SECOND_ONLY_AFTER_WIN", True),
         )
         # how often Chartink sends alerts; the signal timeout defaults to one interval + 1 minute
