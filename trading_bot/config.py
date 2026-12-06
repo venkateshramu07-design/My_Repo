@@ -87,6 +87,7 @@ class Config:
     # one more at a time (only when nothing is open, and the last one closed in profit), none once any trade lost
     total_stop_after_loss: bool = False
     total_initial_trades: int = 2
+    total_losses_allowed: int = 1   # with TOTAL_STOP_AFTER_LOSS: stop once this many trades closed at a loss today
     confirm_alerts: int = 1       # short side: enter after the stock is in this many alerts in a row
 
     @classmethod
@@ -141,6 +142,7 @@ class Config:
         cfg.total_stop_after_loss = _bool("TOTAL_STOP_AFTER_LOSS", False)
         cfg.total_initial_trades = int(os.getenv("TOTAL_INITIAL_TRADES", "2").strip() or 2)   # 0 = never one at a time
         cfg.confirm_alerts = int(os.getenv("CONFIRM_ALERTS", "1") or 1)
+        cfg.total_losses_allowed = int(os.getenv("TOTAL_LOSSES_ALLOWED", "1").strip() or 1)
         cfg.long_entry_start = _time("LONG_ENTRY_START", "00:00") if os.getenv("LONG_ENTRY_START", "").strip() else None
         cfg.long_entry_end = _time("LONG_ENTRY_END", "00:00") if os.getenv("LONG_ENTRY_END", "").strip() else None
         cfg.decision_start = _time("DECISION_START", "00:00") if os.getenv("DECISION_START", "").strip() else None
@@ -179,6 +181,8 @@ class Config:
             raise ValueError("MIN_QUALITY_SCORE and MIN_QUALITY_SCORE_LONG must be between 0 and 6")
         if self.initial_trades < 1 or self.long_initial_trades < 1:
             raise ValueError("INITIAL_TRADES and LONG_INITIAL_TRADES must be at least 1")
+        if self.total_losses_allowed < 1:
+            raise ValueError("TOTAL_LOSSES_ALLOWED must be at least 1")
         if self.confirm_alerts < 1:
             raise ValueError("CONFIRM_ALERTS must be at least 1")
         if self.total_initial_trades < 0:

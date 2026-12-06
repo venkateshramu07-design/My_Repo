@@ -1553,3 +1553,17 @@ def test_two_at_a_time_until_a_loss(monkeypatch):
     assert "entered BUY L2" in _long_alert(b, "13:00", "L2")         # longs go on until 14:00
     shut("L2", 90)                                     # a loss: nothing more today
     assert "lost today" in _long_alert(b, "13:15", "L3")
+
+
+def test_stop_after_two_losses_with_three_open(monkeypatch):
+    b = Bot(monkeypatch, entry_start=t("10:00"), entry_end=t("12:00"), max_open_trades=6, max_trades_per_day=6,
+            fresh_signal_only=False, total_max_open=3, total_stop_after_loss=True, total_initial_trades=0,
+            total_losses_allowed=2, quality_scores=False, max_prior_move_pct=0, daily_loss_limit=0)
+    e = b.app.engine
+    shut = lambda sym, px: e.exit(next(x for x in e.store.active_trades() if x["symbol"] == sym), "test", {sym: px})
+    b.at("10:15"); r = b.alert("S1,S2,S3,S4")
+    assert r.count("entered") == 3 and "skipped S4: max 3 open trades reached, long + short" in r
+    shut("S1", 1010)                                   # 1st loss: still trading
+    b.at("10:30"); assert "entered SELL S5" in b.alert("S2,S3,S5")
+    shut("S2", 1010)                                   # 2nd loss: stop
+    b.at("10:45"); assert "2 trades lost today" in b.alert("S3,S5,S6")

@@ -448,6 +448,7 @@ def build(engine, store, cfg):
             total_max_open=getattr(cfg, "total_max_open", 0), total_max_per_day=getattr(cfg, "total_max_per_day", 0),
             total_stop_after_loss=getattr(cfg, "total_stop_after_loss", False),
             total_initial=getattr(cfg, "total_initial_trades", 2),
+            total_losses_allowed=getattr(cfg, "total_losses_allowed", 1),
             books={n: dict(side=b.side, max_open=b.max_open, max_per_day=b.max_per_day, confirm=b.confirm,
                            second_only_after_win=b.second_only_after_win,
                            stop_after_loss=getattr(b, "stop_after_loss", False), initial=getattr(b, "initial", 1),
@@ -502,7 +503,8 @@ def report_text(engine, store, cfg, day=None):
             f"max {cfg.total_max_open} open" if cfg.total_max_open else "",
             f"{cfg.total_max_per_day} a day" if cfg.total_max_per_day else "",
             ((f"first {cfg.total_initial_trades} freely, then one at a time until a loss" if cfg.total_initial_trades
-              else "no new trades after a loss") if cfg.total_stop_after_loss else "")) if x)
+              else ("no new trades after a loss" if cfg.total_losses_allowed == 1
+                    else f"no new trades after {cfg.total_losses_allowed} losses")) if cfg.total_stop_after_loss else "")) if x)
     out = [f"TRADE BOT DAY REPORT {day} ({'PAPER' if cfg.dry_run else 'LIVE'}) - made {now:%H:%M} IST",
            f"Rules: window {cfg.entry_start:%H:%M}-{cfg.entry_end:%H:%M}, fresh only={cfg.fresh_signal_only}, {books}, "
            f"SL {cfg.stop_loss_pct:g}%, timeout {f"{cfg.signal_timeout_minutes:g} min" if cfg.signal_timeout_minutes else "off"}, square-off {cfg.square_off_time:%H:%M}, "

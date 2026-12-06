@@ -329,8 +329,11 @@ class Engine:
             return f"already took {total} trade(s) today, long + short"
         if getattr(self.cfg, "total_stop_after_loss", False):
             closed = [t for t in self.store.trades_on(day) if t["status"] == "CLOSED"]
-            if any(not self._won(t) for t in closed):
-                return "a trade lost today: no more trades (long + short)"
+            allowed = getattr(self.cfg, "total_losses_allowed", 1) or 1
+            lost = sum(1 for t in closed if not self._won(t))
+            if lost >= allowed:
+                return ("a trade lost today: no more trades (long + short)" if allowed == 1
+                        else f"{lost} trades lost today: no more trades (long + short)")
             first = self.cfg.total_initial_trades
             if first and self.store.count_trades(day) >= first and self.store.active_trades():
                 return f"first {first} trades taken: the next one waits until the open trade closes in profit (long + short)"

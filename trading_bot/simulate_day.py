@@ -313,6 +313,7 @@ REASONS = [  # (text in the bot's decision, reason shown to you) — checked in 
     ("daily loss limit", "Daily loss limit hit"),
     ("did not close in profit", "2nd trade only after a profit"),
     ("trade lost today", "Stopped after a losing trade"),
+    ("trades lost today", "Stopped after losing trades"),
     ("waits until the open", "Waiting for the open trade to close in profit"),
     ("already took", "Daily trade limit used"),
     ("already open", "A trade was already open"),
