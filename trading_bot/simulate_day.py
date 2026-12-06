@@ -377,7 +377,7 @@ def _sum(rows):
                 win_rate=round(wins / len(done) * 100) if done else None)
 
 
-def simulate(base, alerts, client, day, start=None, stop=None, progress=None):
+def simulate(base, alerts, client, day, start=None, stop=None, progress=None, tests=None):
     """Your rules vs every signal of the day: which signals you took, which you missed and why, and what the
     missed ones would have made. Returns a dict for the dashboard."""
     quiet = dict(dry_run=True, trading_enabled=True, telegram_bot_token="", telegram_chat_id="", db_path=":memory:",
@@ -400,6 +400,17 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None):
     if progress:
         progress("Replaying every signal of the day…")
     all_rows, _ = run_variant(shadow, alerts, prices, clock, day)
+    # other entry / exit rules, each a full replay of the day with the prices already loaded
+    def day_total(rows):
+        done = [r for r in rows if r["net"] is not None]
+        return dict(net=round(sum(r["net"] for r in done), 2), count=len(done), wins=sum(1 for r in done if r["net"] > 0))
+    tested = {}
+    if tests:
+        tested["base"] = day_total(a["trades_list"])
+        for n, t in enumerate(tests, 1):
+            if progress:
+                progress(f"Testing other entry/exit rules ({n} of {len(tests)})…")
+            tested[t["key"]] = day_total(run_variant(dataclasses.replace(current, **t["over"]), alerts, prices, clock, day)[0])
     taken = {(r["book"], r["symbol"], r["entry_at"]) for r in a["trades_list"]}
     decision_at = {(d["book"], d["at"]): d["result"] for d in a["decisions"]}
     opps = []
@@ -432,7 +443,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None):
         curves=dict(taken=a["curve"], missed=_curve(missed), all=_curve(opps)),
         margin_per_trade=base.margin_per_trade,
         price_data={k: sum(1 for v in prices.used.values() if v == k) for k in (1, 5, 15, 0)},
-        price_method=dict(prices.method), price_notes=list(prices.notes),
+        price_method=dict(prices.method), price_notes=list(prices.notes), tests=tested,
     )
 
 
@@ -458,7 +469,7 @@ def _add(a, b):
     return out
 
 
-def simulate_range(base, alerts_by_day, client, progress=None):
+def simulate_range(base, alerts_by_day, client, progress=None, tests=None):
     """simulate() for each day with logged alerts, plus totals across the days. alerts_by_day: {date: [alerts]}."""
     days = sorted(alerts_by_day)
     per = []
@@ -466,7 +477,7 @@ def simulate_range(base, alerts_by_day, client, progress=None):
         if _stop.is_set():
             raise Stopped()
         say = (lambda msg, n=n, d=d: progress(f"Day {n} of {len(days)} ({d:%d %b}): {msg}")) if progress else None
-        per.append(simulate(base, alerts_by_day[d], client, d, progress=say))
+        per.append(simulate(base, alerts_by_day[d], client, d, progress=say, tests=tests))
         if len(days) > 1:
             drop_day(d.isoformat())     # keep memory flat on long runs
     zero = dict(count=0, wins=0, losses=0, net=0.0, win_rate=None)
@@ -498,6 +509,8 @@ def simulate_range(base, alerts_by_day, client, progress=None):
         price_data={k: sum(r.get("price_data", {}).get(k, 0) for r in per) for k in (1, 5, 15, 0)},
         price_method={k: sum(r.get("price_method", {}).get(k, 0) for r in per) for k in ("new", "old")},
         price_notes=[f"{r['day']}: {n}" for r in per for n in r.get("price_notes", [])][:12],
+        tests={k: {r["day"]: r["tests"][k] for r in per if k in r.get("tests", {})}
+               for k in {k for r in per for k in r.get("tests", {})}},
     )
 
 
@@ -632,7 +645,12 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
     def work():
         try:
             _stop.clear()
-            res = simulate_range(cfg, by_day, g.client(), progress=lambda msg: _job.update(progress=msg))
+            import advisor
+            try:
+                tests = advisor.entry_exit_variants(cfg, engine.books) if len(by_day) >= 5 else None
+            except Exception:
+                tests = None
+            res = simulate_range(cfg, by_day, g.client(), progress=lambda msg: _job.update(progress=msg), tests=tests)
             res["source"] = (f"Chartink export (uploaded), {candle}-min candles: an alert every candle the stock is in the file"
                              + (f", so alerts {candle} min apart and the no-alert timeout {cfg.signal_timeout_minutes:g} min"
                                 if candle != engine.cfg.alert_interval_minutes else "")
@@ -640,7 +658,7 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
             res["candle_minutes"] = candle or engine.cfg.alert_interval_minutes
             try:
                 import advisor
-                res["advice"] = advisor.advise(cfg, engine.books, res["opportunities"])
+                res["advice"] = advisor.advise(cfg, engine.books, res["opportunities"], res.get("tests"))
             except Exception as e:   # suggestions are extra: never lose the run over them
                 res["advice"] = dict(ready=False, why=f"Suggestions failed: {type(e).__name__}: {str(e)[:200]}")
             res["code_version"] = code_version()

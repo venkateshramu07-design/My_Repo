@@ -167,6 +167,60 @@ def _variants(rules):
     return out
 
 
+def entry_exit_variants(cfg, books):
+    """Changes to how trades enter and exit. These change how each trade ends, so each needs a full replay of the
+    day (the Simulator runs them with the prices it already loaded): [dict(key, title, change, settings, over)]."""
+    out = []
+
+    def v(key, title, change, settings, **over):
+        out.append(dict(key=key, title=title, change=change, settings=settings, over=over))
+
+    word = {"main": "short", "long": "long"}
+    for name, b in books.items():
+        field, env = ("confirm_alerts", "CONFIRM_ALERTS") if name == "main" else ("long_confirm_alerts", "LONG_CONFIRM_ALERTS")
+        for n in (1, 2, 3):
+            if n != b.confirm:
+                v(f"{field}={n}", f"{word[name].capitalize()}: enter after {n} alert{'s' if n > 1 else ''} in a row",
+                  f"{word[name]}s enter after {n} alert{'s' if n > 1 else ''} in a row instead of {b.confirm}",
+                  {env: str(n)}, **{field: n})
+    sl = cfg.stop_loss_pct
+    for p in (1, 1.5, 2, 2.5, 3):
+        if p != sl:
+            v(f"sl={p}", f"Stop-loss {p:g}%", f"stop-loss at {p:g}% instead of {sl:g}%", {"STOP_LOSS_PCT": f"{p:g}"},
+              stop_loss_pct=p)
+    every = cfg.alert_interval_minutes
+    timeout = cfg.signal_timeout_minutes
+    for t, title, change in ((every * 2 + 1, f"Wait {every * 2 + 1:g} min for a missing alert",
+                              f"close a trade after {every * 2 + 1:g} min without an alert instead of {timeout:g}"),
+                             (0, "No 'missing alert' timeout",
+                              "don't close a trade just because no alert came (it still closes when an alert leaves the stock out)")):
+        if t != timeout:
+            v(f"timeout={t:g}", title, change, {"SIGNAL_TIMEOUT_MINUTES": f"{t:g}" if t else "off"}, signal_timeout_minutes=t)
+    v(f"fresh={not cfg.fresh_signal_only}",
+      "Also enter stocks already in the earlier alert" if cfg.fresh_signal_only else "Only fresh signals",
+      "enter a stock even if it was already in the alert before" if cfg.fresh_signal_only
+      else "enter only stocks that weren't in the alert before",
+      {"FRESH_SIGNAL_ONLY": "false" if cfg.fresh_signal_only else "true"}, fresh_signal_only=not cfg.fresh_signal_only)
+    for t in (time(14, 30), time(15, 0)):
+        if t < cfg.square_off_time:
+            v(f"squareoff={t:%H:%M}", f"Close everything at {t:%H:%M}",
+              f"close all trades at {t:%H:%M} instead of {cfg.square_off_time:%H:%M}", {"SQUARE_OFF_TIME": f"{t:%H:%M}"},
+              square_off_time=t)
+    return out
+
+
+def _test_stats(per_day, days):
+    """stats() from a full replay's per-day totals: {day: dict(net, count, wins)}."""
+    rows = []
+    for d, x in per_day.items():
+        rows += [dict(day=d, net=x["net"] / x["count"]) for _ in range(x["count"])] if x["count"] else []
+    s = stats(rows, days)
+    s["trades"] = sum(x["count"] for x in per_day.values())
+    wins = sum(x["wins"] for x in per_day.values())
+    s["win_rate"] = round(wins / s["trades"] * 100) if s["trades"] else None
+    return s
+
+
 def _bucket_table(rows, key, order=None):
     g = defaultdict(list)
     for o in rows:
@@ -238,8 +292,9 @@ def _risk(s, base):
     return ("More risk: " + " and ".join(worse) + ".") if worse else ""
 
 
-def advise(cfg, books, opps):
-    """Suggestions and breakdowns for one Simulator result (see the module doc)."""
+def advise(cfg, books, opps, tests=None):
+    """Suggestions and breakdowns for one Simulator result (see the module doc). tests: the Simulator's full
+    replays of entry_exit_variants(), {key: {day: dict(net, count, wins)}} with "base" for your rules."""
     opps = [o for o in opps if o.get("net") is not None]
     days = sorted({o["day"] for o in opps})
     taken = [o for o in opps if o.get("taken")]
@@ -272,11 +327,28 @@ def advise(cfg, books, opps):
             good.append(row)
         else:
             keep[group].append(d)
+    exit_tests = []
+    if tests and tests.get("base"):
+        tb = _test_stats(tests["base"], days)
+        need2 = max(500, abs(tb["net"]) * 0.05)
+        for v in entry_exit_variants(cfg, books):
+            if v["key"] not in tests:
+                continue
+            st = _test_stats(tests[v["key"]], days)
+            d = st["net"] - tb["net"]
+            row = dict(title=v["title"], change=v["change"], settings=v["settings"], delta=d, full=True, **st)
+            exit_tests.append(row)
+            if d >= need2 and st["trades"] >= 10:
+                both = st["first_half"] >= tb["first_half"] and st["second_half"] >= tb["second_half"]
+                good.append(dict(row, confidence="strong" if both else "possible", risk=_risk(st, tb), base=tb))
+            else:
+                keep[next(iter(v["settings"]))].append(d)
+        exit_tests.sort(key=lambda x: -x["delta"])
     good.sort(key=lambda x: (x["confidence"] != "strong", -x["delta"]))
     # the best two strong changes of different kinds, together
     strong = []
     for g in good:
-        if g["confidence"] == "strong" and all(not (set(g["settings"]) & set(x["settings"])) for x in strong):
+        if g["confidence"] == "strong" and not g.get("full") and all(not (set(g["settings"]) & set(x["settings"])) for x in strong):
             strong.append(g)
     if len(strong) >= 2:
         import copy
@@ -292,11 +364,21 @@ def advise(cfg, books, opps):
                                 change=f"{strong[0]['change']}, and {strong[1]['change']}",
                                 settings={**strong[0]["settings"], **strong[1]["settings"]}, delta=d,
                                 confidence="strong" if both else "possible", combined=True, **s))
+    once, seen_keys = [], set()      # one suggestion per setting: the best one
+    for g in good:
+        k = tuple(sorted(g["settings"]))
+        if g.get("combined") or k not in seen_keys:
+            once.append(g)
+            seen_keys.add(k)
+    good = once
     fine = []
     names = {"ENTRY_END": "Short window end", "ENTRY_START": "Short window start", "LONG_ENTRY_END": "Long window end",
              "LONG_ENTRY_START": "Long window start", "TOTAL_MAX_OPEN": "Trades open at a time",
              "TOTAL_LOSSES_ALLOWED": "Stop after losses", "TOTAL_STOP_AFTER_LOSS": "Stop after losses",
-             "TOTAL_MAX_PER_DAY": "Trades a day", "LONG_ENABLED": "Trading both sides"}
+             "TOTAL_MAX_PER_DAY": "Trades a day", "LONG_ENABLED": "Trading both sides",
+             "CONFIRM_ALERTS": "Short: alerts in a row", "LONG_CONFIRM_ALERTS": "Long: alerts in a row",
+             "STOP_LOSS_PCT": "Stop-loss %", "SIGNAL_TIMEOUT_MINUTES": "Missing-alert timeout",
+             "FRESH_SIGNAL_ONLY": "Fresh signals only", "SQUARE_OFF_TIME": "Square-off time"}
     suggested = {names.get(k, k) for g in good for k in g["settings"]}
     for group, deltas in keep.items():
         if names.get(group, group) not in suggested and deltas and max(deltas) < need:
@@ -312,5 +394,6 @@ def advise(cfg, books, opps):
     halves = [f"{days[0]} to {days[len(days) // 2 - 1]}", f"{mid} to {days[-1]}"]
     return dict(ready=True, days=len(days), signals=len(opps), halves=halves,
                 margin_per_trade=getattr(cfg, "margin_per_trade", 0), matched=matched, taken=len(taken), base=base,
-                need=round(need), suggestions=good[:6], fine=sorted(set(fine)), tried=len(tried),
+                need=round(need), suggestions=good[:8], fine=sorted(set(fine)), tried=len(tried) + len(exit_tests),
+                exit_tests=exit_tests, base_full=_test_stats(tests["base"], days) if tests and tests.get("base") else None,
                 perspectives=_perspectives(taken, opps), caveats=caveats)

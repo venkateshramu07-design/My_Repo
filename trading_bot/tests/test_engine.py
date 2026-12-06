@@ -1587,3 +1587,18 @@ def test_advisor_suggests_a_change_that_would_have_made_more():
     assert top["settings"] == {"ENTRY_END": "13:00"} and top["confidence"] == "strong" and top["delta"] == 27000
     assert any(p["title"].startswith("Time of entry") for p in a["perspectives"])
     assert advisor.advise(cfg, {}, opps[:4])["ready"] is False
+
+
+def test_entry_exit_variants_are_valid_settings():
+    import dataclasses
+    import advisor
+    from engine import Book
+    cfg = make_cfg(confirm_alerts=2, long_confirm_alerts=2, stop_loss_pct=2, signal_timeout_minutes=16)
+    books = {"main": Book("main", "SELL", 2, 6, 2), "long": Book("long", "BUY", 2, 6, 2)}
+    vs = advisor.entry_exit_variants(cfg, books)
+    keys = {v["key"] for v in vs}
+    assert {"confirm_alerts=1", "confirm_alerts=3", "long_confirm_alerts=1", "sl=1", "timeout=0", "timeout=31"} <= keys
+    assert "sl=2" not in keys and "confirm_alerts=2" not in keys
+    for v in vs:
+        dataclasses.replace(cfg, **v["over"])          # every override is a real setting
+        assert v["settings"]
