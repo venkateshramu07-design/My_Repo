@@ -501,7 +501,8 @@ def report_text(engine, store, cfg, day=None):
         books += ", long + short together: " + " / ".join(x for x in (
             f"max {cfg.total_max_open} open" if cfg.total_max_open else "",
             f"{cfg.total_max_per_day} a day" if cfg.total_max_per_day else "",
-            f"first {cfg.total_initial_trades} freely, then one at a time until a loss" if cfg.total_stop_after_loss else "") if x)
+            ((f"first {cfg.total_initial_trades} freely, then one at a time until a loss" if cfg.total_initial_trades
+              else "no new trades after a loss") if cfg.total_stop_after_loss else "")) if x)
     out = [f"TRADE BOT DAY REPORT {day} ({'PAPER' if cfg.dry_run else 'LIVE'}) - made {now:%H:%M} IST",
            f"Rules: window {cfg.entry_start:%H:%M}-{cfg.entry_end:%H:%M}, fresh only={cfg.fresh_signal_only}, {books}, "
            f"SL {cfg.stop_loss_pct:g}%, timeout {f"{cfg.signal_timeout_minutes:g} min" if cfg.signal_timeout_minutes else "off"}, square-off {cfg.square_off_time:%H:%M}, "

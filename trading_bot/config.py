@@ -139,7 +139,7 @@ class Config:
         cfg.total_max_open = int(os.getenv("TOTAL_MAX_OPEN", "0") or 0)
         cfg.total_max_per_day = int(os.getenv("TOTAL_MAX_PER_DAY", "0") or 0)
         cfg.total_stop_after_loss = _bool("TOTAL_STOP_AFTER_LOSS", False)
-        cfg.total_initial_trades = int(os.getenv("TOTAL_INITIAL_TRADES", "2") or 2)
+        cfg.total_initial_trades = int(os.getenv("TOTAL_INITIAL_TRADES", "2").strip() or 2)   # 0 = never one at a time
         cfg.confirm_alerts = int(os.getenv("CONFIRM_ALERTS", "1") or 1)
         cfg.long_entry_start = _time("LONG_ENTRY_START", "00:00") if os.getenv("LONG_ENTRY_START", "").strip() else None
         cfg.long_entry_end = _time("LONG_ENTRY_END", "00:00") if os.getenv("LONG_ENTRY_END", "").strip() else None
@@ -179,8 +179,10 @@ class Config:
             raise ValueError("MIN_QUALITY_SCORE and MIN_QUALITY_SCORE_LONG must be between 0 and 6")
         if self.initial_trades < 1 or self.long_initial_trades < 1:
             raise ValueError("INITIAL_TRADES and LONG_INITIAL_TRADES must be at least 1")
-        if self.confirm_alerts < 1 or self.total_initial_trades < 1:
-            raise ValueError("CONFIRM_ALERTS and TOTAL_INITIAL_TRADES must be at least 1")
+        if self.confirm_alerts < 1:
+            raise ValueError("CONFIRM_ALERTS must be at least 1")
+        if self.total_initial_trades < 0:
+            raise ValueError("TOTAL_INITIAL_TRADES can't be negative (0 = no one-at-a-time step)")
         if self.alert_interval_minutes < 1:
             raise ValueError("ALERT_INTERVAL_MINUTES must be at least 1")
         if self.signal_timeout_minutes < 0:

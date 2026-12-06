@@ -332,7 +332,7 @@ class Engine:
             if any(not self._won(t) for t in closed):
                 return "a trade lost today: no more trades (long + short)"
             first = self.cfg.total_initial_trades
-            if self.store.count_trades(day) >= first and self.store.active_trades():
+            if first and self.store.count_trades(day) >= first and self.store.active_trades():
                 return f"first {first} trades taken: the next one waits until the open trade closes in profit (long + short)"
         if B.stop_after_loss:
             word = "long" if B.name == "long" else "short"

@@ -1535,3 +1535,21 @@ def test_short_confirm_alerts_setting(monkeypatch):
     monkeypatch.setenv("WEBHOOK_SECRET", "x" * 20)
     from config import Config
     assert Config.from_env().confirm_alerts == 2
+
+
+def test_two_at_a_time_until_a_loss(monkeypatch):
+    b = Bot(monkeypatch, entry_start=t("10:00"), entry_end=t("12:00"), max_open_trades=6, max_trades_per_day=6,
+            long_enabled=True, long_confirm_alerts=1, long_max_open=6, long_max_per_day=6, fresh_signal_only=False,
+            long_entry_start=t("10:00"), long_entry_end=t("14:00"), total_max_open=2, total_stop_after_loss=True,
+            total_initial_trades=0, quality_scores=False, long_pick_by_volume=False, max_prior_move_pct=0, daily_loss_limit=0)
+    e = b.app.engine
+    shut = lambda sym, px: e.exit(next(x for x in e.store.active_trades() if x["symbol"] == sym), "test", {sym: px})
+    b.at("10:15"); assert b.alert("S1,S2").count("entered") == 2
+    shut("S1", 990)                                    # won: a 3rd can go in while S2 is still open
+    assert "entered BUY L1" in _long_alert(b, "10:30", "L1")
+    assert "long + short (max 2)" in _long_alert(b, "10:45", "L1,L2")
+    shut("L1", 110)
+    b.at("12:00"); assert "outside entry window" in b.alert("S2,S3")   # shorts stop at 12:00
+    assert "entered BUY L2" in _long_alert(b, "13:00", "L2")         # longs go on until 14:00
+    shut("L2", 90)                                     # a loss: nothing more today
+    assert "lost today" in _long_alert(b, "13:15", "L3")
