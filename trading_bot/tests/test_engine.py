@@ -1731,5 +1731,19 @@ def test_advisor_ideas_find_patterns_no_setting_covers():
     titles = {x["title"]: x for x in a["ideas"]}
     quick = titles["Trades that end within two alerts lose"]
     assert quick["kind"] == "setting" and quick["settings"] == {"EXIT_AFTER_MISSED_ALERTS": "2"} and quick["trades"] == 40
-    assert titles["Re-entering a stock that already lost today"]["kind"] == "new"
+    assert titles["Re-entering a stock that already lost today"]["settings"] == {"NO_REENTRY_AFTER_LOSS": "true"}
+    assert any(x["settings"] == {"NO_REENTRY_AFTER_LOSS": "true"} for x in a["suggestions"])   # re-picked: saves the losers
     assert any(p["title"].startswith("Same stock again") for p in a["perspectives"])
+
+
+def test_no_second_trade_in_a_stock_that_lost_today(monkeypatch):
+    b = Bot(monkeypatch, no_reentry_after_loss=True, fresh_signal_only=False, max_open_trades=3)
+    b.at("11:00"); assert "entered SELL AAA" in b.alert("AAA", "100")
+    b.at("11:15"); b.alert("BBB", "105")                 # AAA left the alert: closed
+    t = [x for x in b.store.trades_on("2026-11-27") if x["symbol"] == "AAA"][0]
+    assert t["status"] == "CLOSED" and not b.app.engine._won(t)       # closed with no gain: counts as lost
+    b.at("11:30"); r = b.alert("AAA,BBB", "100,105")
+    assert "skipped AAA: lost earlier today" in r and "AAA" not in [x["symbol"] for x in b.store.active_trades()]
+    b2 = Bot(monkeypatch, fresh_signal_only=False, max_open_trades=3)      # off (the default): AAA is traded again
+    b2.at("11:00"); b2.alert("AAA", "100"); b2.at("11:15"); b2.alert("BBB", "105")
+    b2.at("11:30"); assert "entered SELL AAA" in b2.alert("AAA,BBB", "100,105")

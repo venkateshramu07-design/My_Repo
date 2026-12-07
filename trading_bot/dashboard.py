@@ -442,6 +442,7 @@ def build(engine, store, cfg):
         rules=dict(
             window=f"{cfg.entry_start:%H:%M}–{cfg.entry_end:%H:%M}", square_off=f"{cfg.square_off_time:%H:%M}",
             stop_loss_pct=cfg.stop_loss_pct, fresh_only=cfg.fresh_signal_only,
+            no_reentry_after_loss=getattr(cfg, "no_reentry_after_loss", False),
             timeout_min=cfg.timeout_minutes, alert_interval=cfg.alert_interval_minutes,
             exit_after_missed=getattr(cfg, "exit_after_missed", 1),
             min_quality_score=getattr(cfg, "min_quality_score", 0),
@@ -512,7 +513,7 @@ def report_text(engine, store, cfg, day=None):
               else ("no new trades after a loss" if cfg.total_losses_allowed == 1
                     else f"no new trades after {cfg.total_losses_allowed} losses")) if cfg.total_stop_after_loss else "")) if x)
     out = [f"TRADE BOT DAY REPORT {day} ({'PAPER' if cfg.dry_run else 'LIVE'}) - made {now:%H:%M} IST",
-           f"Rules: window {cfg.entry_start:%H:%M}-{cfg.entry_end:%H:%M}, fresh only={cfg.fresh_signal_only}, {books}, "
+           f"Rules: window {cfg.entry_start:%H:%M}-{cfg.entry_end:%H:%M}, fresh only={cfg.fresh_signal_only}, no re-entry after a loss={cfg.no_reentry_after_loss}, {books}, "
            f"SL {cfg.stop_loss_pct:g}%, timeout {f"{cfg.timeout_minutes:g} min" if cfg.timeout_minutes else "off"}{f", exit after {cfg.exit_after_missed} missed alerts" if cfg.exit_after_missed > 1 else ""}, square-off {cfg.square_off_time:%H:%M}, "
            f"margin Rs{cfg.margin_per_trade:,.0f} x{'Groww per-stock leverage' if getattr(cfg, 'margin_from_groww', False) else f'{cfg.leverage:g}'}, daily loss limit Rs{cfg.daily_loss_limit:,.0f}, "
            f"min quality short {getattr(cfg, 'min_quality_score', 0)}/6, long {getattr(cfg, 'min_quality_score_long', 0)}/6",

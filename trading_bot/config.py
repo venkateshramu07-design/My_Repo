@@ -91,6 +91,7 @@ class Config:
     paper_capital: float = 0.0
     # a trade closes once its stock has been missing from this many alerts in a row (1 = the first alert without it)
     exit_after_missed: int = 1
+    no_reentry_after_loss: bool = False   # no second trade today in a stock whose trade today lost (either side)
     total_max_open: int = 0       # long + short open at the same time; 0 = only the per-side limits
     total_max_per_day: int = 0    # long + short trades a day; 0 = only the per-side limits
     # "keep going until a loss" for long + short together: the first TOTAL_INITIAL_TRADES of the day freely, then
@@ -137,6 +138,7 @@ class Config:
         # how often Chartink sends alerts; the signal timeout defaults to one interval + 1 minute
         cfg.alert_interval_minutes = float(os.getenv("ALERT_INTERVAL_MINUTES", "15"))
         cfg.exit_after_missed = int(os.getenv("EXIT_AFTER_MISSED_ALERTS", "1") or 1)
+        cfg.no_reentry_after_loss = _bool("NO_REENTRY_AFTER_LOSS", False)
         cfg.second_only_after_win = _bool("SECOND_ONLY_AFTER_WIN", False)
         cfg.quality_scores = _bool("QUALITY_SCORES", True)
         cfg.min_quality_score = int(os.getenv("MIN_QUALITY_SCORE", "0") or 0)

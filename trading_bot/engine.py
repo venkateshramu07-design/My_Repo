@@ -229,6 +229,15 @@ class Engine:
                     if B.confirm > 1:
                         return done(f"no entry: no stock has been a fresh signal for {B.confirm} alerts in a row yet")
                     return done("no entry: no fresh signal (all stocks were already in the previous alert)")
+            if getattr(self.cfg, "no_reentry_after_loss", False):
+                lost = {t["symbol"] for t in self.store.trades_on(now.date().isoformat())
+                        if t["status"] == "CLOSED" and not self._won(t)}
+                again = [s for s, _ in candidates if s in lost]
+                if again:
+                    results.append(f"skipped {', '.join(again)}: lost earlier today")
+                    candidates = [(s, p) for s, p in candidates if s not in lost]
+                    if not candidates:
+                        return done("no entry: every signal is a stock that lost earlier today")
             # quality score: rank the signals, and skip weak ones if MIN_QUALITY_SCORE(_LONG) is set
             notes = {}
             if getattr(self.cfg, "quality_scores", True):

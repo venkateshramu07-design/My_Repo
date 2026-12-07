@@ -335,6 +335,12 @@ def window_text(cfg):
 def miss_reason(decision, entry_at, cfg, symbol=None):
     """Why your rules didn't take a signal, from the bot's own decision on that alert."""
     text = (decision or "").lower()
+    if symbol and "lost earlier today" in text:
+        for part in text.split(";"):
+            if "lost earlier today" in part and f" {symbol.lower()} " in f" {part.replace(',', ' ').replace(':', ' ')} ":
+                return "Stock lost earlier today"
+        if "every signal is a stock that lost" in text:
+            return "Stock lost earlier today"
     if symbol and "skipped (quality below" in text:
         part = text.split("skipped (quality below", 1)[1].split(";")[0]
         if f" {symbol.lower()} " in f" {part.replace(',', ' ').replace(':', ' ')} ":
@@ -387,6 +393,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
     shadow = dataclasses.replace(base, **quiet, entry_start=time(9, 15), entry_end=time(15, 1), max_open_trades=999,
                                  max_trades_per_day=999, long_max_open=999, long_max_per_day=999,
                                  total_max_open=0, total_max_per_day=0, total_stop_after_loss=False,
+                                 no_reentry_after_loss=False,
                                  long_entry_start=None, long_entry_end=None,
                                  long_second_only_after_win=False, second_only_after_win=False, daily_loss_limit=0,
                                  stop_after_loss=False, long_stop_after_loss=False,   # every signal, even after a loss

@@ -31,6 +31,7 @@ def rules_of(cfg, books):
              losses=getattr(cfg, "total_losses_allowed", 1) or 1,
              initial=getattr(cfg, "total_initial_trades", 0) or 0,
              loss_limit=getattr(cfg, "daily_loss_limit", 0) or 0,
+             no_reentry=bool(getattr(cfg, "no_reentry_after_loss", False)),
              sides={})
     for name, b in books.items():
         r["sides"][name] = dict(start=b.start or cfg.entry_start, end=b.end or cfg.entry_end, open=b.max_open,
@@ -48,7 +49,7 @@ def replay(opps, rules):
     picked = []
     for day in sorted(by_day):
         rows = sorted(by_day[day], key=lambda o: (o["entry_at"], o["book"] != "main", o.get("id", 0)))
-        open_, taken, lost, booked = [], defaultdict(int), defaultdict(int), [0.0]
+        open_, taken, lost, booked, lost_syms = [], defaultdict(int), defaultdict(int), [0.0], set()
         for o in rows:
             side = rules["sides"].get(o["book"])
             if not side or not side["on"]:
@@ -60,10 +61,13 @@ def replay(opps, rules):
                 open_.remove(x)
                 booked[0] += x["net"]
                 if (x.get("gross") if x.get("gross") is not None else x["net"]) <= 0:
+                    lost_syms.add(x["symbol"])
                     lost[x["book"]] += 1
                     lost["all"] += 1
             if rules.get("loss_limit") and booked[0] <= -rules["loss_limit"]:
                 continue    # daily loss limit hit (open trades it would close early are not re-priced here)
+            if rules.get("no_reentry") and o["symbol"] in lost_syms:
+                continue
             if any(x["symbol"] == o["symbol"] for x in open_):
                 continue
             mine = [x for x in open_ if x["book"] == o["book"]]
@@ -157,6 +161,10 @@ def _variants(rules):
               f"{word[name]} window starts at {_hm(st)} instead of {_hm(s['start'])}",
               {start_key: _hm(st), **keep_long},
               lambda r, n=name, st=st: r["sides"][n].update(start=st))
+    flag = rules.get("no_reentry", False)
+    v("Allow a second trade in a stock that lost" if flag else "No second trade in a stock that lost today",
+      "allow trading a stock again after it lost today" if flag else "skip a stock for the rest of the day once its trade lost",
+      {"NO_REENTRY_AFTER_LOSS": "false" if flag else "true"}, lambda r, f=flag: r.update(no_reentry=not f))
     if rules["total_open"]:
         for n in (rules["total_open"] - 1, rules["total_open"] + 1, rules["total_open"] + 2):
             if n >= 1:
@@ -421,9 +429,11 @@ def _ideas(cfg, taken, opps, need, exit_tests):
     # 5) the same stock again after it lost the same day
     rep = _repeat(taken)
     again = [o for o in taken if rep.get(id(o)) == "again, after it lost"]
-    add("Re-entering a stock that already lost today",
-        f"{len(again)} trades re-entered a stock that had closed at a loss earlier the same day.",
-        "A rule: no second trade in a stock that lost today.", again)
+    if not getattr(cfg, "no_reentry_after_loss", False):
+        add("Re-entering a stock that already lost today",
+            f"{len(again)} trades re-entered a stock that had closed at a loss earlier the same day.",
+            "Set NO_REENTRY_AFTER_LOSS=true (tested above as 'No second trade in a stock that lost today').", again,
+            kind="setting", settings={"NO_REENTRY_AFTER_LOSS": "true"})
     # 6) stocks that keep losing
     by = defaultdict(list)
     for o in taken:
@@ -553,7 +563,8 @@ def advise(cfg, books, opps, tests=None):
              "CONFIRM_ALERTS": "Short: alerts in a row", "LONG_CONFIRM_ALERTS": "Long: alerts in a row",
              "STOP_LOSS_PCT": "Stop-loss %", "SIGNAL_TIMEOUT_MINUTES": "Missing-alert timeout",
              "FRESH_SIGNAL_ONLY": "Fresh signals only", "SQUARE_OFF_TIME": "Square-off time",
-             "EXIT_AFTER_MISSED_ALERTS": "Exit after missed alerts"}
+             "EXIT_AFTER_MISSED_ALERTS": "Exit after missed alerts",
+             "NO_REENTRY_AFTER_LOSS": "Second trade in a stock that lost"}
     suggested = {names.get(k, k) for g in good for k in g["settings"]}
     for group, deltas in keep.items():
         if names.get(group, group) not in suggested and deltas and max(deltas) < need:
