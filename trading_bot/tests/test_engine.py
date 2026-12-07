@@ -1782,3 +1782,18 @@ def test_advisor_tests_quality_filters():
     a = advisor.advise(cfg, {"main": Book("main", "SELL", 6, 6, 1, start=t("10:00"), end=t("12:00"))}, opps)
     top = a["suggestions"][0]
     assert top["settings"]["MIN_QUALITY_SCORE"] in ("3", "4", "5", "6") and top["delta"] == 7500
+
+
+def test_quality_first_check_counts_the_alerts_in_a_row_as_one_run(monkeypatch):
+    b = Bot(monkeypatch, fresh_signal_only=False, confirm_alerts=2, max_open_trades=2)
+    b.broker.data = _Market()
+    b.at("10:45"); b.alert("AAA", "100")
+    b.at("11:00"); r = b.alert("AAA", "100")        # 2nd alert in a row: still its first run today
+    assert "entered SELL AAA" in r and "AAA 6/6" in r
+
+
+def test_quality_time_check_follows_your_window(monkeypatch):
+    b = Bot(monkeypatch, fresh_signal_only=True, max_open_trades=2, entry_start=t("09:45"), entry_end=t("12:00"))
+    b.broker.data = _Market()
+    b.at("09:50"); r = b.alert("AAA", "100")
+    assert "quality: AAA " in r and r.split("quality: AAA ")[1][4] == "✓"     # 1st mark = time: ✓ at 9:50

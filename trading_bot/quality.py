@@ -2,11 +2,12 @@
 
 SHORT side (study of 1,840 short-scan signals, 6 Oct - 2 Dec): signals scoring 5-6 became real trend legs
 38-52% of the time and averaged +Rs300-400 a trade; 0-2 lost about Rs60 a trade.
-  1. time      entry between 10:00 and 12:00
+  1. time      entry inside your short trade window (was 10:00-12:00 in the study)
   2. market    Nifty not already down more than 0.75% today
   3. push      the stock fell 0.3% or more in the 30 minutes up to the signal
   4. candle    the signal candle's range (high-low) is 0.4% or more
-  5. first     it's the stock's first signal of the day in this scan
+  5. first     it's the stock's first run of the day in this scan (the alerts in a row leading to the entry
+               count as one run)
   6. room      the stock isn't already down more than 4% today
 
 LONG side (study of 444 buys at the 3rd alert in a row, same period): buys scoring 5-6 averaged +Rs140 a trade and
@@ -22,13 +23,13 @@ A check whose data isn't available counts as passed and is shown as "?".
 """
 import csv
 import json
-from datetime import time, timedelta
+from datetime import datetime, time, timedelta
 from pathlib import Path
 
 SHORT_CHECKS = ("time", "market", "push", "candle", "first", "room")
 LONG_CHECKS = ("rising", "high", "volume", "largecap", "tailwind", "nifty_up")
 LABELS = {
-    "time": "10:00-12:00", "market": "Nifty not down >0.75%", "push": "fell 0.3%+ in 30 min",
+    "time": "inside your trade window", "market": "Nifty not down >0.75%", "push": "fell 0.3%+ in 30 min",
     "candle": "signal candle 0.4%+", "first": "first signal today", "room": "not already down >4%",
     "rising": "rose 0.2%+ in 30 min", "high": "within 0.4% of day's high", "volume": "volume 0.7x+ normal",
     "largecap": "large cap", "tailwind": "Nifty rising last 30 min", "nifty_up": "Nifty not down today",
@@ -88,7 +89,7 @@ def score(engine, symbol, book, alert_id, now, side="SELL"):
     range_min = 0.4 if m == 15 else 0.25
 
     if side == "SELL":
-        c["time"] = time(10, 0) <= now.time() < time(12, 0)
+        c["time"] = in_window(engine, book, now)
         if nifty is not None:
             c["market"] = nifty > -0.75
         if move30 is not None:
@@ -126,13 +127,32 @@ def score(engine, symbol, book, alert_id, now, side="SELL"):
                 has_data=has_data)
 
 
+def in_window(engine, book, now):
+    """The "time" check follows YOUR trade window for that side (it was 10:00-12:00 when the score was built)."""
+    cfg = engine.cfg
+    B = getattr(engine, "books", {}).get(book)
+    start = (getattr(B, "start", None) or cfg.entry_start)
+    end = (getattr(B, "end", None) or cfg.entry_end)
+    return start <= now.time() < end
+
+
 def _first_today(engine, symbol, book, alert_id, now):
+    """True when this is the stock's first run of the day in this scan. The alerts in a row that led to this
+    entry (the stock in each, no gap between them) are part of the same run, so they don't count against it."""
     try:
         today = now.date().isoformat()
-        for received_at, raw in (engine.store.alerts_before(alert_id, book, limit=60) if alert_id else []):
+        gap = timedelta(minutes=getattr(engine.cfg, "alert_interval_minutes", 15) + 1)
+        streak, last = True, now
+        for received_at, raw in (engine.store.alerts_before(alert_id, book, limit=200) if alert_id else []):
             if not received_at.startswith(today):
                 break
-            if symbol in {s for s, _ in engine.parse_alert(json.loads(raw))}:
+            when = datetime.fromisoformat(received_at)
+            has = symbol in {s for s, _ in engine.parse_alert(json.loads(raw))}
+            if streak and has and last - when <= gap:
+                last = when            # still the same run of alerts
+                continue
+            streak = False
+            if has:
                 return False
         return True
     except Exception:
