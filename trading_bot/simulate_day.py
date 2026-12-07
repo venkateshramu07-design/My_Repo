@@ -116,13 +116,18 @@ class HistoryPrices:
         for how, interval, start in attempts:
             if how == "new" and self._new_fails >= 3:
                 continue
-            try:
-                got = self._parse(self._call(how, sym, interval, start, day1))
-            except Exception as e:
+            got, err = None, None
+            for wait in (0.5, 1.5, 3.0):    # Groww refuses some requests on long runs (rate limit): try again
+                try:
+                    got = self._parse(self._call(how, sym, interval, start, day1))
+                    break
+                except Exception as e:
+                    err = e
+                    _time.sleep(wait)
+            if got is None:
                 if how == "new":
                     self._new_fails += 1
-                self._note(f"{how} {interval}-min {sym}: {type(e).__name__}: {str(e)[:120]}")
-                _time.sleep(0.5)
+                self._note(f"{how} {interval}-min {sym}: {type(err).__name__}: {str(err)[:120]}")
                 continue
             if any(x[0].date() == self._date for x in got):
                 raw, used = got, interval

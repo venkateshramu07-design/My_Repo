@@ -1863,3 +1863,71 @@ def test_simulator_shadow_keeps_chartink_order_when_picking_by_pick_score(monkey
     with pytest.raises(RuntimeError):
         simulate_day.simulate(make_cfg(pick_by="clean"), [], None, date(2026, 11, 26))
     assert seen == ["clean", "chartink"]     # your rules pick by pick score; the every-signal run keeps Chartink's order
+
+
+def test_simulator_retries_when_groww_refuses_a_request(monkeypatch):
+    """Long runs hit Groww's rate limit now and then: a refused request is tried again, not lost."""
+    import simulate_day
+    from datetime import datetime as _dt
+    monkeypatch.setattr(simulate_day._time, "sleep", lambda s: None)
+
+    class Client:
+        EXCHANGE_NSE, SEGMENT_CASH = "NSE", "CASH"
+        calls = 0
+        def get_historical_candle_data(self, trading_symbol, start_time, end_time, **k):
+            Client.calls += 1
+            if Client.calls <= 2:
+                raise RuntimeError("Rate limit exceeded")
+            start = int(_dt(2026, 11, 26, 9, 15, tzinfo=IST).timestamp())
+            return {"candles": [[start + 60 * i, 100.0, 100.5, 99.5, 100.2, 1000] for i in range(375)]}
+    simulate_day._candles.clear()
+    hp = simulate_day.HistoryPrices(Client(), "2026-11-26", [_dt(2026, 11, 26, 10, 0, tzinfo=IST)])
+    assert hp.ltp("AAA") == 100.0 and hp.used["AAA"] == 1
+    simulate_day._candles.clear()
+
+
+def test_simulator_gives_each_day_the_same_result_in_a_long_or_short_run(monkeypatch):
+    """A day's result must not depend on how many days are run with it (1 week vs months)."""
+    import random as _r
+    import simulate_day
+    from datetime import datetime as _dt, date as _date, timedelta as _td
+    monkeypatch.setattr(simulate_day._time, "sleep", lambda s: None)
+
+    class Client:
+        EXCHANGE_NSE, SEGMENT_CASH = "NSE", "CASH"
+        def get_historical_candle_data(self, trading_symbol, start_time, end_time, interval_in_minutes=1, **k):
+            out = []
+            d = _dt.strptime(start_time[:10], "%Y-%m-%d").date()
+            end = _dt.strptime(end_time[:10], "%Y-%m-%d").date()
+            while d <= end:
+                if d.weekday() < 5:
+                    rnd = _r.Random(f"{trading_symbol}{d}")
+                    p, t0 = 500.0, int(_dt(d.year, d.month, d.day, 9, 15, tzinfo=IST).timestamp())
+                    for i in range(0, 375, interval_in_minutes):
+                        c = p * (1 + rnd.gauss(0, 0.002))
+                        out.append([t0 + 60 * i, p, max(p, c), min(p, c), c, 1000])
+                        p = c
+                d += _td(days=1)
+            return {"candles": out}
+    syms = ["AAA", "BBB", "CCC", "DDD"]
+    by_day = {}
+    for n in range(8):
+        day = _date(2026, 11, 16) + _td(days=n)
+        if day.weekday() >= 5:
+            continue
+        rnd = _r.Random(n)
+        alerts = []
+        for k in range(10):
+            when = _dt(day.year, day.month, day.day, 10, 0, 9, tzinfo=IST) + _td(minutes=15 * k)
+            alerts.append((when, "main", {"stocks": ",".join(rnd.sample(syms, 2)), "trigger_prices": ""}))
+        by_day[day] = alerts
+    cfg = make_cfg(entry_start=t("10:00"), entry_end=t("12:00"), max_open_trades=2, daily_loss_limit=3000,
+                   no_reentry_after_loss=True, max_prior_move_pct=0, quality_scores=False)
+    simulate_day._candles.clear()
+    long_run = simulate_day.simulate_range(cfg, by_day, Client())
+    last = max(by_day)
+    short_run = simulate_day.simulate_range(cfg, {last: by_day[last]}, Client())
+    pick = lambda R: [(o["symbol"], o["entry_at"], o["exit_at"], o["net"], o["taken"]) for o in R["opportunities"]
+                      if o["day"] == last.isoformat()]
+    assert long_run["days"] == 6 and pick(long_run) and pick(long_run) == pick(short_run)
+    simulate_day._candles.clear()
