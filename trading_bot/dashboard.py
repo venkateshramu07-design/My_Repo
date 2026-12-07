@@ -102,6 +102,20 @@ def _price(engine, t, alert_price):
     return None, ""
 
 
+_VERSION = []
+
+
+def _version():
+    """The bot's code version (git commit), read once."""
+    if not _VERSION:
+        try:
+            import simulate_day
+            _VERSION.append(simulate_day.code_version() or "")
+        except Exception:
+            _VERSION.append("")
+    return _VERSION[0]
+
+
 def _trade_row(t, live=None, source="", engine=None, cfg=None):
     side = t["side"]
     exit_price = t.get("exit_price")
@@ -445,6 +459,9 @@ def build(engine, store, cfg):
             no_reentry_after_loss=getattr(cfg, "no_reentry_after_loss", False),
             timeout_min=cfg.timeout_minutes, alert_interval=cfg.alert_interval_minutes,
             exit_after_missed=getattr(cfg, "exit_after_missed", 1),
+            quality_on=getattr(cfg, "quality_scores", True),
+            quality_candle=5 if cfg.alert_interval_minutes == 5 else 15,
+            code_version=_version(),
             min_quality_score=getattr(cfg, "min_quality_score", 0),
             min_quality_score_long=getattr(cfg, "min_quality_score_long", 0),
             decision_start=f"{cfg.decision_start:%H:%M}" if cfg.decision_start else None,
