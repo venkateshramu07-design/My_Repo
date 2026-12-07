@@ -638,6 +638,10 @@
           ? `Short: ${r.short_max_stretch ? `skip if already moved more than <b>${r.short_max_stretch}×</b> its normal daily range today` : "off"} · Long: ${r.long_max_stretch ? `skip above <b>${r.long_max_stretch}×</b>` : "off"}`
           : "Off (stretch is shown for each trade, not used)"}${r.max_prior_move_pct ? ` · skip a stock already ${r.max_prior_move_pct}%+ your way today` : ""}
         <div class="muted" style="font-size:11.5px;margin-top:2px">Stretch = how far the stock already moved your way today (from yesterday's close) ÷ its normal daily range (average high–low of the last 14 days). 1× = it already moved a full normal day.</div></dd>
+      <dt>Calm-market gate</dt><dd>${r.short_min_nifty_range
+          ? `No new shorts on a day when Nifty's average daily range of the last 10 days is under <b>${r.short_min_nifty_range}%</b>`
+          : "Off (shorts every day)"}
+        <div class="muted" style="font-size:11.5px;margin-top:2px">In a calm market stocks barely move, so a short rarely earns more than its charges. Nifty's 10-day range moves closely with India VIX (about 1% ≈ VIX 13). Longs are not affected.</div></dd>
       <dt>Chartink alerts</dt><dd>every ${r.alert_interval || 15} minutes${r.decision_start ? ` · only alerts from ${esc(r.decision_start)} count for fresh / in-a-row checks` : ""}</dd>
       ${r.code_version ? `<dt>Bot version</dt><dd class="mono">${esc(r.code_version)}</dd>` : ""}
       <dt>Size</dt><dd>${inr(D.margin_per_trade)} margin per trade × ${D.margin_from_groww ? "each stock's own Groww intraday leverage" : D.leverage}</dd>`;

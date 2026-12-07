@@ -93,6 +93,9 @@ class Config:
     # range (average high-low of the last 14 days). Skip a signal above this; 0 = off
     short_max_stretch: float = 0.0
     long_max_stretch: float = 0.0
+    # calm-market gate for shorts: no new short while Nifty's average daily range (high-low, last 10 days, in %) is
+    # below this. Calm markets barely move, so shorts don't earn their charges. 0 = off
+    short_min_nifty_range: float = 0.0
     stretch_scores: bool = True   # work out each entry's stretch even when not filtering (shown, and tested by the Simulator)
     total_max_open: int = 0       # long + short open at the same time; 0 = only the per-side limits
     total_max_per_day: int = 0    # long + short trades a day; 0 = only the per-side limits
@@ -143,6 +146,7 @@ class Config:
         cfg.no_reentry_after_loss = _bool("NO_REENTRY_AFTER_LOSS", False)
         cfg.short_max_stretch = float(os.getenv("SHORT_MAX_STRETCH", "0") or 0)
         cfg.long_max_stretch = float(os.getenv("LONG_MAX_STRETCH", "0") or 0)
+        cfg.short_min_nifty_range = float(os.getenv("SHORT_MIN_NIFTY_RANGE", "0") or 0)
         cfg.second_only_after_win = _bool("SECOND_ONLY_AFTER_WIN", False)
         cfg.stop_after_loss = _bool("STOP_AFTER_LOSS", False)
         cfg.initial_trades = int(os.getenv("INITIAL_TRADES", "2"))
@@ -209,6 +213,8 @@ class Config:
             raise ValueError("TOTAL_INITIAL_TRADES can't be negative (0 = no one-at-a-time step)")
         if self.short_max_stretch < 0 or self.long_max_stretch < 0:
             raise ValueError("SHORT_MAX_STRETCH and LONG_MAX_STRETCH can't be negative (0 = off)")
+        if self.short_min_nifty_range < 0:
+            raise ValueError("SHORT_MIN_NIFTY_RANGE can't be negative (0 = off)")
         if self.exit_after_missed < 1:
             raise ValueError("EXIT_AFTER_MISSED_ALERTS must be at least 1")
         if self.alert_interval_minutes < 1:

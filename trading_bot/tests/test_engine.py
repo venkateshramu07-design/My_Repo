@@ -1813,3 +1813,63 @@ def test_simulator_gets_yesterday_when_the_day_is_at_the_older_service_limit(mon
     hp = simulate_day.HistoryPrices(Client(), "2026-11-26", [_dt(2026, 11, 26, 10, 0, tzinfo=IST)])
     assert round(hp.day_change_pct("AAA"), 2) == -2.0
     simulate_day._candles.clear()
+
+
+class _CalmData(_StretchData):
+    """Groww stand-in with Nifty's daily range too."""
+    def __init__(self, nifty): self.nifty = nifty
+    def daily_stats(self, s, day, days=14):
+        if s == "NIFTY":
+            assert days == 10
+            return dict(prev_close=26000, range=self.nifty) if self.nifty is not None else None
+        return super().daily_stats(s, day)
+
+
+def test_calm_market_gate_blocks_shorts_on_a_calm_day(monkeypatch):
+    b = Bot(monkeypatch, short_min_nifty_range=1.0, max_prior_move_pct=0)
+    b.broker.data = _CalmData(0.72)
+    b.at("11:00")
+    r = b.alert("NEAR", "100")
+    assert "calm market" in r and "0.72%" in r and not b.store.active_trades()
+    import simulate_day
+    assert simulate_day.miss_reason(r, "2026-11-27T11:00:09+05:30", b.app.engine.cfg, "NEAR") == "Calm market: no shorts today"
+
+
+def test_calm_market_gate_lets_shorts_through_on_a_lively_day_and_records_it(monkeypatch):
+    b = Bot(monkeypatch, short_min_nifty_range=1.0, max_prior_move_pct=0)
+    b.broker.data = _CalmData(1.35)
+    b.at("11:00")
+    assert "entered SELL NEAR" in b.alert("NEAR", "100")
+    assert b.store.active_trade()["nifty_range"] == 1.35
+
+
+def test_calm_market_gate_without_nifty_data_shorts_anyway(monkeypatch):
+    b = Bot(monkeypatch, short_min_nifty_range=1.0, max_prior_move_pct=0)
+    b.broker.data = _CalmData(None)
+    b.at("11:00")
+    assert "entered SELL NEAR" in b.alert("NEAR", "100")
+
+
+def test_calm_market_gate_rejects_negative():
+    import pytest as _pt
+    with _pt.raises(ValueError):
+        make_cfg(short_min_nifty_range=-1).validate()
+
+
+def test_advisor_suggests_the_calm_market_gate_when_calm_days_lose():
+    import advisor
+    from engine import Book
+    opps = []
+    for i in range(1, 26):
+        day = f"2026-11-{i + 1:02d}"
+        calm = i % 2 == 0
+        opps.append(dict(day=day, id=1, book="main", side="SELL", symbol="AAA", entry_time="10:30", entry_price=300,
+                         nifty_range=0.7 if calm else 1.3, entry_at=f"{day}T10:30:09+05:30",
+                         exit_at=f"{day}T11:30:00+05:30", net=-400 if calm else 500, gross=0, charges=60, held_min=60,
+                         exit_reason="signal no longer true", taken=True))
+    cfg = make_cfg(entry_start=t("10:00"), entry_end=t("12:00"))
+    a = advisor.advise(cfg, {"main": Book("main", "SELL", 1, 6, 1, start=t("10:00"), end=t("12:00"))}, opps)
+    top = a["suggestions"][0]
+    assert top["settings"] == {"SHORT_MIN_NIFTY_RANGE": "0.8"} or top["settings"]["SHORT_MIN_NIFTY_RANGE"] in ("0.8", "0.9", "1")
+    assert top["delta"] == 12 * 400
+    assert any(p["title"].startswith("Nifty's 10-day daily range, shorts") for p in a["perspectives"])

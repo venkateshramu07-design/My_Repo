@@ -243,6 +243,15 @@ class Engine:
                 candidates = sorted(candidates, key=lambda c: -(surge[c[0]] or 0))  # biggest first (stable)
                 results.append("picked by volume surge: " + ", ".join(
                     f"{s} {surge[s]:.1f}x" if surge[s] is not None else f"{s} ?" for s, _ in candidates))
+            calm = None
+            if B.side == "SELL":
+                floor = getattr(self.cfg, "short_min_nifty_range", 0)
+                calm = self.nifty_range() if floor or getattr(self.cfg, "stretch_scores", True) else None
+                if floor and calm is None:
+                    self.log.warning("No Nifty daily range (calm-market gate): shorting anyway")
+                if floor and calm is not None and calm < floor:
+                    return done(f"no entry: calm market (Nifty's 10-day average daily range {calm:.2f}% is below "
+                                f"{floor:g}%), no shorts today")
             skipped = []
             entered = 0
             for n, (symbol, price) in enumerate(candidates):  # first eligible stocks, in order
@@ -262,7 +271,7 @@ class Engine:
                 if reason:
                     skipped.append(f"{symbol} ({reason})")
                     continue
-                results.append(self.enter(symbol, price, scan, now, B, stretch=st))
+                results.append(self.enter(symbol, price, scan, now, B, stretch=st, nifty_range=calm))
                 entered += 1
             if skipped:
                 results.append(("no entry: " if not entered else "") + "skipped " + ", ".join(skipped))
@@ -373,6 +382,16 @@ class Engine:
         change = (price / d["prev_close"] - 1) * 100
         return round((-change if side == "SELL" else change) / d["range"], 2)
 
+    def nifty_range(self):
+        """Nifty 50's average daily range (high - low) / close in % over the 10 trading days before today: a calm
+        market reads below about 1%. None without data."""
+        try:
+            d = self.broker.daily_stats("NIFTY", self.now().date(), 10) if hasattr(self.broker, "daily_stats") else None
+        except Exception as e:
+            self.log.warning("Nifty daily range unavailable: %s", e)
+            return None
+        return round(d["range"], 2) if d and d.get("range") else None
+
     def _already_moved(self, symbol, side=None, stretch=None):
         """Reason to skip if the stock already moved too far our way today, else None."""
         side = side or self.cfg.side
@@ -456,7 +475,7 @@ class Engine:
         trade.update(sl_order_id=oid, sl_price=trigger)
         return True
 
-    def enter(self, symbol, alert_price, scan, now, B=None, note=None, stretch=None):
+    def enter(self, symbol, alert_price, scan, now, B=None, note=None, stretch=None, nifty_range=None):
         B = B or self.books["main"]
         side = B.side
         try:
@@ -496,6 +515,7 @@ class Engine:
             day=now.date().isoformat(), symbol=symbol, side=side, qty=filled, scan_name=scan,
             entry_time=now.isoformat(timespec="seconds"), entry_price=entry,
             last_signal_at=now.isoformat(timespec="seconds"), status="OPEN", book=B.name, note=note, stretch=stretch,
+            nifty_range=nifty_range,
         )
         trade = self.store.get_trade(trade_id)
         self.place_stop(trade)

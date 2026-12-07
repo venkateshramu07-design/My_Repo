@@ -33,6 +33,7 @@ def rules_of(cfg, books):
              loss_limit=getattr(cfg, "daily_loss_limit", 0) or 0,
              no_reentry=bool(getattr(cfg, "no_reentry_after_loss", False)),
              stretch=dict(main=getattr(cfg, "short_max_stretch", 0) or 0, long=getattr(cfg, "long_max_stretch", 0) or 0),
+             calm=getattr(cfg, "short_min_nifty_range", 0) or 0,
              sides={})
     for name, b in books.items():
         r["sides"][name] = dict(start=b.start or cfg.entry_start, end=b.end or cfg.entry_end, open=b.max_open,
@@ -72,6 +73,9 @@ def replay(opps, rules):
             most = (rules.get("stretch") or {}).get(o["book"], 0)
             if most and o.get("stretch") is not None and o["stretch"] > most:
                 continue
+            calm = rules.get("calm", 0)
+            if calm and o.get("side") == "SELL" and o.get("nifty_range") is not None and o["nifty_range"] < calm:
+                continue    # calm market: no shorts that day
             if any(x["symbol"] == o["symbol"] for x in open_):
                 continue
             mine = [x for x in open_ if x["book"] == o["book"]]
@@ -176,6 +180,16 @@ def _variants(rules):
               f"{word[name]}s: skip a stock that already moved more than {c:g}x its normal daily range today"
               + (f" (now {now_s:g}x)" if now_s else " (now no limit)"),
               {env: f"{c:g}"}, lambda r, n=name, c=c: r.setdefault("stretch", {}).update({n: c}))
+    if sides:
+        now_c = rules.get("calm", 0)
+        for c in (0, 0.8, 0.9, 1.0):
+            if c == now_c:
+                continue
+            v("Shorts on calm days too" if not c else f"No shorts when Nifty's range is under {c:g}%",
+              "short on every day, calm or not" if not c else
+              f"no shorts on days when Nifty's average daily range of the last 10 days is under {c:g}%"
+              + (f" (now {now_c:g}%)" if now_c else " (now shorts every day)"),
+              {"SHORT_MIN_NIFTY_RANGE": f"{c:g}"}, lambda r, c=c: r.update(calm=c))
     flag = rules.get("no_reentry", False)
     v("Allow a second trade in a stock that lost" if flag else "No second trade in a stock that lost today",
       "allow trading a stock again after it lost today" if flag else "skip a stock for the rest of the day once its trade lost",
@@ -357,6 +371,13 @@ def _stretch_band(o):
     return "under 0.3x" if s < 0.3 else "0.3x – 0.6x" if s < 0.6 else "0.6x – 1x" if s < 1 else "over 1x"
 
 
+def _calm_band(o):
+    r = o.get("nifty_range")
+    if r is None:
+        return None
+    return "under 0.8%" if r < 0.8 else "0.8% – 1%" if r < 1 else "1% – 1.2%" if r < 1.2 else "over 1.2%"
+
+
 def _more_angles(taken, everything=None):
     """Extra breakdowns: stretch, re-entries, stock price, most-traded stocks."""
     rep = _repeat(taken)
@@ -368,6 +389,12 @@ def _more_angles(taken, everything=None):
             out.append(dict(title=f"Stretch at entry, {word} (every signal)", rows=t,
                             note=(note(t, "stretch") + " Stretch = how far the stock already moved your way today, in "
                                   "normal daily ranges. If the high rows lose, a stretch limit can skip them.").strip()))
+    t = _bucket_table([o for o in everything or [] if o.get("side") == "SELL"], _calm_band,
+                      ["under 0.8%", "0.8% – 1%", "1% – 1.2%", "over 1.2%"])
+    if t:
+        out.append(dict(title="Nifty's 10-day daily range, shorts (every signal)", rows=t,
+                        note=(note(t, "market range") + " A low range = a calm market where stocks barely move. If "
+                              "the low rows lose, the calm-market gate can switch shorts off on those days.").strip()))
     for title, key, order, what in (
             ("Same stock again the same day (your trades)", lambda o: rep.get(id(o)),
              ["first time that day", "again, after it won", "again, after it lost"], "re-entry"),
@@ -594,7 +621,8 @@ def advise(cfg, books, opps, tests=None):
              "FRESH_SIGNAL_ONLY": "Fresh signals only", "SQUARE_OFF_TIME": "Square-off time",
              "EXIT_AFTER_MISSED_ALERTS": "Exit after missed alerts",
              "NO_REENTRY_AFTER_LOSS": "Second trade in a stock that lost",
-             "SHORT_MAX_STRETCH": "Short: stretch limit", "LONG_MAX_STRETCH": "Long: stretch limit"}
+             "SHORT_MAX_STRETCH": "Short: stretch limit", "LONG_MAX_STRETCH": "Long: stretch limit",
+             "SHORT_MIN_NIFTY_RANGE": "Short: calm-market gate"}
     suggested = {names.get(k, k) for g in good for k in g["settings"]}
     for group, deltas in keep.items():
         if names.get(group, group) not in suggested and deltas and max(deltas) < need:

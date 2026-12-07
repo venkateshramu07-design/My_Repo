@@ -197,10 +197,10 @@ class GrowwBroker:
         self._ltp_cache[key] = (time.monotonic(), out)
         return out
 
-    def daily_stats(self, symbol, day):
-        """Yesterday's close and the stock's normal daily range (average (high - low) / close of the 14 trading days
+    def daily_stats(self, symbol, day, days=14):
+        """Yesterday's close and the stock's normal daily range (average (high - low) / close of the `days` trading days
         before `day`, in %): dict(prev_close, range) (cached for the day), or None without daily candles."""
-        key = ("dr", symbol, day)
+        key = ("dr", symbol, day, days)
         if key in self._ltp_cache:
             return self._ltp_cache[key][1]
         g = self.client()
@@ -208,7 +208,7 @@ class GrowwBroker:
             trading_symbol=symbol, exchange=self.cfg.exchange, segment=g.SEGMENT_CASH,
             start_time=f"{day - timedelta(days=40):%Y-%m-%d} 09:15:00",
             end_time=f"{day - timedelta(days=1):%Y-%m-%d} 15:30:00", interval_in_minutes=1440, timeout=8)
-        value = daily_range_from(r, day)
+        value = daily_range_from(r, day, days)
         self._ltp_cache[key] = (time.monotonic(), value)
         return value
 
@@ -453,9 +453,11 @@ class PaperBroker:
                 log.warning("[PAPER] quote failed for %s: %s", symbol, e)
         return None
 
-    def daily_stats(self, symbol, day):
+    def daily_stats(self, symbol, day, days=14):
         f = getattr(self.data, "daily_stats", None)
-        return f(symbol, day) if f else None
+        if not f:
+            return None
+        return f(symbol, day) if days == 14 else f(symbol, day, days)
 
     def available_margin(self):
         return None  # paper trades use no real margin, so the check is skipped

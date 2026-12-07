@@ -250,9 +250,9 @@ class HistoryPrices:
     def index_day_change(self):
         return self.day_change_pct("NIFTY")
 
-    def daily_stats(self, sym, day=None):
+    def daily_stats(self, sym, day=None, days=14):
         """Yesterday's close and the stock's normal daily range before the simulated day (see broker.daily_range_from)."""
-        key = (self.day, sym)
+        key = (self.day, sym, days)
         if key in _ranges:
             return _ranges[key]
         start = f"{self._date - timedelta(days=40):%Y-%m-%d} 09:15:00"
@@ -272,7 +272,7 @@ class HistoryPrices:
                         r = self._call("old", sym, 1440, start, end)
                     if isinstance(r, dict) and "candles" not in r and isinstance(r.get("payload"), dict):
                         r = r["payload"]
-                    value = daily_range_from(r, self._date)
+                    value = daily_range_from(r, self._date, days)
                     break
                 except Exception as e:
                     self._note(f"{how} daily {sym}: {type(e).__name__}: {str(e)[:100]}")
@@ -369,6 +369,7 @@ def summarize(result, cfg):
 
 
 REASONS = [  # (text in the bot's decision, reason shown to you) — checked in this order
+    ("calm market", "Calm market: no shorts today"),
     ("daily loss limit", "Daily loss limit hit"),
     ("did not close in profit", "2nd trade only after a profit"),
     ("trade lost today", "Stopped after a losing trade"),
@@ -453,6 +454,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
                                  long_second_only_after_win=False, second_only_after_win=False, daily_loss_limit=0,
                                  stop_after_loss=False, long_stop_after_loss=False,   # every signal, even after a loss
                                  max_prior_move_pct=0, short_max_stretch=0, long_max_stretch=0,  # even stretched ones,
+                                 short_min_nifty_range=0,                              # and shorts on calm days,
                                  stretch_scores=True,                                  # with each one's stretch recorded
                                  paper_capital=0)                                 # and no capital limit
     clock = [datetime.combine(day, time(9, 15), tzinfo=IST)]
