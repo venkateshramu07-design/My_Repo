@@ -89,6 +89,7 @@ class GrowwBroker:
         self._lock = threading.Lock()
         self._ltp_cache = {}
         self._nifty_hist = []   # (time, Nifty price) seen today, for "Nifty's last 30 minutes"
+        self._nifty_open = None   # (day, Nifty's opening price)
         self._margin_cache = {}
 
     # Groww access tokens expire every day around 6 AM. Log in again when the current login is from before the
@@ -266,6 +267,8 @@ class GrowwBroker:
                 if q.get("last_price"):
                     self._nifty_hist.append((now_ist(), float(q["last_price"])))
                     del self._nifty_hist[:-400]
+                if (q.get("ohlc") or {}).get("open"):
+                    self._nifty_open = (now_ist().date(), float(q["ohlc"]["open"]))
                 if q.get("day_change_perc") is not None:
                     val = float(q["day_change_perc"])
                 elif q.get("last_price") and (q.get("ohlc") or {}).get("close"):
@@ -274,6 +277,13 @@ class GrowwBroker:
                     break
         self._ltp_cache[("i", "NIFTY")] = (time.monotonic(), val)
         return val
+
+    def index_since_open(self):
+        """Nifty 50's % move since today's open, or None if Groww doesn't give it."""
+        self.index_day_change()
+        if not (self._nifty_open and self._nifty_open[0] == now_ist().date() and self._nifty_hist):
+            return None
+        return (self._nifty_hist[-1][1] / self._nifty_open[1] - 1) * 100
 
     def available_margin(self):
         """Margin free for intraday (MIS) equity trades, in rupees, or None if Groww doesn't say."""
@@ -479,6 +489,9 @@ class PaperBroker:
 
     def index_change(self, minutes, now):
         return self.data.index_change(minutes, now) if self.data and hasattr(self.data, "index_change") else None
+
+    def index_since_open(self):
+        return self.data.index_since_open() if self.data and hasattr(self.data, "index_since_open") else None
 
     def avg_volume(self, symbol, now):
         return self.data.avg_volume(symbol, now) if self.data and hasattr(self.data, "avg_volume") else None

@@ -382,6 +382,19 @@ class Engine:
         change = (price / d["prev_close"] - 1) * 100
         return round((-change if side == "SELL" else change) / d["range"], 2)
 
+    def nifty_now(self):
+        """(Nifty's % change today, Nifty's % move since today's open) at this moment, for the record; None when
+        unknown. Only recorded, never used to decide."""
+        out = []
+        for f in ("index_day_change", "index_since_open"):
+            try:
+                v = getattr(self.broker, f)() if hasattr(self.broker, f) else None
+            except Exception as e:
+                self.log.warning("Nifty %s unavailable: %s", f, e)
+                v = None
+            out.append(round(v, 2) if v is not None else None)
+        return tuple(out)
+
     def nifty_range(self):
         """Nifty 50's average daily range (high - low) / close in % over the 10 trading days before today: a calm
         market reads below about 1%. None without data."""
@@ -511,8 +524,10 @@ class Engine:
             self.notify(f"Entry FAILED for {symbol}: {e}")
             return f"entry failed: {e}"
         entry = avg or price
+        nifty_day, nifty_open = self.nifty_now()
         trade_id = self.store.add_trade(
             day=now.date().isoformat(), symbol=symbol, side=side, qty=filled, scan_name=scan,
+            nifty_day=nifty_day, nifty_open=nifty_open,
             entry_time=now.isoformat(timespec="seconds"), entry_price=entry,
             last_signal_at=now.isoformat(timespec="seconds"), status="OPEN", book=B.name, note=note, stretch=stretch,
             nifty_range=nifty_range,

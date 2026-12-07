@@ -1873,3 +1873,36 @@ def test_advisor_suggests_the_calm_market_gate_when_calm_days_lose():
     assert top["settings"] == {"SHORT_MIN_NIFTY_RANGE": "0.8"} or top["settings"]["SHORT_MIN_NIFTY_RANGE"] in ("0.8", "0.9", "1")
     assert top["delta"] == 12 * 400
     assert any(p["title"].startswith("Nifty's 10-day daily range, shorts") for p in a["perspectives"])
+
+
+class _NiftyData(_StretchData):
+    def index_day_change(self): return 0.87
+    def index_since_open(self): return 0.31
+
+
+def test_every_trade_records_nifty_today_and_since_open(monkeypatch):
+    b = Bot(monkeypatch, max_prior_move_pct=0)
+    b.broker.data = _NiftyData()
+    b.at("11:00")
+    assert "entered SELL NEAR" in b.alert("NEAR", "100")
+    t = b.store.active_trade()
+    assert (t["nifty_day"], t["nifty_open"]) == (0.87, 0.31)
+
+
+def test_nifty_record_missing_does_not_block_a_trade(monkeypatch):
+    b = Bot(monkeypatch, max_prior_move_pct=0)
+    b.at("11:00")
+    assert "entered SELL AAA" in b.alert("AAA", "100")
+    t = b.store.active_trade()
+    assert t["nifty_day"] is None and t["nifty_open"] is None
+
+
+def test_groww_nifty_since_open_from_quote(monkeypatch):
+    import broker as br
+    gb = br.GrowwBroker.__new__(br.GrowwBroker)
+    gb._ltp_cache, gb._nifty_hist, gb._nifty_open = {}, [], None
+    class G:
+        SEGMENT_CASH = "CASH"
+        def get_quote(self, **k): return dict(last_price=26100.0, day_change_perc=0.5, ohlc=dict(open=26000.0, close=25970.0))
+    gb.client = lambda: G()
+    assert round(gb.index_since_open(), 3) == round((26100 / 26000 - 1) * 100, 3)

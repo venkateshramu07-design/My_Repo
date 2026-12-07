@@ -250,6 +250,12 @@ class HistoryPrices:
     def index_day_change(self):
         return self.day_change_pct("NIFTY")
 
+    def index_since_open(self):
+        d = self._load("NIFTY")
+        p = self._price_at(d, self.clock[0])
+        o = d["opens"][0] if d["opens"] else None
+        return (p / o - 1) * 100 if p and o else None
+
     def daily_stats(self, sym, day=None, days=14):
         """Yesterday's close and the stock's normal daily range before the simulated day (see broker.daily_range_from)."""
         key = (self.day, sym, days)

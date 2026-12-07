@@ -371,6 +371,13 @@ def _stretch_band(o):
     return "under 0.3x" if s < 0.3 else "0.3x – 0.6x" if s < 0.6 else "0.6x – 1x" if s < 1 else "over 1x"
 
 
+def _nifty_open_band(o):
+    r = o.get("nifty_open")
+    if r is None:
+        return None
+    return "Nifty falling (-0.2% or more)" if r <= -0.2 else "Nifty rising (0.2% or more)" if r >= 0.2 else "Nifty flat"
+
+
 def _calm_band(o):
     r = o.get("nifty_range")
     if r is None:
@@ -389,6 +396,12 @@ def _more_angles(taken, everything=None):
             out.append(dict(title=f"Stretch at entry, {word} (every signal)", rows=t,
                             note=(note(t, "stretch") + " Stretch = how far the stock already moved your way today, in "
                                   "normal daily ranges. If the high rows lose, a stretch limit can skip them.").strip()))
+    t = _bucket_table([o for o in everything or [] if o.get("side") == "BUY"], _nifty_open_band,
+                      ["Nifty falling (-0.2% or more)", "Nifty flat", "Nifty rising (0.2% or more)"])
+    if t:
+        out.append(dict(title="Nifty since the open at entry, longs (every signal)", rows=t,
+                        note=(note(t, "Nifty move") + " Recorded to test a long rule: go long only while Nifty is "
+                              "rising since the open. Not used to decide yet.").strip()))
     t = _bucket_table([o for o in everything or [] if o.get("side") == "SELL"], _calm_band,
                       ["under 0.8%", "0.8% – 1%", "1% – 1.2%", "over 1.2%"])
     if t:

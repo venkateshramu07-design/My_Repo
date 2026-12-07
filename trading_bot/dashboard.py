@@ -141,8 +141,9 @@ def _trade_row(t, live=None, source="", engine=None, cfg=None):
     )
     if t.get("stretch") is not None:
         row["stretch"] = t["stretch"]
-    if t.get("nifty_range") is not None:
-        row["nifty_range"] = t["nifty_range"]
+    for k in ("nifty_range", "nifty_day", "nifty_open"):
+        if t.get(k) is not None:
+            row[k] = t[k]
     note = t.get("note") or ""
     if note.startswith("quality ") and row["reason"] == note:   # old trades: the score that was removed
         row["reason"] = ""
