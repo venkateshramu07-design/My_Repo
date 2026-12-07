@@ -240,7 +240,8 @@
     .top .wrap { gap: 6px; } .brand { font-size: 13px; } #reportBtn { order: 5; }
     .kpi .v { white-space: normal; } .pos .pnl .pct { white-space: nowrap; font-size: 10.5px; }
   }
-  th.sort { cursor: pointer; user-select: none; } th.sort:hover { color: var(--text); }
+  th.sort, table.sortable thead th { cursor: pointer; user-select: none; } th.sort:hover, table.sortable thead th:hover { color: var(--text); }
+  table.sortable thead th .ar { font-size: 9px; margin-left: 3px; color: var(--accent); }
   th.sort .ar { font-size: 9px; margin-left: 3px; color: var(--accent); }
   tr.filt th { padding: 4px 6px; position: static; }
   tr.filt input, tr.filt select { width: 100%; min-width: 56px; font: inherit; font-size: 11px; text-transform: none; letter-spacing: 0;
@@ -884,7 +885,7 @@
     const persp = (A.perspectives || []).map(p => `<div class="vcard v-all" style="padding:10px 12px">
         <div class="h" style="margin-bottom:4px">${esc(p.title)}</div>
         ${p.note ? `<div style="font-size:12.5px;line-height:1.5;margin-bottom:6px">${esc(p.note)}</div>` : ""}
-        <details><summary class="muted" style="font-size:11.5px;cursor:pointer">Numbers</summary><div class="scroll"><table class="brk" style="font-size:12px">
+        <details><summary class="muted" style="font-size:11.5px;cursor:pointer">Numbers</summary><div class="scroll"><table class="brk sortable" style="font-size:12px">
           <thead><tr><th></th><th class="r">Trades</th><th class="r">Won</th><th class="r">Avg</th><th class="r">Total</th></tr></thead><tbody>
           ${p.rows.map(r => `<tr><td>${esc(r.label)}</td><td class="r num">${r.count}</td><td class="r num">${r.win_rate}%</td><td class="r num">${money(r.avg)}</td><td class="r num">${money(r.net)}</td></tr>`).join("")}
         </tbody></table></div></details></div>`).join("");
@@ -914,9 +915,10 @@
           <button class="iconbtn" type="button" style="margin-top:4px" data-copy="${esc(cmd(g.settings))}">Copy command</button></details>
         <div class="muted" style="font-size:11px;margin-top:4px">${g.full ? "Tested with a full replay of every day." : "Tested by re-picking from every signal's trades."}</div>
       </div>`; }).join("");
-    const exitRows = (A.exit_tests || []).map(x => `<tr><td style="white-space:normal">${esc(x.title)}${x.lucky ? `<div class="muted" style="font-size:11px">one day only: ${money(x.best_day_gain)} on ${esc(x.best_day)}</div>` : ""}</td><td class="r num">${money(x.delta)}</td><td class="r num">${x.trades}</td><td class="r num">${x.win_rate ?? "–"}%</td><td class="r num">${money(x.first_half)} / ${money(x.second_half)}</td></tr>`).join("");
+    const exitRows = (A.exit_tests || []).map(x => `<tr><td style="white-space:normal">${esc(x.title)}${x.lucky ? `<div class="muted" style="font-size:11px">one day only: ${money(x.best_day_gain)} on ${esc(x.best_day)}</div>` : ""}</td><td class="r num">${money(x.delta)}</td><td class="r num">${x.trades}</td><td class="r num">${x.win_rate ?? "–"}%</td><td class="r num">${money(x.first_half)}</td><td class="r num">${money(x.second_half)}</td></tr>`).join("");
     const exitBlock = exitRows ? `<details style="margin-top:8px"><summary style="font-size:12.5px;cursor:pointer"><b>Entry &amp; exit rules tested</b> (${A.exit_tests.length}, full replay of every day; yours make ${money(A.base_full.net)})</summary>
-        <div class="scroll"><table class="brk" style="font-size:12px"><thead><tr><th>Change</th><th class="r">vs yours</th><th class="r">Trades</th><th class="r">Won</th><th class="r">1st / 2nd half</th></tr></thead><tbody>${exitRows}</tbody></table></div></details>` : "";
+        <div class="muted" style="font-size:11.5px;margin:4px 0">Tap a column name to sort. Yours: 1st half ${money(A.base_full.first_half)}, 2nd half ${money(A.base_full.second_half)}.</div>
+        <div class="scroll"><table class="brk sortable" style="font-size:12px"><thead><tr><th>Change</th><th class="r">vs yours</th><th class="r">Trades</th><th class="r">Won</th><th class="r">1st half</th><th class="r">2nd half</th></tr></thead><tbody>${exitRows}</tbody></table></div></details>` : "";
     const ideaCards = (A.ideas || []).map(x => `<div class="vcard v-all" style="padding:10px 12px">
         <div class="h" style="justify-content:space-between;display:flex;gap:6px"><span>${esc(x.title)}</span>${x.kind === "setting"
           ? `<span class="status st-OPEN" title="A setting the bot already has">TRY SETTING</span>`
@@ -941,6 +943,30 @@
         ${(A.caveats || []).length ? `<ul class="muted" style="font-size:11.5px;margin:8px 0 0 16px;padding:0">${A.caveats.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}
       </div>` + perspBlock;
   }
+  // any <table class="sortable">: tap a header to sort by that column, tap again to reverse
+  const cellVal = (td) => {
+    if (!td) return "";
+    if (td.dataset.v !== undefined) return isNaN(+td.dataset.v) ? td.dataset.v : +td.dataset.v;
+    const t = td.textContent.trim();
+    if (/^\d{4}-\d\d-\d\d/.test(t)) return t;                       // a date: sort as text
+    const m = t.replace(/,/g, "").match(/\d+(\.\d+)?/);
+    if (!m) return t.toLowerCase();
+    return /[−▼]|^-/.test(t) ? -m[0] : +m[0];
+  };
+  document.addEventListener("click", (e) => {
+    const th = e.target.closest("table.sortable thead th"); if (!th) return;
+    const table = th.closest("table"), i = [...th.parentElement.children].indexOf(th), body = table.tBodies[0];
+    if (!body) return;
+    const rows = [...body.rows], dir = table.dataset.sortCol == i && table.dataset.sortDir === "desc" ? "asc" : "desc";
+    const first = cellVal(rows[0] && rows[0].cells[i]);
+    const d = (typeof first === "number" ? dir === "desc" : dir === "asc") ? -1 : 1;   // numbers: biggest first
+    rows.sort((a, b) => { const x = cellVal(a.cells[i]), y = cellVal(b.cells[i]);
+      return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * d; });
+    rows.forEach(r => body.appendChild(r));
+    table.dataset.sortCol = i; table.dataset.sortDir = dir;
+    th.parentElement.querySelectorAll("th").forEach(h => { const a = h.querySelector(".ar"); if (a) a.remove(); });
+    th.insertAdjacentHTML("beforeend", `<span class="ar">${dir === "desc" ? "▼" : "▲"}</span>`);
+  });
   document.addEventListener("click", (e) => { const b = e.target.closest("[data-copy]"); if (!b) return;
     (navigator.clipboard ? navigator.clipboard.writeText(b.dataset.copy) : Promise.reject()).then(() => { b.textContent = "Copied ✓"; setTimeout(() => b.textContent = "Copy command", 1500); }, () => {}); });
 
@@ -960,10 +986,10 @@
       ${(R.price_notes || []).length && (R.price_data[0] || R.price_data["0"] || 0) ? `<details class="muted" style="font-size:11.5px;margin-top:4px"><summary class="down">Some stocks had no Groww prices: why (send this to Claude)</summary><div class="mono" style="white-space:pre-wrap">${R.price_notes.map(esc).join("\n")}</div></details>` : ""}
       ${simStory(R)}
       ${adviceHtml(R)}
-      ${R.days > 1 ? `<div class="sub" style="margin-top:12px"><h3>Day by day</h3><div class="scroll"><table>
+      ${R.days > 1 ? `<div class="sub" style="margin-top:12px"><h3>Day by day</h3><div class="muted" style="font-size:11.5px;margin-bottom:4px">Tap a column name to sort (tap again to reverse).</div><div class="scroll"><table class="sortable">
         <thead><tr><th>Day</th><th class="r">Your rules</th><th class="r">Missed (would be)</th><th class="r">Every signal</th><th class="r">Taken / missed</th><th class="r">Running: your rules</th><th class="r">Running: every signal</th></tr></thead><tbody>
         ${R.daily.map(d => `<tr><td class="num">${esc(d.day)}</td><td class="r num"><b>${money(d.taken.net)}</b></td><td class="r num">${money(d.missed.net)}</td><td class="r num">${money(d.all.net)}</td>
-          <td class="r num dim">${d.taken.count} / ${d.missed.count}</td><td class="r num">${money(d.cum_taken)}</td><td class="r num">${money(d.cum_all)}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
+          <td class="r num dim" data-v="${d.taken.count}">${d.taken.count} / ${d.missed.count}</td><td class="r num">${money(d.cum_taken)}</td><td class="r num">${money(d.cum_all)}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
       <div class="sub" style="margin-top:12px"><h3>${R.days > 1 ? "Running total across the days" : "Running P&amp;L through the day"}</h3>
         <div class="legend2"><span><i style="background:var(--accent)"></i>Your rules (taken)</span><span><i style="background:var(--warn)"></i>Missed signals</span><span><i style="background:var(--text-3)"></i>Every signal</span></div>
         <div class="chart-box" id="simBox"><svg id="simChart" viewBox="0 0 600 240"></svg><div class="tip" id="simTip"></div></div></div>
