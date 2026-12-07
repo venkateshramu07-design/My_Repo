@@ -1711,3 +1711,25 @@ def test_two_missed_alerts_timeout_in_the_engine(monkeypatch):
     b.at("11:08"); b.tick(); assert b.active is not None          # one alert missing: still held
     b.at("11:12"); b.tick(); assert b.active is None
     assert b.store.trades_on("2026-11-27")[0]["exit_reason"] == "no signal for 11 min"
+
+
+def test_advisor_ideas_find_patterns_no_setting_covers():
+    import advisor
+    from engine import Book
+    opps = []
+    for i in range(1, 21):
+        day = f"2026-11-{i + 2:02d}"
+        # a quick loser (closed after 5 min) and a long winner each day, plus a re-entry of the loser
+        for n, (sym, ent, out, held, net, gross) in enumerate((("Q", "10:00", "10:05", 5, -150, -60),
+                                                              ("W", "10:10", "11:40", 90, 400, 480),
+                                                              ("Q", "10:30", "10:40", 10, -120, -40))):
+            opps.append(dict(day=day, id=n + 1, book="main", symbol=sym, entry_time=ent, entry_price=300,
+                             entry_at=f"{day}T{ent}:09+05:30", exit_at=f"{day}T{out}:00+05:30", net=net, gross=gross,
+                             charges=gross - net, held_min=held, exit_reason="signal no longer true", taken=True))
+    cfg = make_cfg(entry_start=t("09:30"), entry_end=t("12:00"), alert_interval_minutes=5, signal_timeout_minutes=6)
+    a = advisor.advise(cfg, {"main": Book("main", "SELL", 6, 6, 1, start=t("09:30"), end=t("12:00"))}, opps)
+    titles = {x["title"]: x for x in a["ideas"]}
+    quick = titles["Trades that end within two alerts lose"]
+    assert quick["kind"] == "setting" and quick["settings"] == {"EXIT_AFTER_MISSED_ALERTS": "2"} and quick["trades"] == 40
+    assert titles["Re-entering a stock that already lost today"]["kind"] == "new"
+    assert any(p["title"].startswith("Same stock again") for p in a["perspectives"])

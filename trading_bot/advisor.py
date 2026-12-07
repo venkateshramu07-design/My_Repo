@@ -270,17 +270,20 @@ def _held(o):
     return "up to 30 min" if m <= 31 else "30 min – 1 hour" if m <= 61 else "1 – 2 hours" if m <= 121 else "over 2 hours"
 
 
+def note(rows, what):
+    """Best and worst group of a breakdown, in words."""
+    big = [r for r in rows if r["count"] >= 5]
+    if len(big) < 2:
+        return ""
+    best, worst = max(big, key=lambda r: r["avg"]), min(big, key=lambda r: r["avg"])
+    if best["avg"] - worst["avg"] < 100:
+        return f"No big difference by {what}."
+    return (f"Best: {best['label']} ({best['win_rate']}% won, ₹{best['avg']:+,} a trade). "
+            f"Worst: {worst['label']} ({worst['win_rate']}% won, ₹{worst['avg']:+,} a trade).")
+
+
 def _perspectives(taken, everything):
     """Your trades (and every signal) broken down several ways, each with a plain-language note."""
-    def note(rows, what):
-        big = [r for r in rows if r["count"] >= 5]
-        if len(big) < 2:
-            return ""
-        best, worst = max(big, key=lambda r: r["avg"]), min(big, key=lambda r: r["avg"])
-        if best["avg"] - worst["avg"] < 100:
-            return f"No big difference by {what}."
-        return (f"Best: {best['label']} ({best['win_rate']}% won, ₹{best['avg']:+,} a trade). "
-                f"Worst: {worst['label']} ({worst['win_rate']}% won, ₹{worst['avg']:+,} a trade).")
 
     seq, n = {}, defaultdict(int)
     for o in sorted(taken, key=lambda o: (o["day"], o["entry_at"])):
@@ -308,6 +311,136 @@ def _perspectives(taken, everything):
     return out
 
 
+def _price_band(o):
+    p = o.get("entry_price") or 0
+    return ("under ₹100" if p < 100 else "₹100 – 500" if p < 500 else "₹500 – 2,000" if p < 2000 else "over ₹2,000")
+
+
+def _repeat(taken):
+    """For each trade: first time that stock today, or again after it won / lost earlier the same day."""
+    out, last = {}, {}
+    for o in sorted(taken, key=lambda o: (o["day"], o["entry_at"])):
+        k = (o["day"], o["symbol"])
+        out[id(o)] = ("first time that day" if k not in last else
+                      "again, after it lost" if last[k] <= 0 else "again, after it won")
+        last[k] = o["net"]
+    return out
+
+
+def _more_angles(taken):
+    """Extra breakdowns: re-entries, stock price, most-traded stocks."""
+    rep = _repeat(taken)
+    out = []
+    for title, key, order, what in (
+            ("Same stock again the same day (your trades)", lambda o: rep.get(id(o)),
+             ["first time that day", "again, after it won", "again, after it lost"], "re-entry"),
+            ("Stock price (your trades)", _price_band, ["under ₹100", "₹100 – 500", "₹500 – 2,000", "over ₹2,000"],
+             "stock price")):
+        t = _bucket_table(taken, key, order)
+        if t:
+            out.append(dict(title=title, rows=t, note=note(t, what)))
+    by = defaultdict(list)
+    for o in taken:
+        by[o["symbol"]].append(o)
+    top = sorted(by.items(), key=lambda kv: (-len(kv[1]), sum(o["net"] for o in kv[1])))[:8]
+    if top and len(top[0][1]) >= 3:
+        rows = [dict(label=k, count=len(v), win_rate=round(sum(o["net"] > 0 for o in v) / len(v) * 100),
+                     net=round(sum(o["net"] for o in v)), avg=round(sum(o["net"] for o in v) / len(v))) for k, v in top]
+        out.append(dict(title="Stocks you traded most (your trades)", rows=rows,
+                        note=note(rows, "stock") if len(top[0][1]) >= 5 else
+                        "No stock was traded often enough to judge it on its own."))
+    return out
+
+
+def _ideas(cfg, taken, opps, need, exit_tests):
+    """Patterns in the trades that the tested settings can't fix (or that point to one worth testing).
+    Each: dict(title, saw, idea, kind="setting"|"new", settings, lost, trades). `lost` is what those trades made:
+    a rough upper bound of what the idea could save, ignoring knock-on effects."""
+    out = []
+    every = cfg.alert_interval_minutes or 15
+    floor = -max(300, need / 2)
+
+    def add(title, saw, idea, rows, kind="new", settings=None):
+        net = round(sum(o["net"] for o in rows))
+        days = len({o["day"] for o in rows})
+        if len(rows) >= 6 and days >= 3 and net <= floor:
+            out.append(dict(title=title, saw=saw, idea=idea, kind=kind, settings=settings or {}, lost=net,
+                            label="Those trades made",
+                            trades=len(rows), days=days))
+
+    # 1) trades that ended almost at once
+    quick = [o for o in taken if (o.get("held_min") or 0) <= 2 * every]
+    if quick:
+        won = round(sum(o["net"] > 0 for o in quick) / len(quick) * 100)
+        missed_now = getattr(cfg, "exit_after_missed", 1)
+        test = next((x for x in exit_tests or [] if x.get("settings", {}).get("EXIT_AFTER_MISSED_ALERTS")), None)
+        tested_worse = test is not None and test["delta"] < need
+        if won <= 35:
+            if missed_now == 1 and not tested_worse:
+                add("Trades that end within two alerts lose",
+                    f"{len(quick)} trades closed within {2 * every:g} min of entry; only {won}% of them won.",
+                    "Hold through one missing alert: set EXIT_AFTER_MISSED_ALERTS=2 (tested above"
+                    + (f": {'+' if test and test['delta'] >= 0 else ''}₹{test['delta']:,} vs yours" if test else "") + ").",
+                    quick, kind="setting", settings={"EXIT_AFTER_MISSED_ALERTS": "2"})
+            else:
+                add("Trades that end quickly lose" + (" (and holding through a missed alert didn't fix it)" if tested_worse else ""),
+                    f"{len(quick)} trades closed within {2 * every:g} min of entry; only {won}% of them won.",
+                    f"A minimum holding time (e.g. {3 * every:g} min, the stop-loss still applies) could keep these"
+                    " trades open long enough to work.", quick)
+    # 2) charges
+    gross = sum(o.get("gross") or 0 for o in taken)
+    charges = sum(o.get("charges") or 0 for o in taken)
+    if taken and gross > 0 and charges >= 0.5 * gross and charges >= 1000:
+        out.append(dict(title="Charges eat most of the profit", kind="new", settings={}, trades=len(taken), label="Charges paid",
+                        days=len({o["day"] for o in taken}), lost=-round(charges),
+                        saw=f"Before charges your trades made ₹{gross:,.0f}; charges took ₹{charges:,.0f} "
+                            f"({charges / gross * 100:.0f}%), about ₹{charges / len(taken):,.0f} a trade.",
+                        idea="Fewer, longer trades keep more: e.g. slower alerts (15-min instead of 5-min), "
+                             "or a rule to skip a signal when the expected move is small."))
+    # 3) a weekday that loses
+    wd = defaultdict(list)
+    for o in taken:
+        wd[WEEKDAYS[datetime.strptime(o["day"], "%Y-%m-%d").weekday()]].append(o)
+    for d, rows in wd.items():
+        net = sum(o["net"] for o in rows)
+        rest = sum(o["net"] for o in taken) - net
+        bad_days = sum(1 for x in {o["day"] for o in rows} if sum(o["net"] for o in rows if o["day"] == x) < 0)
+        if net < 0 < rest and bad_days * 2 >= len({o["day"] for o in rows}):
+            add(f"{d}days lose", f"{len(rows)} trades on {d}days made ₹{net:,.0f}; the other days made ₹{rest:,.0f}.",
+                f"A setting to skip {d}days. Check on a longer run first: one weekday can be bad by chance.", rows)
+    # 4) an hour in the middle of the window that loses (the window edges are already tested)
+    hours = defaultdict(list)
+    for o in taken:
+        hours[o["entry_time"][:2]].append(o)
+    last = (datetime(2000, 1, 1, cfg.entry_end.hour, cfg.entry_end.minute) - timedelta(minutes=1)).strftime("%H")
+    for h in sorted(h for h in hours if f"{cfg.entry_start:%H}" < h < last):
+        rows = hours[h]
+        add(f"Entries between {h}:00 and {int(h) + 1:02d}:00 lose",
+            f"{len(rows)} trades entered in that hour made ₹{sum(o['net'] for o in rows):,.0f}.",
+            f"A break in the trade window (no new entries {h}:00 – {int(h) + 1:02d}:00).", rows)
+    # 5) the same stock again after it lost the same day
+    rep = _repeat(taken)
+    again = [o for o in taken if rep.get(id(o)) == "again, after it lost"]
+    add("Re-entering a stock that already lost today",
+        f"{len(again)} trades re-entered a stock that had closed at a loss earlier the same day.",
+        "A rule: no second trade in a stock that lost today.", again)
+    # 6) stocks that keep losing
+    by = defaultdict(list)
+    for o in taken:
+        by[o["symbol"]].append(o)
+    bad = sorted(((k, v) for k, v in by.items() if len(v) >= 4 and sum(x["net"] > 0 for x in v) <= len(v) // 4),
+                 key=lambda kv: sum(o["net"] for o in kv[1]))[:3]
+    rows = [o for _, v in bad for o in v]
+    if bad:
+        add("A few stocks keep losing",
+            "; ".join(f"{k}: {len(v)} trades, {sum(x['net'] > 0 for x in v)} won, ₹{sum(x['net'] for x in v):,.0f}"
+                      for k, v in bad) + ".",
+            "A list of stocks to skip. Careful: this is hindsight, so test it on a later period before trusting it.",
+            rows)
+    out.sort(key=lambda x: x["lost"])
+    return out[:5]
+
+
 def _risk(s, base):
     """A warning when a change makes the bad stretches clearly worse, even if it makes more overall."""
     worse = []
@@ -326,7 +459,7 @@ def advise(cfg, books, opps, tests=None):
     taken = [o for o in opps if o.get("taken")]
     if len(days) < 5 or len(opps) < 20:
         return dict(ready=False, why="Run at least 5 trading days to get suggestions (more is better: 2–3 months).",
-                    perspectives=_perspectives(taken, opps))
+                    perspectives=_perspectives(taken, opps) + _more_angles(taken))
     rules = rules_of(cfg, books)
     enough = len(days) >= 20 and len(taken) >= 30    # "strong" needs enough days to mean something
     base_rows = replay(opps, rules)
@@ -443,4 +576,5 @@ def advise(cfg, books, opps, tests=None):
                 margin_per_trade=getattr(cfg, "margin_per_trade", 0), matched=matched, taken=len(taken), base=base,
                 need=round(need), suggestions=good[:8], fine=sorted(set(fine)), tried=len(tried) + len(exit_tests),
                 exit_tests=exit_tests, base_full=_test_stats(tests["base"], days) if tests and tests.get("base") else None,
-                perspectives=_perspectives(taken, opps), caveats=caveats)
+                perspectives=_perspectives(taken, opps) + _more_angles(taken), caveats=caveats,
+                ideas=_ideas(cfg, taken, opps, need, exit_tests))

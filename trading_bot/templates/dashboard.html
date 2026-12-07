@@ -917,12 +917,25 @@
     const exitRows = (A.exit_tests || []).map(x => `<tr><td style="white-space:normal">${esc(x.title)}${x.lucky ? `<div class="muted" style="font-size:11px">one day only: ${money(x.best_day_gain)} on ${esc(x.best_day)}</div>` : ""}</td><td class="r num">${money(x.delta)}</td><td class="r num">${x.trades}</td><td class="r num">${x.win_rate ?? "–"}%</td><td class="r num">${money(x.first_half)} / ${money(x.second_half)}</td></tr>`).join("");
     const exitBlock = exitRows ? `<details style="margin-top:8px"><summary style="font-size:12.5px;cursor:pointer"><b>Entry &amp; exit rules tested</b> (${A.exit_tests.length}, full replay of every day; yours make ${money(A.base_full.net)})</summary>
         <div class="scroll"><table class="brk" style="font-size:12px"><thead><tr><th>Change</th><th class="r">vs yours</th><th class="r">Trades</th><th class="r">Won</th><th class="r">1st / 2nd half</th></tr></thead><tbody>${exitRows}</tbody></table></div></details>` : "";
+    const ideaCards = (A.ideas || []).map(x => `<div class="vcard v-all" style="padding:10px 12px">
+        <div class="h" style="justify-content:space-between;display:flex;gap:6px"><span>${esc(x.title)}</span>${x.kind === "setting"
+          ? `<span class="status st-OPEN" title="A setting the bot already has">TRY SETTING</span>`
+          : `<span class="status st-CLOSED" title="The bot has no setting for this yet: ask Claude to add it, then the Simulator tests it">NEEDS NEW SETTING</span>`}</div>
+        <div style="font-size:12.5px;line-height:1.5;margin:4px 0"><span class="dim">Seen:</span> ${esc(x.saw)}</div>
+        <div style="font-size:12.5px;line-height:1.5"><span class="dim">Idea:</span> ${esc(x.idea)}</div>
+        <div class="muted" style="font-size:11.5px;margin-top:4px">${esc(x.label || "Those trades made")}: ${money(x.lost)} · ${x.trades} trades on ${x.days} days${x.kind === "setting" ? "" : " · not tested yet: ask Claude to add this setting so the Simulator can test it"}</div>
+        ${x.kind === "setting" && Object.keys(x.settings || {}).length ? `<button class="iconbtn" type="button" style="margin-top:6px" data-copy="${esc(cmd(x.settings))}">Copy command</button>` : ""}
+      </div>`).join("");
+    const ideaBlock = ideaCards ? `<div style="margin-top:12px"><div style="font-size:13px;margin-bottom:4px"><b>Ideas from patterns in your trades</b></div>
+        <div class="muted" style="font-size:11.5px;margin-bottom:6px">Things the tested settings above don't cover. The amount is what those trades made: a rough guide to what the idea could save, not a tested result.</div>
+        <div class="cmp" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">${ideaCards}</div></div>` : "";
     const none = `<div class="sub" style="font-size:13px;line-height:1.6;border-left:3px solid var(--up)">None of the ${A.tried} changes I tried would have made clearly more (at least ${inr(A.need)} more). <b>Your current rules look right for this period: keep them.</b></div>`;
     return `<div class="sub" style="margin-top:12px"><h3>How to improve</h3>
         <div class="muted" style="font-size:12px;line-height:1.5;margin-bottom:8px">I tried ${A.tried} changes to your rules on these ${A.days} days (${A.signals} signals, each traded on its own) and kept the ones that would have made at least ${inr(A.need)} more.
           <b>Strong</b> = better overall <i>and</i> in both halves of the period. <b>Possible</b> = better overall but worse in one half, so it could be luck.
           Your rules re-checked this way make ${money(b.net)} (${b.trades} trades; ${A.matched} of your ${A.taken} trades matched). ${A.exit_tests && A.exit_tests.length ? "Entry and exit changes (alerts in a row, stop-loss, timeout, fresh signals, square-off) were each replayed in full on every day." : "Entry and exit changes (alerts in a row, stop-loss, timeout) are tested on runs of 5 days or more."}</div>
         ${(A.suggestions || []).length ? `<div class="cmp" style="grid-template-columns:repeat(auto-fit,minmax(270px,1fr))">${cards}</div>` : none}
+        ${ideaBlock}
         ${exitBlock}
         ${(A.fine || []).length ? `<div style="font-size:12.5px;margin-top:8px"><span class="up">✓</span> <b>Already right</b> (no change helped): ${A.fine.map(esc).join(" · ")}</div>` : ""}
         ${(A.caveats || []).length ? `<ul class="muted" style="font-size:11.5px;margin:8px 0 0 16px;padding:0">${A.caveats.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}
