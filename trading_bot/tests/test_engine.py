@@ -1844,3 +1844,22 @@ def test_advisor_tests_picking_by_pick_score():
     top = a["suggestions"][0]
     assert top["settings"] == {"PICK_BY": "clean"} and top["delta"] == 15000
     assert any(p["title"].startswith("Pick score") for p in a["perspectives"])
+
+
+def test_simulator_shadow_keeps_chartink_order_when_picking_by_pick_score(monkeypatch):
+    """The 'every signal' run must keep Chartink's order, or the advisor can't compare it with the pick score."""
+    import simulate_day
+    from datetime import date
+    seen = []
+
+    def fake_run(cfg, alerts, prices, clock, day):
+        seen.append(cfg.pick_by)
+        if len(seen) == 2:
+            raise RuntimeError("stop")
+        return {}
+    monkeypatch.setattr(simulate_day, "run_variant", fake_run)
+    monkeypatch.setattr(simulate_day, "summarize", lambda r, c: r)
+    monkeypatch.setattr(simulate_day, "HistoryPrices", lambda *a, **k: None)
+    with pytest.raises(RuntimeError):
+        simulate_day.simulate(make_cfg(pick_by="clean"), [], None, date(2026, 11, 26))
+    assert seen == ["clean", "chartink"]     # your rules pick by pick score; the every-signal run keeps Chartink's order

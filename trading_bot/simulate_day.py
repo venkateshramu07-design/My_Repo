@@ -405,7 +405,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
                                  stop_after_loss=False, long_stop_after_loss=False,   # every signal, even after a loss
                                  min_quality_score=0, min_quality_score_long=0,   # every signal, weak ones included
                                  quality_scores=True,                  # but scored, so quality filters can be tested
-                                 pick_scores=True,                     # and pick-scored, to test the picking order
+                                 pick_scores=True, pick_by="chartink",   # pick-scored but kept in Chartink order, so both orders can be tested
                                  paper_capital=0)                                 # and no capital limit
     clock = [datetime.combine(day, time(9, 15), tzinfo=IST)]
     prices = HistoryPrices(client, day.isoformat(), clock, progress)
