@@ -183,6 +183,8 @@ class GrowwBroker:
         hit = self._ltp_cache.get(key)
         if hit and time.monotonic() - hit[0] < 60:
             return hit[1]
+        if (now.hour, now.minute) < (9, 16):
+            return []   # before the market opens no candle has finished (and Groww refuses an end before the start)
         g = self.client()
         r = g.get_historical_candle_data(
             trading_symbol=symbol, exchange=self.cfg.exchange, segment=g.SEGMENT_CASH,
