@@ -789,7 +789,7 @@ def test_simulator_replays_logged_alerts(bot):
     assert res["taken"]["net"] + res["missed"]["net"] == pytest.approx(res["all"]["net"], abs=0.05)
     assert res["days"] == 1 and res["daily"][0]["day"] == DAY and res["curves"]["taken"][0]["t"] == "09:15"
     decs = res["decisions"]
-    assert [d["time"] for d in decs] == ["11:00", "11:15", "11:30", "11:45", "12:00"] and "entered SELL AAA" in decs[0]["result"] and "quality: AAA " in decs[0]["result"]
+    assert [d["time"] for d in decs] == ["11:00", "11:15", "11:30", "11:45", "12:00"] and "entered SELL AAA" in decs[0]["result"]
 
 
 def test_explains_fresh_signal_skipped_when_slots_full(monkeypatch):
@@ -1008,54 +1008,6 @@ class _Market:
     def index_day_change(self): return self.nifty
 
 
-def test_quality_score_and_filter(monkeypatch):
-    b = Bot(monkeypatch, fresh_signal_only=True, max_open_trades=1, min_quality_score=5)
-    b.broker.data = _Market()
-    b.at("11:00")
-    r = b.alert("BBB,AAA", "100,100")
-    assert "quality: BBB 3/6 ✓✓✗✗✓✗, AAA 6/6 ✓✓✓✓✓✓" in r
-    assert "skipped (quality below 5): BBB 3/6 (failed: fell 0.3%+ in 30 min, signal candle 0.4%+, not already down >4%)" in r
-    assert "entered SELL AAA" in r and not any(o["symbol"] == "BBB" for o in b.broker.orders)
-    assert b.store.active_trade()["note"] == "quality 6/6 ✓✓✓✓✓✓"
-
-
-def test_quality_ranks_best_first_and_market_check(monkeypatch):
-    b = Bot(monkeypatch, fresh_signal_only=True, max_open_trades=1, min_quality_score=3)
-    m = _Market(); m.nifty = -1.2          # market already down >0.75%: that check fails for everyone
-    b.broker.data = m
-    b.at("11:00")
-    r = b.alert("BBB,AAA", "100,100")
-    assert "AAA 5/6 ✓✗✓✓✓✓" in r and "BBB 2/6" in r
-    assert "entered SELL AAA" in r                     # the better one, although listed second
-
-
-def test_quality_off_by_default_takes_first_and_shows_scores(monkeypatch):
-    b = Bot(monkeypatch, fresh_signal_only=True, max_open_trades=1, max_prior_move_pct=0)
-    b.broker.data = _Market()
-    b.at("11:00")
-    r = b.alert("BBB,AAA", "100,100")
-    assert "quality: BBB 3/6" in r and "entered SELL BBB" in r   # no filter: list order, scores only shown
-    assert b.store.active_trade()["note"] == "quality 3/6 ✓✓✗✗✓✗"
-
-
-def test_quality_first_signal_check(monkeypatch):
-    b = Bot(monkeypatch, fresh_signal_only=True, max_open_trades=2)
-    b.broker.data = _Market()
-    b.at("10:30"); b.alert("AAA", "100")
-    b.at("10:45"); b.alert("CCC", "100")          # AAA drops out (and is closed)
-    b.at("11:00"); r = b.alert("AAA", "100")      # AAA back: fresh again, but not its first signal today
-    assert "AAA 5/6 ✓✓✓✓✗✓" in r
-
-
-def test_min_quality_score_setting(monkeypatch):
-    monkeypatch.setenv("WEBHOOK_SECRET", SECRET)
-    monkeypatch.setenv("MIN_QUALITY_SCORE", "5")
-    assert Config.from_env().min_quality_score == 5
-    monkeypatch.setenv("MIN_QUALITY_SCORE", "9")
-    with pytest.raises(ValueError):
-        Config.from_env()
-
-
 class _LongMarket(_Market):
     def __init__(self, day=27):
         super().__init__(day)
@@ -1071,8 +1023,6 @@ class _LongMarket(_Market):
 
 
 def _long_bot(monkeypatch, **kw):
-    import quality
-    monkeypatch.setattr(quality, "_CAPS", {"LLL": "Largecap", "MMM": "Midcap"})
     b = Bot(monkeypatch, long_enabled=True, long_confirm_alerts=3, long_max_open=1, long_max_per_day=1, **kw)
     b.broker.data = _LongMarket()
     return b
@@ -1082,33 +1032,6 @@ def _long_alert(b, hhmm, stocks):
     b.at(hhmm)
     return b.client.post(f"/webhook-long/{SECRET}", json={"stocks": stocks, "trigger_prices": ",".join("100" for _ in stocks.split(",")),
                                                            "scan_name": "L"}).get_json()["result"]
-
-
-def test_long_quality_filter_buys_the_strong_one(monkeypatch):
-    b = _long_bot(monkeypatch, min_quality_score_long=5)
-    _long_alert(b, "10:30", "MMM,LLL"); _long_alert(b, "10:45", "MMM,LLL")
-    r = _long_alert(b, "11:00", "MMM,LLL")                  # 3rd alert in a row for both
-    assert "quality: MMM 2/6 ✗✗✗✗✓✓, LLL 6/6 ✓✓✓✓✓✓" in r
-    assert "skipped (quality below 5): MMM 2/6 (failed: rose 0.2%+ in 30 min, within 0.4% of day's high, volume 0.7x+ normal, large cap)" in r
-    assert "entered BUY LLL" in r and not any(o["symbol"] == "MMM" for o in b.broker.orders)
-    assert [t["note"] for t in b.store.active_trades("long")] == ["quality 6/6 ✓✓✓✓✓✓"]
-
-
-def test_long_quality_off_shows_scores_and_keeps_list_order(monkeypatch):
-    b = _long_bot(monkeypatch)
-    _long_alert(b, "10:30", "MMM,LLL"); _long_alert(b, "10:45", "MMM,LLL")
-    r = _long_alert(b, "11:00", "MMM,LLL")
-    assert "quality: MMM 2/6" in r and "entered BUY MMM" in r
-
-
-def test_long_quality_unknown_data_counts_as_passed(monkeypatch):
-    import quality
-    b = _long_bot(monkeypatch, min_quality_score_long=5)
-    monkeypatch.setattr(quality, "_CAPS", {})               # market cap unknown -> "?"
-    m = b.broker.data; m.index_change = lambda minutes, now: None
-    _long_alert(b, "10:30", "LLL"); _long_alert(b, "10:45", "LLL")
-    r = _long_alert(b, "11:00", "LLL")
-    assert "LLL 6/6 ✓✓✓??✓" in r and "entered BUY LLL" in r
 
 
 def test_parse_chartink_export_times():
@@ -1150,14 +1073,6 @@ def test_simulator_replays_uploaded_export(bot):
     assert res["source"].startswith("Chartink export") and res["days"] == 1 and res["day_from"] == "2026-11-26"
     assert {o["symbol"] for o in res["opportunities"]} == {"AAA", "BBB"}
     assert bot.store.trades_on("2026-11-26") == []          # the real bot's records are untouched
-
-
-def test_simulator_shows_weak_signals_and_quality_reason(monkeypatch):
-    import simulate_day
-    txt = 'no entry: x; quality: BBB 3/6 ✓✓✗✗✓✗, AAA 6/6 ✓✓✓✓✓✓; skipped (quality below 5): BBB 3/6 (failed: a, b); entered SELL AAA x10'
-    cfg = make_cfg()
-    assert simulate_day.miss_reason(txt, "2026-11-27T11:00:09+05:30", cfg, "BBB") == "Quality score too low"
-    assert simulate_day.miss_reason("no entry: already took 2 trade(s) today", "2026-11-27T11:00:09+05:30", cfg, "BBB") == "Daily trade limit used"
 
 
 def test_simulator_stop(bot):
@@ -1504,8 +1419,7 @@ def test_total_limits_count_long_and_short_together(monkeypatch):
 def test_two_in_a_row_then_one_at_a_time_until_a_loss(monkeypatch):
     b = Bot(monkeypatch, entry_start=t("10:00"), entry_end=t("12:30"), max_open_trades=6, max_trades_per_day=6,
             long_enabled=True, long_confirm_alerts=2, long_max_open=6, long_max_per_day=6, fresh_signal_only=True,
-            confirm_alerts=2, total_max_open=2, total_stop_after_loss=True, total_initial_trades=2,
-            quality_scores=False, long_pick_by_volume=False, max_prior_move_pct=0, daily_loss_limit=0)
+            confirm_alerts=2, total_max_open=2, total_stop_after_loss=True, total_initial_trades=2, long_pick_by_volume=False, max_prior_move_pct=0, daily_loss_limit=0)
     e = b.app.engine
     say = lambda hhmm, s: (b.at(hhmm), b.alert(s))[1]
     shut = lambda sym, px: e.exit(next(x for x in e.store.active_trades() if x["symbol"] == sym), "test", {sym: px})
@@ -1541,7 +1455,7 @@ def test_two_at_a_time_until_a_loss(monkeypatch):
     b = Bot(monkeypatch, entry_start=t("10:00"), entry_end=t("12:00"), max_open_trades=6, max_trades_per_day=6,
             long_enabled=True, long_confirm_alerts=1, long_max_open=6, long_max_per_day=6, fresh_signal_only=False,
             long_entry_start=t("10:00"), long_entry_end=t("14:00"), total_max_open=2, total_stop_after_loss=True,
-            total_initial_trades=0, quality_scores=False, long_pick_by_volume=False, max_prior_move_pct=0, daily_loss_limit=0)
+            total_initial_trades=0, long_pick_by_volume=False, max_prior_move_pct=0, daily_loss_limit=0)
     e = b.app.engine
     shut = lambda sym, px: e.exit(next(x for x in e.store.active_trades() if x["symbol"] == sym), "test", {sym: px})
     b.at("10:15"); assert b.alert("S1,S2").count("entered") == 2
@@ -1558,7 +1472,7 @@ def test_two_at_a_time_until_a_loss(monkeypatch):
 def test_stop_after_two_losses_with_three_open(monkeypatch):
     b = Bot(monkeypatch, entry_start=t("10:00"), entry_end=t("12:00"), max_open_trades=6, max_trades_per_day=6,
             fresh_signal_only=False, total_max_open=3, total_stop_after_loss=True, total_initial_trades=0,
-            total_losses_allowed=2, quality_scores=False, max_prior_move_pct=0, daily_loss_limit=0)
+            total_losses_allowed=2, max_prior_move_pct=0, daily_loss_limit=0)
     e = b.app.engine
     shut = lambda sym, px: e.exit(next(x for x in e.store.active_trades() if x["symbol"] == sym), "test", {sym: px})
     b.at("10:15"); r = b.alert("S1,S2,S3,S4")
@@ -1749,122 +1663,6 @@ def test_no_second_trade_in_a_stock_that_lost_today(monkeypatch):
     b2.at("11:30"); assert "entered SELL AAA" in b2.alert("AAA,BBB", "100,105")
 
 
-def test_quality_score_reads_5_minute_candles_for_5_minute_alerts(monkeypatch):
-    class M5(_Market):
-        def candles(self, s, now, minutes=15):
-            assert minutes == 5
-            from datetime import datetime as _d
-            st = lambda hh, mm: _d(2026, 11, 27, hh, mm, tzinfo=IST)
-            rows = {"AAA": [(st(10, 30), 100, 100.05, 99.95, 99.98), (st(10, 55), 99.8, 99.9, 99.55, 99.6)],
-                    "BBB": [(st(10, 30), 100, 100.02, 99.99, 100.0), (st(10, 55), 100, 100.03, 99.99, 100.0)]}
-            return [c for c in rows.get(s, []) if c[0].timestamp() + 300 <= now.timestamp()]
-    b = Bot(monkeypatch, fresh_signal_only=True, max_open_trades=1, min_quality_score=5,
-            alert_interval_minutes=5, signal_timeout_minutes=6)
-    b.broker.data = M5()
-    b.at("11:00")
-    r = b.alert("BBB,AAA", "100,100")
-    assert "AAA 6/6" in r and "entered SELL AAA" in r                # pushed 0.4% in 30 min, 0.35% candle
-    assert "signal candle 0.25%+" in r and "BBB 3/6" in r
-
-
-def test_advisor_tests_quality_filters():
-    import advisor
-    from engine import Book
-    opps = []
-    for i in range(1, 26):
-        day = f"2026-11-{i + 1:02d}"
-        for n, (sym, q, net) in enumerate((("HI", 6, 500), ("LO", 2, -300))):
-            ent = "10:30" if n == 0 else "10:45"
-            opps.append(dict(day=day, id=n + 1, book="main", symbol=sym, entry_time=ent, entry_price=300, qscore=q,
-                             entry_at=f"{day}T{ent}:09+05:30", exit_at=f"{day}T11:30:00+05:30", net=net, gross=net + 60,
-                             charges=60, held_min=60, exit_reason="signal no longer true", taken=True))
-    cfg = make_cfg(entry_start=t("10:00"), entry_end=t("12:00"), quality_scores=False)
-    a = advisor.advise(cfg, {"main": Book("main", "SELL", 6, 6, 1, start=t("10:00"), end=t("12:00"))}, opps)
-    top = a["suggestions"][0]
-    assert top["settings"]["MIN_QUALITY_SCORE"] in ("3", "4", "5", "6") and top["delta"] == 7500
-
-
-def test_quality_first_check_counts_the_alerts_in_a_row_as_one_run(monkeypatch):
-    b = Bot(monkeypatch, fresh_signal_only=False, confirm_alerts=2, max_open_trades=2)
-    b.broker.data = _Market()
-    b.at("10:45"); b.alert("AAA", "100")
-    b.at("11:00"); r = b.alert("AAA", "100")        # 2nd alert in a row: still its first run today
-    assert "entered SELL AAA" in r and "AAA 6/6" in r
-
-
-def test_quality_time_check_follows_your_window(monkeypatch):
-    b = Bot(monkeypatch, fresh_signal_only=True, max_open_trades=2, entry_start=t("09:45"), entry_end=t("12:00"))
-    b.broker.data = _Market()
-    b.at("09:50"); r = b.alert("AAA", "100")
-    assert "quality: AAA " in r and r.split("quality: AAA ")[1][4] == "✓"     # 1st mark = time: ✓ at 9:50
-
-
-class _PickMarket(_Market):
-    """5-minute candles: CLEAN falls in a straight line, CHOP ends lower but zig-zags."""
-    def candles(self, s, now, minutes=15):
-        from datetime import datetime as _d, timedelta as _td
-        t0 = _d(2026, 11, 27, 10, 0, tzinfo=IST)
-        if s == "CLEAN":
-            px = [100 - 0.1 * i for i in range(13)]
-        else:
-            px = [100, 101, 99, 101, 98.5, 100.5, 98.8, 100.2, 99, 99.6, 98.9, 99.4, 98.8]
-        rows = [(t0 + _td(minutes=5 * i), px[i], max(px[i], px[i + 1]), min(px[i], px[i + 1]), px[i + 1], 1000)
-                for i in range(12)]
-        return [c for c in rows if c[0] + _td(minutes=5) <= now] if minutes == 5 else []
-    def index_change(self, minutes, now): return 0.0
-
-
-def test_pick_by_clean_move_takes_the_cleanest_first(monkeypatch):
-    b = Bot(monkeypatch, fresh_signal_only=True, max_open_trades=1, quality_scores=False, pick_by="clean")
-    b.broker.data = _PickMarket()
-    b.at("11:00")
-    r = b.alert("CHOP,CLEAN", "100,100")
-    assert "picked by clean move: CLEAN" in r and "entered SELL CLEAN" in r
-    t = b.store.active_trade()
-    assert t["symbol"] == "CLEAN" and t["pick"] > 50
-    b2 = Bot(monkeypatch, fresh_signal_only=True, max_open_trades=1, quality_scores=False)   # default: list order
-    b2.broker.data = _PickMarket()
-    b2.at("11:00")
-    assert "entered SELL CHOP" in b2.alert("CHOP,CLEAN", "100,100")
-
-
-def test_advisor_tests_picking_by_pick_score():
-    import advisor
-    from engine import Book
-    opps = []
-    for i in range(1, 26):
-        day = f"2026-11-{i + 1:02d}"
-        for n, (sym, p, net) in enumerate((("CHOP", 5, -200), ("CLEAN", 80, 400))):   # Chartink lists CHOP first
-            opps.append(dict(day=day, id=n + 1, book="main", symbol=sym, entry_time="10:30", entry_price=300, pick=p,
-                             entry_at=f"{day}T10:30:09+05:30", exit_at=f"{day}T11:30:00+05:30", net=net,
-                             gross=net + 60, charges=60, held_min=60, exit_reason="signal no longer true",
-                             taken=sym == "CHOP"))
-    cfg = make_cfg(entry_start=t("10:00"), entry_end=t("12:00"), quality_scores=False)
-    a = advisor.advise(cfg, {"main": Book("main", "SELL", 1, 6, 1, start=t("10:00"), end=t("12:00"))}, opps)
-    top = a["suggestions"][0]
-    assert top["settings"] == {"PICK_BY": "clean"} and top["delta"] == 15000
-    assert any(p["title"].startswith("Pick score") for p in a["perspectives"])
-
-
-def test_simulator_shadow_keeps_chartink_order_when_picking_by_pick_score(monkeypatch):
-    """The 'every signal' run must keep Chartink's order, or the advisor can't compare it with the pick score."""
-    import simulate_day
-    from datetime import date
-    seen = []
-
-    def fake_run(cfg, alerts, prices, clock, day):
-        seen.append(cfg.pick_by)
-        if len(seen) == 2:
-            raise RuntimeError("stop")
-        return {}
-    monkeypatch.setattr(simulate_day, "run_variant", fake_run)
-    monkeypatch.setattr(simulate_day, "summarize", lambda r, c: r)
-    monkeypatch.setattr(simulate_day, "HistoryPrices", lambda *a, **k: None)
-    with pytest.raises(RuntimeError):
-        simulate_day.simulate(make_cfg(pick_by="clean"), [], None, date(2026, 11, 26))
-    assert seen == ["clean", "chartink"]     # your rules pick by pick score; the every-signal run keeps Chartink's order
-
-
 def test_simulator_retries_when_groww_refuses_a_request(monkeypatch):
     """Long runs hit Groww's rate limit now and then: a refused request is tried again, not lost."""
     import simulate_day
@@ -1922,7 +1720,7 @@ def test_simulator_gives_each_day_the_same_result_in_a_long_or_short_run(monkeyp
             alerts.append((when, "main", {"stocks": ",".join(rnd.sample(syms, 2)), "trigger_prices": ""}))
         by_day[day] = alerts
     cfg = make_cfg(entry_start=t("10:00"), entry_end=t("12:00"), max_open_trades=2, daily_loss_limit=3000,
-                   no_reentry_after_loss=True, max_prior_move_pct=0, quality_scores=False)
+                   no_reentry_after_loss=True, max_prior_move_pct=0)
     simulate_day._candles.clear()
     long_run = simulate_day.simulate_range(cfg, by_day, Client())
     last = max(by_day)

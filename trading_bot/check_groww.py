@@ -88,11 +88,11 @@ def main():
         if v is None:
             raise RuntimeError("no Nifty quote returned")
         return f"Nifty {v:+.2f}% today"
-    check("9. Nifty index (quality check: market)", "The quality score's market check will show '?' (counted as passed).", nifty)
+    check("9. Nifty index", "Nifty data is only used for information.", nifty)
     def candles():
         c = broker.candles(SYMBOL, now_ist())
         return f"{len(c)} finished 15-min candles of {SYMBOL} today" if c else "none yet (normal before 9:30 or on holidays)"
-    check("10. 15-minute candles (quality check: push + candle)", "Those two checks will show '?' (counted as passed).", candles)
+    check("10. 15-minute candles", "The long side's volume pick then keeps Chartink's order.", candles)
 
     ok = sum(results)
     print(f"\n{ok} of {len(results)} checks passed.")

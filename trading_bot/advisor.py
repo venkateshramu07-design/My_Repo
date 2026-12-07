@@ -32,9 +32,6 @@ def rules_of(cfg, books):
              initial=getattr(cfg, "total_initial_trades", 0) or 0,
              loss_limit=getattr(cfg, "daily_loss_limit", 0) or 0,
              no_reentry=bool(getattr(cfg, "no_reentry_after_loss", False)),
-             pick=getattr(cfg, "pick_by", "chartink"),
-             quality=dict(main=(getattr(cfg, "min_quality_score", 0) or 0) if getattr(cfg, "quality_scores", True) else 0,
-                          long=(getattr(cfg, "min_quality_score_long", 0) or 0) if getattr(cfg, "quality_scores", True) else 0),
              sides={})
     for name, b in books.items():
         r["sides"][name] = dict(start=b.start or cfg.entry_start, end=b.end or cfg.entry_end, open=b.max_open,
@@ -51,10 +48,7 @@ def replay(opps, rules):
             by_day[o["day"]].append(o)
     picked = []
     for day in sorted(by_day):
-        clean = rules.get("pick") == "clean"
-        rows = sorted(by_day[day], key=lambda o: (o["entry_at"], o["book"] != "main",
-                                                  -(o["pick"] if clean and o.get("pick") is not None else -999) if clean else 0,
-                                                  o.get("id", 0)))
+        rows = sorted(by_day[day], key=lambda o: (o["entry_at"], o["book"] != "main", o.get("id", 0)))
         open_, taken, lost, booked, lost_syms = [], defaultdict(int), defaultdict(int), [0.0], set()
         for o in rows:
             side = rules["sides"].get(o["book"])
@@ -73,9 +67,6 @@ def replay(opps, rules):
             if rules.get("loss_limit") and booked[0] <= -rules["loss_limit"]:
                 continue    # daily loss limit hit (open trades it would close early are not re-priced here)
             if rules.get("no_reentry") and o["symbol"] in lost_syms:
-                continue
-            q = (rules.get("quality") or {}).get(o["book"], 0)
-            if q and o.get("qscore") is not None and o["qscore"] < q:
                 continue
             if any(x["symbol"] == o["symbol"] for x in open_):
                 continue
@@ -170,25 +161,6 @@ def _variants(rules):
               f"{word[name]} window starts at {_hm(st)} instead of {_hm(s['start'])}",
               {start_key: _hm(st), **keep_long},
               lambda r, n=name, st=st: r["sides"][n].update(start=st))
-    for name in sides:
-        now_q = (rules.get("quality") or {}).get(name, 0)
-        env = "MIN_QUALITY_SCORE" if name == "main" else "MIN_QUALITY_SCORE_LONG"
-        for q in (0, 3, 4, 5, 6):
-            if q == now_q:
-                continue
-            title = (f"{word[name].capitalize()}: no quality filter" if not q
-                     else f"{word[name].capitalize()}: only signals scoring {q}+ of 6")
-            change = (f"{word[name]}s: take signals whatever their quality score" if not q else
-                      f"{word[name]}s: take only signals with a quality score of {q} or more"
-                      + (f" instead of {now_q}" if now_q else " (now no filter)"))
-            v(title, change, {env: str(q), "QUALITY_SCORES": "true"},
-              lambda r, n=name, q=q: r.setdefault("quality", {}).update({n: q}))
-    if rules.get("pick") == "clean":
-        v("Take signals in Chartink's order", "several signals at once: take them in Chartink's order, not by pick score",
-          {"PICK_BY": "chartink"}, lambda r: r.update(pick="chartink"))
-    else:
-        v("Pick the cleanest move first", "several signals at once: take the one with the best pick score (clean move,"
-          " beating Nifty) first instead of Chartink's order", {"PICK_BY": "clean"}, lambda r: r.update(pick="clean"))
     flag = rules.get("no_reentry", False)
     v("Allow a second trade in a stock that lost" if flag else "No second trade in a stock that lost today",
       "allow trading a stock again after it lost today" if flag else "skip a stock for the rest of the day once its trade lost",
@@ -363,23 +335,10 @@ def _repeat(taken):
     return out
 
 
-def _pick_band(o):
-    p = o.get("pick")
-    if p is None:
-        return None
-    return "+50 and up" if p >= 50 else "+20 to +50" if p >= 20 else "0 to +20" if p >= 0 else "below 0"
-
-
 def _more_angles(taken, everything=None):
-    """Extra breakdowns: pick score, re-entries, stock price, most-traded stocks."""
+    """Extra breakdowns: re-entries, stock price, most-traded stocks."""
     rep = _repeat(taken)
     out = []
-    t = _bucket_table(everything or [], _pick_band, ["+50 and up", "+20 to +50", "0 to +20", "below 0"])
-    if t:
-        n = note(t, "pick score")
-        out.append(dict(title="Pick score: clean move + beating Nifty (every signal)", rows=t,
-                        note=(n + " " if n else "") + "If higher scores do clearly better, picking by score "
-                             "(PICK_BY=clean) helps when several signals come at once."))
     for title, key, order, what in (
             ("Same stock again the same day (your trades)", lambda o: rep.get(id(o)),
              ["first time that day", "again, after it won", "again, after it lost"], "re-entry"),
@@ -605,9 +564,7 @@ def advise(cfg, books, opps, tests=None):
              "STOP_LOSS_PCT": "Stop-loss %", "SIGNAL_TIMEOUT_MINUTES": "Missing-alert timeout",
              "FRESH_SIGNAL_ONLY": "Fresh signals only", "SQUARE_OFF_TIME": "Square-off time",
              "EXIT_AFTER_MISSED_ALERTS": "Exit after missed alerts",
-             "NO_REENTRY_AFTER_LOSS": "Second trade in a stock that lost",
-             "QUALITY_SCORES": "Quality score", "MIN_QUALITY_SCORE": "Short: quality filter",
-             "MIN_QUALITY_SCORE_LONG": "Long: quality filter", "PICK_BY": "Which signal first"}
+             "NO_REENTRY_AFTER_LOSS": "Second trade in a stock that lost"}
     suggested = {names.get(k, k) for g in good for k in g["settings"]}
     for group, deltas in keep.items():
         if names.get(group, group) not in suggested and deltas and max(deltas) < need:

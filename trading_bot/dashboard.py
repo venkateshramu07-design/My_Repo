@@ -139,17 +139,9 @@ def _trade_row(t, live=None, source="", engine=None, cfg=None):
         move_pct=round((price - entry) / entry * 100 * (-1 if side == "SELL" else 1), 2) if price and entry else None,
         margin=round((entry or 0) * (t.get("qty") or 0), 2),
     )
-    if t.get("pick") is not None:
-        row["pick"] = t["pick"]
     note = t.get("note") or ""
-    if note.startswith("quality "):
-        row["quality"] = note[8:]
-        try:
-            row["qscore"] = int(note[8])
-        except ValueError:
-            pass
-        if row["reason"] == note:
-            row["reason"] = ""
+    if note.startswith("quality ") and row["reason"] == note:   # old trades: the score that was removed
+        row["reason"] = ""
     if t.get("entry_time") and t.get("exit_time"):
         try:
             row["held_min"] = round((datetime.fromisoformat(t["exit_time"]) -
@@ -182,7 +174,7 @@ def sample(engine, force=False):
     day = now.date().isoformat()
     if now.weekday() >= 5 or not (MARKET_OPEN <= now.time() <= MARKET_CLOSE):
         return
-    try:  # keep a record of Nifty through the day (for the long quality check "Nifty rising last 30 min")
+    try:  # keep a record of Nifty through the day
         if hasattr(engine.broker, "index_day_change"):
             engine.broker.index_day_change()
     except Exception:
@@ -461,11 +453,7 @@ def build(engine, store, cfg):
             no_reentry_after_loss=getattr(cfg, "no_reentry_after_loss", False),
             timeout_min=cfg.timeout_minutes, alert_interval=cfg.alert_interval_minutes,
             exit_after_missed=getattr(cfg, "exit_after_missed", 1),
-            quality_on=getattr(cfg, "quality_scores", True),
-            quality_candle=5 if cfg.alert_interval_minutes == 5 else 15,
             code_version=_version(),
-            min_quality_score=getattr(cfg, "min_quality_score", 0),
-            min_quality_score_long=getattr(cfg, "min_quality_score_long", 0),
             decision_start=f"{cfg.decision_start:%H:%M}" if cfg.decision_start else None,
             total_max_open=getattr(cfg, "total_max_open", 0), total_max_per_day=getattr(cfg, "total_max_per_day", 0),
             total_stop_after_loss=getattr(cfg, "total_stop_after_loss", False),
@@ -475,8 +463,7 @@ def build(engine, store, cfg):
                            second_only_after_win=b.second_only_after_win,
                            stop_after_loss=getattr(b, "stop_after_loss", False), initial=getattr(b, "initial", 1),
                            window=f"{(b.start or cfg.entry_start):%H:%M}–{(b.end or cfg.entry_end):%H:%M}",
-                           pick="clean" if getattr(cfg, "pick_by", "chartink") == "clean" else
-                           "volume" if n == "long" and getattr(cfg, "long_pick_by_volume", False) else "list")
+                           pick="volume" if n == "long" and getattr(cfg, "long_pick_by_volume", False) else "list")
                    for n, b in engine.books.items()},
         ),
     )
@@ -535,14 +522,13 @@ def report_text(engine, store, cfg, day=None):
     out = [f"TRADE BOT DAY REPORT {day} ({'PAPER' if cfg.dry_run else 'LIVE'}) - made {now:%H:%M} IST",
            f"Rules: window {cfg.entry_start:%H:%M}-{cfg.entry_end:%H:%M}, fresh only={cfg.fresh_signal_only}, no re-entry after a loss={cfg.no_reentry_after_loss}, {books}, "
            f"SL {cfg.stop_loss_pct:g}%, timeout {f"{cfg.timeout_minutes:g} min" if cfg.timeout_minutes else "off"}{f", exit after {cfg.exit_after_missed} missed alerts" if cfg.exit_after_missed > 1 else ""}, square-off {cfg.square_off_time:%H:%M}, "
-           f"margin Rs{cfg.margin_per_trade:,.0f} x{'Groww per-stock leverage' if getattr(cfg, 'margin_from_groww', False) else f'{cfg.leverage:g}'}, daily loss limit Rs{cfg.daily_loss_limit:,.0f}, "
-           f"min quality short {getattr(cfg, 'min_quality_score', 0)}/6, long {getattr(cfg, 'min_quality_score_long', 0)}/6",
+           f"margin Rs{cfg.margin_per_trade:,.0f} x{'Groww per-stock leverage' if getattr(cfg, 'margin_from_groww', False) else f'{cfg.leverage:g}'}, daily loss limit Rs{cfg.daily_loss_limit:,.0f}",
            f"RESULT: {len(rows)} trades, {wins} won, {len(done) - wins} lost, net after charges Rs{net:+,.0f}",
            "", "TRADES (side symbol qty | in > out | entry > exit/now | gross charges NET | reason | price source)"]
     for r in sorted(rows, key=lambda r: r["entry_time"]):
         net_s = "" if r["net"] is None else f"{r['net']:+.0f}"
         now_px = (r["exit_price"] if r["status"] == "CLOSED" else r["live_price"]) or 0
-        out.append(f"{'SHORT' if r['side'] == 'SELL' else 'LONG'} {r['symbol']} {r['qty']}{' [Q ' + r['quality'] + ']' if r.get('quality') else ''} | {r['entry_time']} > "
+        out.append(f"{'SHORT' if r['side'] == 'SELL' else 'LONG'} {r['symbol']} {r['qty']} | {r['entry_time']} > "
                    f"{r['exit_time'] or 'open'} | {r['entry_price'] or 0:.2f} > "
                    f"{now_px:.2f} | {r['gross']:+.0f} {r['charges']:.0f} {net_s} | "
                    f"{r['reason'] or r['status']} | {r['price_source'] or 'fill'}")

@@ -228,7 +228,7 @@ class HistoryPrices:
 
     def candles(self, sym, now, minutes=15):
         """Today's finished 15- (or 5-) minute candles up to the simulated time. 5-minute candles need Groww's
-        1- or 5-minute history for that day; without it there are none (the quality checks then show "?")."""
+        1- or 5-minute history for that day; without it there are none."""
         d = self._load(sym)
         rows = d.get("c5") if minutes == 5 else d["c15"]
         size = 5 if minutes == 5 else 15
@@ -352,10 +352,6 @@ def miss_reason(decision, entry_at, cfg, symbol=None):
                 return "Stock lost earlier today"
         if "every signal is a stock that lost" in text:
             return "Stock lost earlier today"
-    if symbol and "skipped (quality below" in text:
-        part = text.split("skipped (quality below", 1)[1].split(";")[0]
-        if f" {symbol.lower()} " in f" {part.replace(',', ' ').replace(':', ' ')} ":
-            return "Quality score too low"
     m = re.search(r"outside (?:long )?entry window (\d\d:\d\d)-(\d\d:\d\d)", text)
     if m or "outside entry window" in text:
         start, end = (time.fromisoformat(m.group(1)), time.fromisoformat(m.group(2))) if m else (cfg.entry_start, cfg.entry_end)
@@ -366,17 +362,6 @@ def miss_reason(decision, entry_at, cfg, symbol=None):
         if key in text:
             return label
     return "Not traded (no entry that alert)"
-
-
-def _by_score(opps):
-    """How every signal did, grouped by side and quality score (signals without a score are left out)."""
-    g = defaultdict(list)
-    for o in opps:
-        if o.get("qscore") is not None:
-            g[(o["side"], o["qscore"])].append(o)
-    return [dict(side=k[0], score=k[1], taken=sum(1 for o in v if o["taken"]), **_sum(v),
-                 avg=round(sum(o["net"] or 0 for o in v) / len(v), 2) if v else 0)
-            for k, v in sorted(g.items(), key=lambda kv: (kv[0][0] != "SELL", kv[0][1]))]
 
 
 def _curve(rows):
@@ -408,9 +393,6 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
                                  long_entry_start=None, long_entry_end=None,
                                  long_second_only_after_win=False, second_only_after_win=False, daily_loss_limit=0,
                                  stop_after_loss=False, long_stop_after_loss=False,   # every signal, even after a loss
-                                 min_quality_score=0, min_quality_score_long=0,   # every signal, weak ones included
-                                 quality_scores=True,                  # but scored, so quality filters can be tested
-                                 pick_scores=True, pick_by="chartink",   # pick-scored but kept in Chartink order, so both orders can be tested
                                  paper_capital=0)                                 # and no capital limit
     clock = [datetime.combine(day, time(9, 15), tzinfo=IST)]
     prices = HistoryPrices(client, day.isoformat(), clock, progress)
@@ -439,12 +421,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
     for r in sorted(all_rows, key=lambda r: (r["entry_at"], r["symbol"])):
         took = (r["book"], r["symbol"], r["entry_at"]) in taken
         if took:
-            score, shadow_pick = r.get("qscore"), r.get("pick")
             r = taken[(r["book"], r["symbol"], r["entry_at"])]
-            if r.get("qscore") is None and score is not None:    # your rules may not score: keep the score
-                r = dict(r, qscore=score)
-            if r.get("pick") is None and shadow_pick is not None:
-                r = dict(r, pick=shadow_pick)
         opps.append(dict(r, exit_reason=r["reason"], taken=took,
                          reason="" if took else miss_reason(decision_at.get((r["book"], r["entry_at"])), r["entry_at"], base,
                                                             r["symbol"])))
@@ -459,7 +436,6 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
     for o in missed:
         by_reason[o["reason"]].append(o)
     reasons = sorted(({"reason": k, **_sum(v)} for k, v in by_reason.items()), key=lambda x: x["net"])
-    by_score = _by_score(opps)
     return dict(
         day=day.isoformat(),
         alerts=dict(short=sum(1 for x in alerts if x[1] == "main"), long=sum(1 for x in alerts if x[1] == "long")),
@@ -468,7 +444,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
         taken=_sum([o for o in opps if o["taken"]]), missed=_sum(missed), all=_sum(opps),
         missed_winners=round(sum(o["net"] for o in missed if (o["net"] or 0) > 0), 2),
         missed_losers=round(sum(o["net"] for o in missed if (o["net"] or 0) <= 0 and o["net"] is not None), 2),
-        reasons=reasons, opportunities=opps, by_score=by_score,
+        reasons=reasons, opportunities=opps,
         curves=dict(taken=a["curve"], missed=_curve(missed), all=_curve(opps)),
         margin_per_trade=base.margin_per_trade,
         price_data={k: sum(1 for v in prices.used.values() if v == k) for k in (1, 5, 15, 0)},
@@ -533,7 +509,7 @@ def simulate_range(base, alerts_by_day, client, progress=None, tests=None):
         missed_winners=round(sum(o["net"] for o in missed if (o["net"] or 0) > 0), 2),
         missed_losers=round(sum(o["net"] for o in missed if o["net"] is not None and o["net"] <= 0), 2),
         reasons=sorted(({"reason": k, **v} for k, v in reasons.items()), key=lambda x: x["net"]),
-        opportunities=opps, decisions=decisions, by_score=_by_score(opps),
+        opportunities=opps, decisions=decisions,
         curves=single["curves"] if single else None,   # intraday curves only for a single day
         price_data={k: sum(r.get("price_data", {}).get(k, 0) for r in per) for k in (1, 5, 15, 0)},
         price_method={k: sum(r.get("price_method", {}).get(k, 0) for r in per) for k in ("new", "old")},

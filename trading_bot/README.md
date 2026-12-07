@@ -146,16 +146,3 @@ gives exactly the same 102 trades (89 short, 13 long). Up to ₹75,000 margin in
 
 The dashboard's 📋 Report takes a date range (From / To), or `/api/report/<secret>?from=YYYY-MM-DD&to=YYYY-MM-DD`.
 
-## Quality check (short and long)
-Each fresh short signal gets a score out of 6 at the moment it arrives: entry 10:00–12:00 · Nifty not already down
-more than 0.75% · the stock fell 0.3%+ in the last 30 minutes · the signal candle's range is 0.4%+ · it's the stock's
-first signal today · the stock isn't already down more than 4%. In a study of 1,840 signals (6 Oct – 2 Dec), signals
-scoring 5–6 became real trend legs 38–52% of the time (+₹300–400 a trade), signals scoring 0–2 lost about ₹60 a trade.
-`MIN_QUALITY_SCORE=5` makes the bot take only those, best first; 0 just shows the scores. Missing data counts as passed
-and shows as "?". Scores appear in the alert decisions, the blotter, the Report and the Simulator ("by quality score").
-
-Long signals have their own checks, scored at the 3rd alert in a row (when the bot buys): the stock rose 0.2%+ in the
-last 30 minutes · it's within 0.4% of the day's high · the signal candle's volume is 0.7x+ its normal 15-minute volume ·
-it's a large cap (`marketcap.csv`, built from your Chartink exports) · Nifty rose 0.05%+ in the last 30 minutes · Nifty
-isn't down today. In a study of 444 such buys (6 Oct – 2 Dec), scores of 5–6 averaged +₹140 a trade and died at the next
-alert 28% of the time; below 5, −₹46 and 50%. `MIN_QUALITY_SCORE_LONG=5` turns the long filter on.
