@@ -360,7 +360,7 @@ def test_skips_stock_already_down_more_than_3pct(bot):
     bot.broker.day_change["INFY"] = -3.08
     bot.broker.day_change["TCS"] = -1.2
     bot.at("11:05")
-    assert bot.alert("INFY,TCS", "1074.6,2000") == "entered SELL TCS x50"
+    assert bot.alert("INFY,TCS", "1074.6,2000") == "entered SELL TCS x50; skipped INFY (already fallen 3.1% today)"
 
 
 def test_all_fresh_stocks_too_far_down_means_wait(bot):
@@ -1728,4 +1728,88 @@ def test_simulator_gives_each_day_the_same_result_in_a_long_or_short_run(monkeyp
     pick = lambda R: [(o["symbol"], o["entry_at"], o["exit_at"], o["net"], o["taken"]) for o in R["opportunities"]
                       if o["day"] == last.isoformat()]
     assert long_run["days"] == 6 and pick(long_run) and pick(long_run) == pick(short_run)
+    simulate_day._candles.clear()
+
+
+class _StretchData:
+    """Groww stand-in: yesterday's close and normal daily range per stock (both at 100 now)."""
+    prev = {"FAR": 100 / 0.97, "NEAR": 100 / 0.995}
+    def ltp(self, s): return 100.0
+    def day_change_pct(self, s): return None      # no quotes in the Groww plan: stretch must not need them
+    def daily_stats(self, s, day): return dict(prev_close=self.prev[s], range=2.0) if s in self.prev else None
+
+
+def test_stretch_limit_skips_a_short_that_already_fell_too_far(monkeypatch):
+    b = Bot(monkeypatch, max_open_trades=2, short_max_stretch=0.6, max_prior_move_pct=0)
+    b.broker.data = _StretchData()
+    b.at("11:00")
+    r = b.alert("FAR,NEAR", "100,100")
+    assert "entered SELL NEAR" in r and "skipped FAR (stretched 1.50x its normal daily range, limit 0.6x)" in r
+    t = b.store.active_trade()
+    assert t["symbol"] == "NEAR" and t["stretch"] == 0.25
+    import simulate_day
+    assert simulate_day.miss_reason(r, "2026-11-27T11:00:09+05:30", b.app.engine.cfg, "FAR") == "Stretched: already moved too far today"
+    assert simulate_day.miss_reason(r, "2026-11-27T11:00:09+05:30", b.app.engine.cfg, "NEAR") != "Stretched: already moved too far today"
+
+
+def test_stretch_off_by_default_still_records_it(monkeypatch):
+    b = Bot(monkeypatch, max_open_trades=2, max_prior_move_pct=0)
+    b.broker.data = _StretchData()
+    b.at("11:00")
+    r = b.alert("FAR,NEAR", "100,100")
+    assert "entered SELL FAR" in r and "entered SELL NEAR" in r
+    assert {t["symbol"]: t["stretch"] for t in b.store.active_trades()} == {"FAR": 1.5, "NEAR": 0.25}
+
+
+def test_stretch_without_data_trades_anyway(monkeypatch):
+    b = Bot(monkeypatch, short_max_stretch=0.6, max_prior_move_pct=0)
+    b.at("11:00")
+    assert "entered SELL AAA" in b.alert("AAA", "100")
+
+
+def test_daily_range_from_groww_candles():
+    from broker import daily_range_from
+    from datetime import date as _date, datetime as _dt
+    rows = [[int(_dt(2026, 11, d, 9, 15, tzinfo=IST).timestamp()), 100, 102, 98, 100, 1] for d in range(2, 27) if _dt(2026, 11, d).weekday() < 5]
+    rows.append([int(_dt(2026, 11, 27, 9, 15, tzinfo=IST).timestamp()), 100, 120, 80, 100, 1])   # the day itself: not used
+    assert daily_range_from({"candles": rows}, _date(2026, 11, 27)) == dict(prev_close=100.0, range=4.0)
+    assert daily_range_from({"candles": rows[:3]}, _date(2026, 11, 27)) is None
+
+
+def test_advisor_suggests_a_stretch_limit_when_stretched_shorts_lose():
+    import advisor
+    from engine import Book
+    opps = []
+    for i in range(1, 26):
+        day = f"2026-11-{i + 1:02d}"
+        for n, (sym, st, net) in enumerate((("FAR", 1.4, -600), ("NEAR", 0.3, 500))):   # Chartink lists FAR first
+            opps.append(dict(day=day, id=n + 1, book="main", side="SELL", symbol=sym, entry_time="10:30", entry_price=300,
+                             stretch=st, entry_at=f"{day}T10:30:09+05:30", exit_at=f"{day}T11:30:00+05:30", net=net,
+                             gross=net + 60, charges=60, held_min=60, exit_reason="signal no longer true",
+                             taken=sym == "FAR"))
+    cfg = make_cfg(entry_start=t("10:00"), entry_end=t("12:00"))
+    a = advisor.advise(cfg, {"main": Book("main", "SELL", 1, 6, 1, start=t("10:00"), end=t("12:00"))}, opps)
+    top = a["suggestions"][0]
+    assert top["settings"]["SHORT_MAX_STRETCH"] in ("0.5", "0.6", "0.8", "1") and top["delta"] == 25 * 1100
+    assert any(p["title"].startswith("Stretch at entry, shorts") for p in a["perspectives"])
+
+
+def test_simulator_gets_yesterday_when_the_day_is_at_the_older_service_limit(monkeypatch):
+    """Near Groww's ~3-month limit the 1-minute history has the day but not the days before: yesterday's
+    close then comes from 15-minute candles, so 'already moved' and stretch still work."""
+    import simulate_day
+    from datetime import datetime as _dt
+    monkeypatch.setattr(simulate_day._time, "sleep", lambda s: None)
+
+    class Client:
+        EXCHANGE_NSE, SEGMENT_CASH = "NSE", "CASH"
+        def get_historical_candle_data(self, trading_symbol, start_time, end_time, interval_in_minutes=1, **k):
+            day = int(_dt(2026, 11, 26, 9, 15, tzinfo=IST).timestamp())
+            if interval_in_minutes == 1:
+                return {"candles": [[day + 60 * i, 98.0, 98.5, 97.5, 98.0, 1000] for i in range(375)]}
+            prev = int(_dt(2026, 11, 25, 15, 15, tzinfo=IST).timestamp())
+            return {"candles": [[prev, 100.0, 100.0, 100.0, 100.0, 500]]}
+    simulate_day._candles.clear()
+    hp = simulate_day.HistoryPrices(Client(), "2026-11-26", [_dt(2026, 11, 26, 10, 0, tzinfo=IST)])
+    assert round(hp.day_change_pct("AAA"), 2) == -2.0
     simulate_day._candles.clear()

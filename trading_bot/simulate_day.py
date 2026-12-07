@@ -20,12 +20,13 @@ from collections import defaultdict
 from datetime import datetime, time, timedelta
 
 import dashboard
-from broker import IST, GrowwBroker, PaperBroker, groww_mis_margin_per_share, now_ist
+from broker import IST, GrowwBroker, PaperBroker, daily_range_from, groww_mis_margin_per_share, now_ist
 from config import Config
 from engine import Engine
 from store import Store
 
 _candles = {}           # (day, symbol) -> (fetched monotonic, {minute: (o, h, l, c)})
+_ranges = {}            # (day, symbol) -> dict(prev_close, range): daily candles before that day
 _candles_lock = threading.Lock()
 
 
@@ -144,6 +145,18 @@ class HistoryPrices:
             elif how != "new" or hasattr(self.g, "get_historical_candles"):
                 self._note(f"{how} {interval}-min {sym}: no candles")
         self.used[sym] = used
+        if raw and not any(x[0].date() < self._date for x in raw):
+            # near the older service's ~3-month limit it can have the day but not the days before it:
+            # get yesterday's close and normal volume from the newer service (15-min candles are enough)
+            for how in ("new", "old"):
+                try:
+                    more = [x for x in self._parse(self._call(how, sym, 15, rng0, prev1)) if x[0].date() < self._date]
+                except Exception as e:
+                    self._note(f"{how} 15-min {sym} (days before): {type(e).__name__}: {str(e)[:100]}")
+                    continue
+                if more:
+                    raw = more + raw
+                    break
         raw.sort(key=lambda x: x[0])
         today = [x for x in raw if x[0].date() == self._date]
         before = [x for x in raw if x[0].date() < self._date]
@@ -237,6 +250,39 @@ class HistoryPrices:
     def index_day_change(self):
         return self.day_change_pct("NIFTY")
 
+    def daily_stats(self, sym, day=None):
+        """Yesterday's close and the stock's normal daily range before the simulated day (see broker.daily_range_from)."""
+        key = (self.day, sym)
+        if key in _ranges:
+            return _ranges[key]
+        start = f"{self._date - timedelta(days=40):%Y-%m-%d} 09:15:00"
+        end = f"{self._date - timedelta(days=1):%Y-%m-%d} 15:30:00"
+        value = None
+        for how in ("old", "new"):
+            for wait in (0.5, 1.5):
+                try:
+                    if how == "new":
+                        const = getattr(self.g, "CANDLE_INTERVAL_DAY", None)
+                        if const is None or not hasattr(self.g, "get_historical_candles"):
+                            break
+                        r = self.g.get_historical_candles(exchange=self.g.EXCHANGE_NSE, segment=self.g.SEGMENT_CASH,
+                                                          groww_symbol=f"NSE-{sym}", start_time=start, end_time=end,
+                                                          candle_interval=const, timeout=15)
+                    else:
+                        r = self._call("old", sym, 1440, start, end)
+                    if isinstance(r, dict) and "candles" not in r and isinstance(r.get("payload"), dict):
+                        r = r["payload"]
+                    value = daily_range_from(r, self._date)
+                    break
+                except Exception as e:
+                    self._note(f"{how} daily {sym}: {type(e).__name__}: {str(e)[:100]}")
+                    _time.sleep(wait)
+            if value:
+                break
+        with _candles_lock:
+            _ranges[key] = value
+        return value
+
     def index_change(self, minutes, now):
         d = self._load("NIFTY")
         a = self._price_at(d, now - timedelta(minutes=minutes), use_open=False)
@@ -255,6 +301,8 @@ def drop_day(day):
     with _candles_lock:
         for k in [k for k in _candles if k[0] == day]:
             del _candles[k]
+        for k in [k for k in _ranges if k[0] == day]:
+            del _ranges[k]
 
 
 class Stopped(Exception):
@@ -352,6 +400,18 @@ def miss_reason(decision, entry_at, cfg, symbol=None):
                 return "Stock lost earlier today"
         if "every signal is a stock that lost" in text:
             return "Stock lost earlier today"
+    if symbol and ("normal daily range" in text or "already fallen" in text or "already risen" in text):
+        for part in text.split(";"):
+            for piece in part.split("), "):
+                if piece.strip().startswith("no entry: skipped "):
+                    piece = piece.strip()[len("no entry: skipped "):]
+                elif piece.strip().startswith("skipped "):
+                    piece = piece.strip()[len("skipped "):]
+                if piece.strip().split(" ")[0] == symbol.lower():
+                    if "normal daily range" in piece:
+                        return "Stretched: already moved too far today"
+                    if "already fallen" in piece or "already risen" in piece:
+                        return "Already moved more than MAX_PRIOR_MOVE_PCT"
     m = re.search(r"outside (?:long )?entry window (\d\d:\d\d)-(\d\d:\d\d)", text)
     if m or "outside entry window" in text:
         start, end = (time.fromisoformat(m.group(1)), time.fromisoformat(m.group(2))) if m else (cfg.entry_start, cfg.entry_end)
@@ -382,9 +442,8 @@ def _sum(rows):
 def simulate(base, alerts, client, day, start=None, stop=None, progress=None, tests=None):
     """Your rules vs every signal of the day: which signals you took, which you missed and why, and what the
     missed ones would have made. Returns a dict for the dashboard."""
-    quiet = dict(dry_run=True, trading_enabled=True, telegram_bot_token="", telegram_chat_id="", db_path=":memory:",
-                 max_prior_move_pct=0)
-    current = dataclasses.replace(base, **quiet)
+    quiet = dict(dry_run=True, trading_enabled=True, telegram_bot_token="", telegram_chat_id="", db_path=":memory:")
+    current = dataclasses.replace(base, **quiet, stretch_scores=True)   # your rules, incl. the 'already moved' limits
     # shadow: every signal all day, each traded on its own with the same entry and exit rules
     shadow = dataclasses.replace(base, **quiet, entry_start=time(9, 15), entry_end=time(15, 1), max_open_trades=999,
                                  max_trades_per_day=999, long_max_open=999, long_max_per_day=999,
@@ -393,6 +452,8 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
                                  long_entry_start=None, long_entry_end=None,
                                  long_second_only_after_win=False, second_only_after_win=False, daily_loss_limit=0,
                                  stop_after_loss=False, long_stop_after_loss=False,   # every signal, even after a loss
+                                 max_prior_move_pct=0, short_max_stretch=0, long_max_stretch=0,  # even stretched ones,
+                                 stretch_scores=True,                                  # with each one's stretch recorded
                                  paper_capital=0)                                 # and no capital limit
     clock = [datetime.combine(day, time(9, 15), tzinfo=IST)]
     prices = HistoryPrices(client, day.isoformat(), clock, progress)
@@ -675,6 +736,8 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
         finally:
             for k in [k for k in _candles if len(by_day) > 1]:
                 _candles.pop(k, None)
+            if len(by_day) > 1:
+                _ranges.clear()
 
     threading.Thread(target=work, daemon=True).start()
     return dict(_job)

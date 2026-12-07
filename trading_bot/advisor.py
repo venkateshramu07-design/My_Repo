@@ -32,6 +32,7 @@ def rules_of(cfg, books):
              initial=getattr(cfg, "total_initial_trades", 0) or 0,
              loss_limit=getattr(cfg, "daily_loss_limit", 0) or 0,
              no_reentry=bool(getattr(cfg, "no_reentry_after_loss", False)),
+             stretch=dict(main=getattr(cfg, "short_max_stretch", 0) or 0, long=getattr(cfg, "long_max_stretch", 0) or 0),
              sides={})
     for name, b in books.items():
         r["sides"][name] = dict(start=b.start or cfg.entry_start, end=b.end or cfg.entry_end, open=b.max_open,
@@ -67,6 +68,9 @@ def replay(opps, rules):
             if rules.get("loss_limit") and booked[0] <= -rules["loss_limit"]:
                 continue    # daily loss limit hit (open trades it would close early are not re-priced here)
             if rules.get("no_reentry") and o["symbol"] in lost_syms:
+                continue
+            most = (rules.get("stretch") or {}).get(o["book"], 0)
+            if most and o.get("stretch") is not None and o["stretch"] > most:
                 continue
             if any(x["symbol"] == o["symbol"] for x in open_):
                 continue
@@ -161,6 +165,17 @@ def _variants(rules):
               f"{word[name]} window starts at {_hm(st)} instead of {_hm(s['start'])}",
               {start_key: _hm(st), **keep_long},
               lambda r, n=name, st=st: r["sides"][n].update(start=st))
+    for name in sides:
+        now_s = (rules.get("stretch") or {}).get(name, 0)
+        env = "SHORT_MAX_STRETCH" if name == "main" else "LONG_MAX_STRETCH"
+        for c in (0, 0.5, 0.6, 0.8, 1.0):
+            if c == now_s:
+                continue
+            v(f"{word[name].capitalize()}: no stretch limit" if not c else f"{word[name].capitalize()}: skip stretch above {c:g}x",
+              f"{word[name]}s: take them however far the stock already moved today" if not c else
+              f"{word[name]}s: skip a stock that already moved more than {c:g}x its normal daily range today"
+              + (f" (now {now_s:g}x)" if now_s else " (now no limit)"),
+              {env: f"{c:g}"}, lambda r, n=name, c=c: r.setdefault("stretch", {}).update({n: c}))
     flag = rules.get("no_reentry", False)
     v("Allow a second trade in a stock that lost" if flag else "No second trade in a stock that lost today",
       "allow trading a stock again after it lost today" if flag else "skip a stock for the rest of the day once its trade lost",
@@ -335,10 +350,24 @@ def _repeat(taken):
     return out
 
 
+def _stretch_band(o):
+    s = o.get("stretch")
+    if s is None:
+        return None
+    return "under 0.3x" if s < 0.3 else "0.3x – 0.6x" if s < 0.6 else "0.6x – 1x" if s < 1 else "over 1x"
+
+
 def _more_angles(taken, everything=None):
-    """Extra breakdowns: re-entries, stock price, most-traded stocks."""
+    """Extra breakdowns: stretch, re-entries, stock price, most-traded stocks."""
     rep = _repeat(taken)
     out = []
+    for side, word in (("SELL", "shorts"), ("BUY", "longs")):
+        t = _bucket_table([o for o in everything or [] if o.get("side") == side], _stretch_band,
+                          ["under 0.3x", "0.3x – 0.6x", "0.6x – 1x", "over 1x"])
+        if t:
+            out.append(dict(title=f"Stretch at entry, {word} (every signal)", rows=t,
+                            note=(note(t, "stretch") + " Stretch = how far the stock already moved your way today, in "
+                                  "normal daily ranges. If the high rows lose, a stretch limit can skip them.").strip()))
     for title, key, order, what in (
             ("Same stock again the same day (your trades)", lambda o: rep.get(id(o)),
              ["first time that day", "again, after it won", "again, after it lost"], "re-entry"),
@@ -564,7 +593,8 @@ def advise(cfg, books, opps, tests=None):
              "STOP_LOSS_PCT": "Stop-loss %", "SIGNAL_TIMEOUT_MINUTES": "Missing-alert timeout",
              "FRESH_SIGNAL_ONLY": "Fresh signals only", "SQUARE_OFF_TIME": "Square-off time",
              "EXIT_AFTER_MISSED_ALERTS": "Exit after missed alerts",
-             "NO_REENTRY_AFTER_LOSS": "Second trade in a stock that lost"}
+             "NO_REENTRY_AFTER_LOSS": "Second trade in a stock that lost",
+             "SHORT_MAX_STRETCH": "Short: stretch limit", "LONG_MAX_STRETCH": "Long: stretch limit"}
     suggested = {names.get(k, k) for g in good for k in g["settings"]}
     for group, deltas in keep.items():
         if names.get(group, group) not in suggested and deltas and max(deltas) < need:

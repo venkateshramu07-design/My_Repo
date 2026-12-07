@@ -93,6 +93,12 @@ def main():
         c = broker.candles(SYMBOL, now_ist())
         return f"{len(c)} finished 15-min candles of {SYMBOL} today" if c else "none yet (normal before 9:30 or on holidays)"
     check("10. 15-minute candles", "The long side's volume pick then keeps Chartink's order.", candles)
+    def daily():
+        d = broker.daily_stats(SYMBOL, now_ist().date())
+        if not d:
+            raise RuntimeError("no daily candles returned")
+        return f"{SYMBOL}: yesterday's close ₹{d['prev_close']:,.2f}, normal daily range {d['range']:.2f}%"
+    check("11. Daily candles (stretch filter)", "Stretch can't be worked out: SHORT_MAX_STRETCH would let every signal through.", daily)
 
     ok = sum(results)
     print(f"\n{ok} of {len(results)} checks passed.")

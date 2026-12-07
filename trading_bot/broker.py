@@ -197,6 +197,21 @@ class GrowwBroker:
         self._ltp_cache[key] = (time.monotonic(), out)
         return out
 
+    def daily_stats(self, symbol, day):
+        """Yesterday's close and the stock's normal daily range (average (high - low) / close of the 14 trading days
+        before `day`, in %): dict(prev_close, range) (cached for the day), or None without daily candles."""
+        key = ("dr", symbol, day)
+        if key in self._ltp_cache:
+            return self._ltp_cache[key][1]
+        g = self.client()
+        r = g.get_historical_candle_data(
+            trading_symbol=symbol, exchange=self.cfg.exchange, segment=g.SEGMENT_CASH,
+            start_time=f"{day - timedelta(days=40):%Y-%m-%d} 09:15:00",
+            end_time=f"{day - timedelta(days=1):%Y-%m-%d} 15:30:00", interval_in_minutes=1440, timeout=8)
+        value = daily_range_from(r, day)
+        self._ltp_cache[key] = (time.monotonic(), value)
+        return value
+
     def _past_volumes(self, symbol, now):
         """15-minute (start, volume) of the previous 5 trading days (cached for the day)."""
         key = ("pv", symbol, now.date())
@@ -393,6 +408,22 @@ class GrowwBroker:
         return total
 
 
+def daily_range_from(response, day, days=14):
+    """dict(prev_close, range): the last close before `day` and the average (high - low) / close in % of the last
+    `days` daily candles before it, from a Groww reply. None if there are too few candles."""
+    rows = {}
+    for c in (response or {}).get("candles") or []:
+        if not c or len(c) < 5 or any(v is None for v in c[:5]):
+            continue
+        t = _ts(c[0])
+        if t and t.date() < day and float(c[4]):
+            rows[t.date()] = ((float(c[2]) - float(c[3])) / float(c[4]) * 100, float(c[4]))
+    last = [rows[d] for d in sorted(rows)[-days:]]
+    if len(last) < days // 2:
+        return None
+    return dict(prev_close=last[-1][1], range=sum(r for r, _ in last) / len(last))
+
+
 class PaperBroker:
     """Pretends to trade, so the whole flow can be tested safely."""
 
@@ -421,6 +452,10 @@ class PaperBroker:
             except Exception as e:
                 log.warning("[PAPER] quote failed for %s: %s", symbol, e)
         return None
+
+    def daily_stats(self, symbol, day):
+        f = getattr(self.data, "daily_stats", None)
+        return f(symbol, day) if f else None
 
     def available_margin(self):
         return None  # paper trades use no real margin, so the check is skipped

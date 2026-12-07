@@ -254,14 +254,18 @@ class Engine:
                 if self._entry_blocked(now, B):  # daily limit reached after an entry
                     results.append(f"skipped {', '.join(rest)}: {self._entry_blocked(now, B)}")
                     break
-                reason = self._already_moved(symbol, B.side)
+                most = getattr(self.cfg, "short_max_stretch" if B.side == "SELL" else "long_max_stretch", 0)
+                st = self.stretch(symbol, B.side, price) if most or getattr(self.cfg, "stretch_scores", True) else None
+                if most and st is None:
+                    self.log.warning("No stretch for %s (no daily range): trading it anyway", symbol)
+                reason = self._already_moved(symbol, B.side, st)
                 if reason:
                     skipped.append(f"{symbol} ({reason})")
                     continue
-                results.append(self.enter(symbol, price, scan, now, B))
+                results.append(self.enter(symbol, price, scan, now, B, stretch=st))
                 entered += 1
-            if not entered and skipped:
-                results.append("no entry: skipped " + ", ".join(skipped))
+            if skipped:
+                results.append(("no entry: " if not entered else "") + "skipped " + ", ".join(skipped))
             return done()
 
     def volume_surge(self, symbol, now):
@@ -354,24 +358,41 @@ class Engine:
         sign = -1 if trade["side"] == "SELL" else 1
         return sign * (trade["exit_price"] - trade["entry_price"]) > 0
 
-    def _already_moved(self, symbol, side=None):
-        """Reason to skip if the stock already moved too far our way today, else None."""
-        limit = self.cfg.max_prior_move_pct
-        if not limit:
-            return None
-        try:
-            change = self.broker.day_change_pct(symbol)
-        except Exception as e:
-            change = None
-            self.log.warning("Day change unavailable for %s: %s", symbol, e)
-        if change is None:
-            self.log.warning("Can't check the %g%% rule for %s (no previous close); trading it anyway", limit, symbol)
-            return None
+    def stretch(self, symbol, side=None, price=None):
+        """How far the stock already moved our way today (yesterday's close to the entry price), in units of its
+        normal daily range (average high-low of the last 14 days): 0.5 = half a normal day's range. None without data."""
         side = side or self.cfg.side
-        moved = -change if side == "SELL" else change
-        if moved > limit:
-            word = "fallen" if side == "SELL" else "risen"
-            return f"already {word} {abs(change):.1f}% today"
+        try:
+            d = self.broker.daily_stats(symbol, self.now().date()) if hasattr(self.broker, "daily_stats") else None
+            price = self.broker.ltp(symbol) or price
+        except Exception as e:
+            self.log.warning("Stretch unavailable for %s: %s", symbol, e)
+            return None
+        if not d or not d.get("range") or not d.get("prev_close") or not price:
+            return None
+        change = (price / d["prev_close"] - 1) * 100
+        return round((-change if side == "SELL" else change) / d["range"], 2)
+
+    def _already_moved(self, symbol, side=None, stretch=None):
+        """Reason to skip if the stock already moved too far our way today, else None."""
+        side = side or self.cfg.side
+        limit = self.cfg.max_prior_move_pct
+        if limit:
+            try:
+                change = self.broker.day_change_pct(symbol)
+            except Exception as e:
+                change = None
+                self.log.warning("Day change unavailable for %s: %s", symbol, e)
+            if change is None:
+                self.log.warning("Can't check the %g%% rule for %s (no previous close); trading it anyway", limit, symbol)
+            else:
+                moved = -change if side == "SELL" else change
+                if moved > limit:
+                    word = "fallen" if side == "SELL" else "risen"
+                    return f"already {word} {abs(change):.1f}% today"
+        most = getattr(self.cfg, "short_max_stretch" if side == "SELL" else "long_max_stretch", 0)
+        if most and stretch is not None and stretch > most:
+            return f"stretched {stretch:.2f}x its normal daily range, limit {most:g}x"
         return None
 
     def quantity(self, price):
@@ -435,7 +456,7 @@ class Engine:
         trade.update(sl_order_id=oid, sl_price=trigger)
         return True
 
-    def enter(self, symbol, alert_price, scan, now, B=None, note=None):
+    def enter(self, symbol, alert_price, scan, now, B=None, note=None, stretch=None):
         B = B or self.books["main"]
         side = B.side
         try:
@@ -474,7 +495,7 @@ class Engine:
         trade_id = self.store.add_trade(
             day=now.date().isoformat(), symbol=symbol, side=side, qty=filled, scan_name=scan,
             entry_time=now.isoformat(timespec="seconds"), entry_price=entry,
-            last_signal_at=now.isoformat(timespec="seconds"), status="OPEN", book=B.name, note=note,
+            last_signal_at=now.isoformat(timespec="seconds"), status="OPEN", book=B.name, note=note, stretch=stretch,
         )
         trade = self.store.get_trade(trade_id)
         self.place_stop(trade)
