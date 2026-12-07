@@ -139,6 +139,8 @@ def _trade_row(t, live=None, source="", engine=None, cfg=None):
         move_pct=round((price - entry) / entry * 100 * (-1 if side == "SELL" else 1), 2) if price and entry else None,
         margin=round((entry or 0) * (t.get("qty") or 0), 2),
     )
+    if t.get("pick") is not None:
+        row["pick"] = t["pick"]
     note = t.get("note") or ""
     if note.startswith("quality "):
         row["quality"] = note[8:]
@@ -473,7 +475,8 @@ def build(engine, store, cfg):
                            second_only_after_win=b.second_only_after_win,
                            stop_after_loss=getattr(b, "stop_after_loss", False), initial=getattr(b, "initial", 1),
                            window=f"{(b.start or cfg.entry_start):%H:%M}–{(b.end or cfg.entry_end):%H:%M}",
-                           pick="volume" if n == "long" and getattr(cfg, "long_pick_by_volume", False) else "list")
+                           pick="clean" if getattr(cfg, "pick_by", "chartink") == "clean" else
+                           "volume" if n == "long" and getattr(cfg, "long_pick_by_volume", False) else "list")
                    for n, b in engine.books.items()},
         ),
     )

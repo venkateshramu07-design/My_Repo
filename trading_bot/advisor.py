@@ -32,6 +32,7 @@ def rules_of(cfg, books):
              initial=getattr(cfg, "total_initial_trades", 0) or 0,
              loss_limit=getattr(cfg, "daily_loss_limit", 0) or 0,
              no_reentry=bool(getattr(cfg, "no_reentry_after_loss", False)),
+             pick=getattr(cfg, "pick_by", "chartink"),
              quality=dict(main=(getattr(cfg, "min_quality_score", 0) or 0) if getattr(cfg, "quality_scores", True) else 0,
                           long=(getattr(cfg, "min_quality_score_long", 0) or 0) if getattr(cfg, "quality_scores", True) else 0),
              sides={})
@@ -50,7 +51,10 @@ def replay(opps, rules):
             by_day[o["day"]].append(o)
     picked = []
     for day in sorted(by_day):
-        rows = sorted(by_day[day], key=lambda o: (o["entry_at"], o["book"] != "main", o.get("id", 0)))
+        clean = rules.get("pick") == "clean"
+        rows = sorted(by_day[day], key=lambda o: (o["entry_at"], o["book"] != "main",
+                                                  -(o["pick"] if clean and o.get("pick") is not None else -999) if clean else 0,
+                                                  o.get("id", 0)))
         open_, taken, lost, booked, lost_syms = [], defaultdict(int), defaultdict(int), [0.0], set()
         for o in rows:
             side = rules["sides"].get(o["book"])
@@ -179,6 +183,12 @@ def _variants(rules):
                       + (f" instead of {now_q}" if now_q else " (now no filter)"))
             v(title, change, {env: str(q), "QUALITY_SCORES": "true"},
               lambda r, n=name, q=q: r.setdefault("quality", {}).update({n: q}))
+    if rules.get("pick") == "clean":
+        v("Take signals in Chartink's order", "several signals at once: take them in Chartink's order, not by pick score",
+          {"PICK_BY": "chartink"}, lambda r: r.update(pick="chartink"))
+    else:
+        v("Pick the cleanest move first", "several signals at once: take the one with the best pick score (clean move,"
+          " beating Nifty) first instead of Chartink's order", {"PICK_BY": "clean"}, lambda r: r.update(pick="clean"))
     flag = rules.get("no_reentry", False)
     v("Allow a second trade in a stock that lost" if flag else "No second trade in a stock that lost today",
       "allow trading a stock again after it lost today" if flag else "skip a stock for the rest of the day once its trade lost",
@@ -353,10 +363,23 @@ def _repeat(taken):
     return out
 
 
-def _more_angles(taken):
-    """Extra breakdowns: re-entries, stock price, most-traded stocks."""
+def _pick_band(o):
+    p = o.get("pick")
+    if p is None:
+        return None
+    return "+50 and up" if p >= 50 else "+20 to +50" if p >= 20 else "0 to +20" if p >= 0 else "below 0"
+
+
+def _more_angles(taken, everything=None):
+    """Extra breakdowns: pick score, re-entries, stock price, most-traded stocks."""
     rep = _repeat(taken)
     out = []
+    t = _bucket_table(everything or [], _pick_band, ["+50 and up", "+20 to +50", "0 to +20", "below 0"])
+    if t:
+        n = note(t, "pick score")
+        out.append(dict(title="Pick score: clean move + beating Nifty (every signal)", rows=t,
+                        note=(n + " " if n else "") + "If higher scores do clearly better, picking by score "
+                             "(PICK_BY=clean) helps when several signals come at once."))
     for title, key, order, what in (
             ("Same stock again the same day (your trades)", lambda o: rep.get(id(o)),
              ["first time that day", "again, after it won", "again, after it lost"], "re-entry"),
@@ -487,7 +510,7 @@ def advise(cfg, books, opps, tests=None):
     taken = [o for o in opps if o.get("taken")]
     if len(days) < 5 or len(opps) < 20:
         return dict(ready=False, why="Run at least 5 trading days to get suggestions (more is better: 2–3 months).",
-                    perspectives=_perspectives(taken, opps) + _more_angles(taken))
+                    perspectives=_perspectives(taken, opps) + _more_angles(taken, opps))
     rules = rules_of(cfg, books)
     enough = len(days) >= 20 and len(taken) >= 30    # "strong" needs enough days to mean something
     base_rows = replay(opps, rules)
@@ -584,7 +607,7 @@ def advise(cfg, books, opps, tests=None):
              "EXIT_AFTER_MISSED_ALERTS": "Exit after missed alerts",
              "NO_REENTRY_AFTER_LOSS": "Second trade in a stock that lost",
              "QUALITY_SCORES": "Quality score", "MIN_QUALITY_SCORE": "Short: quality filter",
-             "MIN_QUALITY_SCORE_LONG": "Long: quality filter"}
+             "MIN_QUALITY_SCORE_LONG": "Long: quality filter", "PICK_BY": "Which signal first"}
     suggested = {names.get(k, k) for g in good for k in g["settings"]}
     for group, deltas in keep.items():
         if names.get(group, group) not in suggested and deltas and max(deltas) < need:
@@ -607,5 +630,5 @@ def advise(cfg, books, opps, tests=None):
                 margin_per_trade=getattr(cfg, "margin_per_trade", 0), matched=matched, taken=len(taken), base=base,
                 need=round(need), suggestions=good[:8], fine=sorted(set(fine)), tried=len(tried) + len(exit_tests),
                 exit_tests=exit_tests, base_full=_test_stats(tests["base"], days) if tests and tests.get("base") else None,
-                perspectives=_perspectives(taken, opps) + _more_angles(taken), caveats=caveats,
+                perspectives=_perspectives(taken, opps) + _more_angles(taken, opps), caveats=caveats,
                 ideas=_ideas(cfg, taken, opps, need, exit_tests))

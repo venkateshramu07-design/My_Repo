@@ -91,6 +91,8 @@ class Config:
     paper_capital: float = 0.0
     # a trade closes once its stock has been missing from this many alerts in a row (1 = the first alert without it)
     exit_after_missed: int = 1
+    pick_by: str = "chartink"     # several signals at once: "chartink" = Chartink's order, "clean" = pick score
+    pick_scores: bool = False     # work out the pick score even when not used (the Simulator does, to test it)
     no_reentry_after_loss: bool = False   # no second trade today in a stock whose trade today lost (either side)
     total_max_open: int = 0       # long + short open at the same time; 0 = only the per-side limits
     total_max_per_day: int = 0    # long + short trades a day; 0 = only the per-side limits
@@ -139,6 +141,7 @@ class Config:
         cfg.alert_interval_minutes = float(os.getenv("ALERT_INTERVAL_MINUTES", "15"))
         cfg.exit_after_missed = int(os.getenv("EXIT_AFTER_MISSED_ALERTS", "1") or 1)
         cfg.no_reentry_after_loss = _bool("NO_REENTRY_AFTER_LOSS", False)
+        cfg.pick_by = (os.getenv("PICK_BY", "chartink") or "chartink").strip().lower()
         cfg.second_only_after_win = _bool("SECOND_ONLY_AFTER_WIN", False)
         cfg.quality_scores = _bool("QUALITY_SCORES", True)
         cfg.min_quality_score = int(os.getenv("MIN_QUALITY_SCORE", "0") or 0)
@@ -208,6 +211,8 @@ class Config:
             raise ValueError("CONFIRM_ALERTS must be at least 1")
         if self.total_initial_trades < 0:
             raise ValueError("TOTAL_INITIAL_TRADES can't be negative (0 = no one-at-a-time step)")
+        if self.pick_by not in ("chartink", "clean"):
+            raise ValueError("PICK_BY must be chartink or clean")
         if self.exit_after_missed < 1:
             raise ValueError("EXIT_AFTER_MISSED_ALERTS must be at least 1")
         if self.alert_interval_minutes < 1:

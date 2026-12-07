@@ -405,6 +405,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
                                  stop_after_loss=False, long_stop_after_loss=False,   # every signal, even after a loss
                                  min_quality_score=0, min_quality_score_long=0,   # every signal, weak ones included
                                  quality_scores=True,                  # but scored, so quality filters can be tested
+                                 pick_scores=True,                     # and pick-scored, to test the picking order
                                  paper_capital=0)                                 # and no capital limit
     clock = [datetime.combine(day, time(9, 15), tzinfo=IST)]
     prices = HistoryPrices(client, day.isoformat(), clock, progress)
@@ -433,10 +434,12 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
     for r in sorted(all_rows, key=lambda r: (r["entry_at"], r["symbol"])):
         took = (r["book"], r["symbol"], r["entry_at"]) in taken
         if took:
-            score = r.get("qscore")
+            score, shadow_pick = r.get("qscore"), r.get("pick")
             r = taken[(r["book"], r["symbol"], r["entry_at"])]
             if r.get("qscore") is None and score is not None:    # your rules may not score: keep the score
                 r = dict(r, qscore=score)
+            if r.get("pick") is None and shadow_pick is not None:
+                r = dict(r, pick=shadow_pick)
         opps.append(dict(r, exit_reason=r["reason"], taken=took,
                          reason="" if took else miss_reason(decision_at.get((r["book"], r["entry_at"])), r["entry_at"], base,
                                                             r["symbol"])))

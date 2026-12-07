@@ -262,6 +262,15 @@ class Engine:
                 candidates = sorted(candidates, key=lambda c: -(surge[c[0]] or 0))  # biggest first (stable)
                 results.append("picked by volume surge: " + ", ".join(
                     f"{s} {surge[s]:.1f}x" if surge[s] is not None else f"{s} ?" for s, _ in candidates))
+            picks = {}
+            clean = getattr(self.cfg, "pick_by", "chartink") == "clean"
+            if clean or getattr(self.cfg, "pick_scores", False):
+                import pick
+                picks = {s: pick.score(self, s, B.side, now) for s, _ in candidates}
+                if clean and len(candidates) > 1:
+                    candidates = sorted(candidates, key=lambda c: -(picks[c[0]]["pick"] if picks[c[0]] else -999))
+                    results.append("picked by clean move: " + ", ".join(
+                        f"{s} {picks[s]['text']}" if picks[s] else f"{s} ?" for s, _ in candidates))
             skipped = []
             entered = 0
             for n, (symbol, price) in enumerate(candidates):  # first eligible stocks (best quality first if filtering)
@@ -277,7 +286,8 @@ class Engine:
                 if reason:
                     skipped.append(f"{symbol} ({reason})")
                     continue
-                results.append(self.enter(symbol, price, scan, now, B, note=notes.get(symbol)))
+                results.append(self.enter(symbol, price, scan, now, B, note=notes.get(symbol),
+                                          pick=(picks.get(symbol) or {}).get("pick")))
                 entered += 1
             if not entered and skipped:
                 results.append("no entry: skipped " + ", ".join(skipped))
@@ -454,7 +464,7 @@ class Engine:
         trade.update(sl_order_id=oid, sl_price=trigger)
         return True
 
-    def enter(self, symbol, alert_price, scan, now, B=None, note=None):
+    def enter(self, symbol, alert_price, scan, now, B=None, note=None, pick=None):
         B = B or self.books["main"]
         side = B.side
         try:
@@ -493,7 +503,7 @@ class Engine:
         trade_id = self.store.add_trade(
             day=now.date().isoformat(), symbol=symbol, side=side, qty=filled, scan_name=scan,
             entry_time=now.isoformat(timespec="seconds"), entry_price=entry,
-            last_signal_at=now.isoformat(timespec="seconds"), status="OPEN", book=B.name, note=note,
+            last_signal_at=now.isoformat(timespec="seconds"), status="OPEN", book=B.name, note=note, pick=pick,
         )
         trade = self.store.get_trade(trade_id)
         self.place_stop(trade)

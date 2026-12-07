@@ -1797,3 +1797,50 @@ def test_quality_time_check_follows_your_window(monkeypatch):
     b.broker.data = _Market()
     b.at("09:50"); r = b.alert("AAA", "100")
     assert "quality: AAA " in r and r.split("quality: AAA ")[1][4] == "✓"     # 1st mark = time: ✓ at 9:50
+
+
+class _PickMarket(_Market):
+    """5-minute candles: CLEAN falls in a straight line, CHOP ends lower but zig-zags."""
+    def candles(self, s, now, minutes=15):
+        from datetime import datetime as _d, timedelta as _td
+        t0 = _d(2026, 11, 27, 10, 0, tzinfo=IST)
+        if s == "CLEAN":
+            px = [100 - 0.1 * i for i in range(13)]
+        else:
+            px = [100, 101, 99, 101, 98.5, 100.5, 98.8, 100.2, 99, 99.6, 98.9, 99.4, 98.8]
+        rows = [(t0 + _td(minutes=5 * i), px[i], max(px[i], px[i + 1]), min(px[i], px[i + 1]), px[i + 1], 1000)
+                for i in range(12)]
+        return [c for c in rows if c[0] + _td(minutes=5) <= now] if minutes == 5 else []
+    def index_change(self, minutes, now): return 0.0
+
+
+def test_pick_by_clean_move_takes_the_cleanest_first(monkeypatch):
+    b = Bot(monkeypatch, fresh_signal_only=True, max_open_trades=1, quality_scores=False, pick_by="clean")
+    b.broker.data = _PickMarket()
+    b.at("11:00")
+    r = b.alert("CHOP,CLEAN", "100,100")
+    assert "picked by clean move: CLEAN" in r and "entered SELL CLEAN" in r
+    t = b.store.active_trade()
+    assert t["symbol"] == "CLEAN" and t["pick"] > 50
+    b2 = Bot(monkeypatch, fresh_signal_only=True, max_open_trades=1, quality_scores=False)   # default: list order
+    b2.broker.data = _PickMarket()
+    b2.at("11:00")
+    assert "entered SELL CHOP" in b2.alert("CHOP,CLEAN", "100,100")
+
+
+def test_advisor_tests_picking_by_pick_score():
+    import advisor
+    from engine import Book
+    opps = []
+    for i in range(1, 26):
+        day = f"2026-11-{i + 1:02d}"
+        for n, (sym, p, net) in enumerate((("CHOP", 5, -200), ("CLEAN", 80, 400))):   # Chartink lists CHOP first
+            opps.append(dict(day=day, id=n + 1, book="main", symbol=sym, entry_time="10:30", entry_price=300, pick=p,
+                             entry_at=f"{day}T10:30:09+05:30", exit_at=f"{day}T11:30:00+05:30", net=net,
+                             gross=net + 60, charges=60, held_min=60, exit_reason="signal no longer true",
+                             taken=sym == "CHOP"))
+    cfg = make_cfg(entry_start=t("10:00"), entry_end=t("12:00"), quality_scores=False)
+    a = advisor.advise(cfg, {"main": Book("main", "SELL", 1, 6, 1, start=t("10:00"), end=t("12:00"))}, opps)
+    top = a["suggestions"][0]
+    assert top["settings"] == {"PICK_BY": "clean"} and top["delta"] == 15000
+    assert any(p["title"].startswith("Pick score") for p in a["perspectives"])
