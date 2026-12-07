@@ -141,7 +141,7 @@ def _trade_row(t, live=None, source="", engine=None, cfg=None):
     )
     if t.get("stretch") is not None:
         row["stretch"] = t["stretch"]
-    for k in ("nifty_range", "nifty_day", "nifty_open"):
+    for k in ("nifty_range", "nifty_day", "nifty_open", "run5"):
         if t.get(k) is not None:
             row[k] = t[k]
     note = t.get("note") or ""
@@ -462,6 +462,8 @@ def build(engine, store, cfg):
             max_prior_move_pct=cfg.max_prior_move_pct,
             short_max_stretch=getattr(cfg, "short_max_stretch", 0), long_max_stretch=getattr(cfg, "long_max_stretch", 0),
             short_min_nifty_range=getattr(cfg, "short_min_nifty_range", 0),
+            long_max_run_5d=getattr(cfg, "long_max_run_5d", 0),
+            breakeven_after_pct=getattr(cfg, "breakeven_after_pct", 0), breakeven_lock_pct=getattr(cfg, "breakeven_lock_pct", 0),
             decision_start=f"{cfg.decision_start:%H:%M}" if cfg.decision_start else None,
             total_max_open=getattr(cfg, "total_max_open", 0), total_max_per_day=getattr(cfg, "total_max_per_day", 0),
             total_stop_after_loss=getattr(cfg, "total_stop_after_loss", False),
@@ -532,7 +534,9 @@ def report_text(engine, store, cfg, day=None):
            f"SL {cfg.stop_loss_pct:g}%, timeout {f"{cfg.timeout_minutes:g} min" if cfg.timeout_minutes else "off"}{f", exit after {cfg.exit_after_missed} missed alerts" if cfg.exit_after_missed > 1 else ""}, square-off {cfg.square_off_time:%H:%M}, "
            f"margin Rs{cfg.margin_per_trade:,.0f} x{'Groww per-stock leverage' if getattr(cfg, 'margin_from_groww', False) else f'{cfg.leverage:g}'}, daily loss limit Rs{cfg.daily_loss_limit:,.0f}, "
            f"stretch limit short {cfg.short_max_stretch or 'off'} long {cfg.long_max_stretch or 'off'}, "
-           f"no shorts when Nifty's 10-day range < {cfg.short_min_nifty_range or 'off'}",
+           f"no shorts when Nifty's 10-day range < {cfg.short_min_nifty_range or 'off'}, "
+           f"no long after a 5-day run of {cfg.long_max_run_5d or 'off'}%, "
+           f"break-even stop after +{cfg.breakeven_after_pct or 'off'}%",
            f"RESULT: {len(rows)} trades, {wins} won, {len(done) - wins} lost, net after charges Rs{net:+,.0f}",
            "", "TRADES (side symbol qty | in > out | entry > exit/now | gross charges NET | reason | price source)"]
     for r in sorted(rows, key=lambda r: r["entry_time"]):

@@ -34,6 +34,7 @@ def rules_of(cfg, books):
              no_reentry=bool(getattr(cfg, "no_reentry_after_loss", False)),
              stretch=dict(main=getattr(cfg, "short_max_stretch", 0) or 0, long=getattr(cfg, "long_max_stretch", 0) or 0),
              calm=getattr(cfg, "short_min_nifty_range", 0) or 0,
+             run5=getattr(cfg, "long_max_run_5d", 0) or 0,
              sides={})
     for name, b in books.items():
         r["sides"][name] = dict(start=b.start or cfg.entry_start, end=b.end or cfg.entry_end, open=b.max_open,
@@ -73,6 +74,9 @@ def replay(opps, rules):
             most = (rules.get("stretch") or {}).get(o["book"], 0)
             if most and o.get("stretch") is not None and o["stretch"] > most:
                 continue
+            run = rules.get("run5", 0)
+            if run and o.get("side") == "BUY" and o.get("run5") is not None and o["run5"] >= run:
+                continue    # long in a stock that already ran up in the last 5 days
             calm = rules.get("calm", 0)
             if calm and o.get("side") == "SELL" and o.get("nifty_range") is not None and o["nifty_range"] < calm:
                 continue    # calm market: no shorts that day
@@ -190,6 +194,16 @@ def _variants(rules):
               f"no shorts on days when Nifty's average daily range of the last 10 days is under {c:g}%"
               + (f" (now {now_c:g}%)" if now_c else " (now shorts every day)"),
               {"SHORT_MIN_NIFTY_RANGE": f"{c:g}"}, lambda r, c=c: r.update(calm=c))
+    if "long" in sides:
+        now_r = rules.get("run5", 0)
+        for c in (0, 8, 10, 12):
+            if c == now_r:
+                continue
+            v("Longs: no 5-day run limit" if not c else f"Longs: skip stocks up {c:g}%+ in 5 days",
+              "longs: take them however much the stock rose in the last 5 days" if not c else
+              f"longs: skip a stock that already rose {c:g}% or more over the last 5 trading days"
+              + (f" (now {now_r:g}%)" if now_r else " (now no limit)"),
+              {"LONG_MAX_RUN_5D": f"{c:g}"}, lambda r, c=c: r.update(run5=c))
     flag = rules.get("no_reentry", False)
     v("Allow a second trade in a stock that lost" if flag else "No second trade in a stock that lost today",
       "allow trading a stock again after it lost today" if flag else "skip a stock for the rest of the day once its trade lost",
@@ -253,6 +267,14 @@ def entry_exit_variants(cfg, books):
                               "don't close a trade just because no alert came (it still closes when an alert leaves the stock out)")):
         if t != timeout:
             v(f"timeout={t:g}", title, change, {"SIGNAL_TIMEOUT_MINUTES": f"{t:g}" if t else "off"}, signal_timeout_minutes=t)
+    now_be = getattr(cfg, "breakeven_after_pct", 0) or 0
+    for p in (0, 0.75, 1, 1.5):
+        if p != now_be:
+            v(f"be={p:g}", "No break-even stop" if not p else f"Break-even stop after +{p:g}%",
+              "keep the stop-loss where it is" if not p else
+              f"once a trade is {p:g}% in profit, move its stop-loss to entry (+{getattr(cfg, 'breakeven_lock_pct', 0.05):g}%)"
+              + (f" (now after +{now_be:g}%)" if now_be else " (now off)"),
+              {"BREAKEVEN_AFTER_PCT": f"{p:g}"}, breakeven_after_pct=p)
     now_missed = getattr(cfg, "exit_after_missed", 1)
     for n in (1, 2, 3):
         if n != now_missed:
@@ -371,6 +393,13 @@ def _stretch_band(o):
     return "under 0.3x" if s < 0.3 else "0.3x – 0.6x" if s < 0.6 else "0.6x – 1x" if s < 1 else "over 1x"
 
 
+def _run5_band(o):
+    r = o.get("run5")
+    if r is None:
+        return None
+    return "down over 5 days" if r < 0 else "up 0–5%" if r < 5 else "up 5–10%" if r < 10 else "up 10%+"
+
+
 def _nifty_open_band(o):
     r = o.get("nifty_open")
     if r is None:
@@ -396,6 +425,12 @@ def _more_angles(taken, everything=None):
             out.append(dict(title=f"Stretch at entry, {word} (every signal)", rows=t,
                             note=(note(t, "stretch") + " Stretch = how far the stock already moved your way today, in "
                                   "normal daily ranges. If the high rows lose, a stretch limit can skip them.").strip()))
+    t = _bucket_table([o for o in everything or [] if o.get("side") == "BUY"], _run5_band,
+                      ["down over 5 days", "up 0–5%", "up 5–10%", "up 10%+"])
+    if t:
+        out.append(dict(title="Stock's last 5 days, longs (every signal)", rows=t,
+                        note=(note(t, "5-day run") + " Longs in stocks that already ran up 10%+ in 5 days tend to fail. "
+                              "LONG_MAX_RUN_5D skips them.").strip()))
     t = _bucket_table([o for o in everything or [] if o.get("side") == "BUY"], _nifty_open_band,
                       ["Nifty falling (-0.2% or more)", "Nifty flat", "Nifty rising (0.2% or more)"])
     if t:
@@ -635,7 +670,8 @@ def advise(cfg, books, opps, tests=None):
              "EXIT_AFTER_MISSED_ALERTS": "Exit after missed alerts",
              "NO_REENTRY_AFTER_LOSS": "Second trade in a stock that lost",
              "SHORT_MAX_STRETCH": "Short: stretch limit", "LONG_MAX_STRETCH": "Long: stretch limit",
-             "SHORT_MIN_NIFTY_RANGE": "Short: calm-market gate"}
+             "SHORT_MIN_NIFTY_RANGE": "Short: calm-market gate", "LONG_MAX_RUN_5D": "Long: 5-day run limit",
+             "BREAKEVEN_AFTER_PCT": "Break-even stop"}
     suggested = {names.get(k, k) for g in good for k in g["settings"]}
     for group, deltas in keep.items():
         if names.get(group, group) not in suggested and deltas and max(deltas) < need:

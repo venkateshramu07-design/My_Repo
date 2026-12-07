@@ -1772,7 +1772,7 @@ def test_daily_range_from_groww_candles():
     from datetime import date as _date, datetime as _dt
     rows = [[int(_dt(2026, 11, d, 9, 15, tzinfo=IST).timestamp()), 100, 102, 98, 100, 1] for d in range(2, 27) if _dt(2026, 11, d).weekday() < 5]
     rows.append([int(_dt(2026, 11, 27, 9, 15, tzinfo=IST).timestamp()), 100, 120, 80, 100, 1])   # the day itself: not used
-    assert daily_range_from({"candles": rows}, _date(2026, 11, 27)) == dict(prev_close=100.0, range=4.0)
+    assert daily_range_from({"candles": rows}, _date(2026, 11, 27)) == dict(prev_close=100.0, range=4.0, run5=0.0)
     assert daily_range_from({"candles": rows[:3]}, _date(2026, 11, 27)) is None
 
 
@@ -1906,3 +1906,72 @@ def test_groww_nifty_since_open_from_quote(monkeypatch):
         def get_quote(self, **k): return dict(last_price=26100.0, day_change_perc=0.5, ohlc=dict(open=26000.0, close=25970.0))
     gb.client = lambda: G()
     assert round(gb.index_since_open(), 3) == round((26100 / 26000 - 1) * 100, 3)
+
+
+class _RunData(_StretchData):
+    """Groww stand-in: HOT rose 12% over 5 days, CALM 3%."""
+    prev = {"HOT": 100.0, "CALM": 100.0}
+    run = {"HOT": 12.0, "CALM": 3.0}
+    def daily_stats(self, s, day, days=14):
+        return dict(prev_close=100.0, range=2.0, run5=self.run[s]) if s in self.run else None
+
+
+def test_long_5_day_run_limit_skips_a_stock_that_already_ran(monkeypatch):
+    b = Bot(monkeypatch, long_enabled=True, long_max_open=2, long_confirm_alerts=1, long_max_run_5d=10, max_prior_move_pct=0,
+            long_entry_start=t("10:00"), long_entry_end=t("14:00"))
+    b.broker.data = _RunData()
+    r = _long_alert(b, "11:00", "HOT,CALM")
+    assert "entered BUY CALM" in r and "skipped HOT (already up 12.0% in 5 days, limit 10%)" in r
+    assert b.store.active_trade()["run5"] == 3.0
+    import simulate_day
+    assert simulate_day.miss_reason(r, "2026-11-27T11:00:09+05:30", b.app.engine.cfg, "HOT") == "Already ran up too much in 5 days"
+
+
+def test_long_5_day_run_off_records_it(monkeypatch):
+    b = Bot(monkeypatch, long_enabled=True, long_max_open=2, long_max_per_day=2, long_confirm_alerts=1, max_prior_move_pct=0,
+            long_entry_start=t("10:00"), long_entry_end=t("14:00"))
+    b.broker.data = _RunData()
+    r = _long_alert(b, "11:00", "HOT,CALM")
+    assert "entered BUY HOT" in r
+    assert {x["symbol"]: x["run5"] for x in b.store.active_trades()}["HOT"] == 12.0
+
+
+class _MovingData(_StretchData):
+    def __init__(self): self.px = 100.0
+    def ltp(self, s): return self.px
+    def daily_stats(self, s, day, days=14): return None
+
+
+def test_breakeven_moves_the_stop_once_in_profit_and_exits_there(monkeypatch):
+    b = Bot(monkeypatch, breakeven_after_pct=1.0, breakeven_lock_pct=0.05, max_prior_move_pct=0, stop_loss_pct=2)
+    d = _MovingData(); b.broker.data = d
+    b.at("11:00")
+    assert "entered SELL AAA" in b.alert("AAA", "100")
+    tr = b.store.active_trade()
+    assert tr["sl_price"] == 102.0 and not tr["be_moved"]
+    d.px = 99.5; b.app.engine._last_stop_check.clear(); b.app.engine.tick()
+    assert b.store.active_trade()["sl_price"] == 102.0          # only 0.5% up: unchanged
+    d.px = 98.9; b.app.engine._last_stop_check.clear(); b.app.engine.tick()
+    tr = b.store.active_trade()
+    assert tr["be_moved"] == 1 and tr["sl_price"] == 99.9        # short: stop now just below entry
+    assert b.broker.stops[tr["sl_order_id"]]["trigger"] == 99.9
+    old = [k for k, v in b.broker.stops.items() if v.get("status") == "CANCELLED"]
+    assert len(old) == 1                                         # the 2% stop was cancelled, never two at once
+    d.px = 100.0; b.app.engine._last_stop_check.clear(); b.app.engine.tick()
+    t2 = b.store.trades_on(b.app.engine.now().date().isoformat())[0]
+    assert t2["status"] == "CLOSED" and t2["exit_reason"] == "break-even stop"
+
+
+def test_breakeven_off_by_default(monkeypatch):
+    b = Bot(monkeypatch, max_prior_move_pct=0, stop_loss_pct=2)
+    d = _MovingData(); b.broker.data = d
+    b.at("11:00")
+    b.alert("AAA", "100")
+    d.px = 95.0; b.app.engine._last_stop_check.clear(); b.app.engine.tick()
+    assert b.store.active_trade()["sl_price"] == 102.0
+
+
+def test_breakeven_lock_must_be_below_trigger():
+    import pytest as _pt
+    with _pt.raises(ValueError):
+        make_cfg(breakeven_after_pct=0.5, breakeven_lock_pct=0.5).validate()

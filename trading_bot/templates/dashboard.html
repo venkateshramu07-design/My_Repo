@@ -638,6 +638,13 @@
           ? `Short: ${r.short_max_stretch ? `skip if already moved more than <b>${r.short_max_stretch}×</b> its normal daily range today` : "off"} · Long: ${r.long_max_stretch ? `skip above <b>${r.long_max_stretch}×</b>` : "off"}`
           : "Off (stretch is shown for each trade, not used)"}${r.max_prior_move_pct ? ` · skip a stock already ${r.max_prior_move_pct}%+ your way today` : ""}
         <div class="muted" style="font-size:11.5px;margin-top:2px">Stretch = how far the stock already moved your way today (from yesterday's close) ÷ its normal daily range (average high–low of the last 14 days). 1× = it already moved a full normal day.</div></dd>
+      <dt>Long: 5-day run limit</dt><dd>${r.long_max_run_5d
+          ? `No long in a stock that already rose <b>${r.long_max_run_5d}%</b> or more over the last 5 trading days`
+          : "Off"}
+        <div class="muted" style="font-size:11.5px;margin-top:2px">A stock that already ran up hard this week has little left; those longs lost in every month tested.</div></dd>
+      <dt>Break-even stop</dt><dd>${r.breakeven_after_pct
+          ? `Once a trade is <b>${r.breakeven_after_pct}%</b> in profit, its stop-loss moves to entry +${r.breakeven_lock_pct}% (a winner can't turn into a real loss)`
+          : "Off (the stop-loss stays where it was placed)"}</dd>
       <dt>Calm-market gate</dt><dd>${r.short_min_nifty_range
           ? `No new shorts on a day when Nifty's average daily range of the last 10 days is under <b>${r.short_min_nifty_range}%</b>`
           : "Off (shorts every day)"}

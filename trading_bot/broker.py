@@ -430,10 +430,14 @@ def daily_range_from(response, day, days=14):
         t = _ts(c[0])
         if t and t.date() < day and float(c[4]):
             rows[t.date()] = ((float(c[2]) - float(c[3])) / float(c[4]) * 100, float(c[4]))
-    last = [rows[d] for d in sorted(rows)[-days:]]
+    ordered = [rows[d] for d in sorted(rows)]
+    last = ordered[-days:]
     if len(last) < days // 2:
         return None
-    return dict(prev_close=last[-1][1], range=sum(r for r, _ in last) / len(last))
+    out = dict(prev_close=last[-1][1], range=sum(r for r, _ in last) / len(last))
+    if len(ordered) >= 6 and ordered[-6][1]:
+        out["run5"] = (ordered[-1][1] / ordered[-6][1] - 1) * 100   # % change over the last 5 trading days
+    return out
 
 
 class PaperBroker:

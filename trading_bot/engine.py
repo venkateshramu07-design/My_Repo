@@ -265,13 +265,18 @@ class Engine:
                     break
                 most = getattr(self.cfg, "short_max_stretch" if B.side == "SELL" else "long_max_stretch", 0)
                 st = self.stretch(symbol, B.side, price) if most or getattr(self.cfg, "stretch_scores", True) else None
+                run5 = self.run5(symbol) if B.side == "BUY" else None
+                run_limit = getattr(self.cfg, "long_max_run_5d", 0) if B.side == "BUY" else 0
+                if run_limit and run5 is not None and run5 >= run_limit:
+                    skipped.append(f"{symbol} (already up {run5:.1f}% in 5 days, limit {run_limit:g}%)")
+                    continue
                 if most and st is None:
                     self.log.warning("No stretch for %s (no daily range): trading it anyway", symbol)
                 reason = self._already_moved(symbol, B.side, st)
                 if reason:
                     skipped.append(f"{symbol} ({reason})")
                     continue
-                results.append(self.enter(symbol, price, scan, now, B, stretch=st, nifty_range=calm))
+                results.append(self.enter(symbol, price, scan, now, B, stretch=st, nifty_range=calm, run5=run5))
                 entered += 1
             if skipped:
                 results.append(("no entry: " if not entered else "") + "skipped " + ", ".join(skipped))
@@ -382,6 +387,15 @@ class Engine:
         change = (price / d["prev_close"] - 1) * 100
         return round((-change if side == "SELL" else change) / d["range"], 2)
 
+    def run5(self, symbol):
+        """The stock's % change over the last 5 trading days (to yesterday's close), or None without daily candles."""
+        try:
+            d = self.broker.daily_stats(symbol, self.now().date()) if hasattr(self.broker, "daily_stats") else None
+        except Exception as e:
+            self.log.warning("5-day change unavailable for %s: %s", symbol, e)
+            return None
+        return d.get("run5") if d else None
+
     def nifty_now(self):
         """(Nifty's % change today, Nifty's % move since today's open) at this moment, for the record; None when
         unknown. Only recorded, never used to decide."""
@@ -463,6 +477,15 @@ class Engine:
         """A step that is valid on NSE for this price (multiples of the exchange tick)."""
         return 0.1 if price < 5000 else 0.5 if price < 10000 else 1.0 if price < 20000 else 5.0
 
+    def breakeven_price(self, entry, side):
+        """The moved stop: entry + BREAKEVEN_LOCK_PCT in the trade's favour, rounded to a valid tick (so it locks at
+        least that much)."""
+        step = self.tick_size(entry)
+        lock = getattr(self.cfg, "breakeven_lock_pct", 0) / 100
+        if side == "SELL":  # short: stop below entry
+            return round(math.floor(round(entry * (1 - lock) / step, 6)) * step, 2)
+        return round(math.ceil(round(entry * (1 + lock) / step, 6)) * step, 2)
+
     def stop_price(self, entry, side):
         step = self.tick_size(entry)
         if side == "SELL":  # short: stop above entry, rounded up
@@ -474,7 +497,7 @@ class Engine:
         if not self.cfg.stop_loss_pct or trade.get("sl_order_id"):
             return True
         exit_side = "BUY" if trade["side"] == "SELL" else "SELL"
-        trigger = self.stop_price(trade["entry_price"], trade["side"])
+        trigger = (self.breakeven_price if trade.get("be_moved") else self.stop_price)(trade["entry_price"], trade["side"])
         try:
             oid = self.broker.stop_loss_order(trade["symbol"], exit_side, trade["qty"], trigger, uuid.uuid4().hex[:12])
         except Exception as e:
@@ -488,7 +511,7 @@ class Engine:
         trade.update(sl_order_id=oid, sl_price=trigger)
         return True
 
-    def enter(self, symbol, alert_price, scan, now, B=None, note=None, stretch=None, nifty_range=None):
+    def enter(self, symbol, alert_price, scan, now, B=None, note=None, stretch=None, nifty_range=None, run5=None):
         B = B or self.books["main"]
         side = B.side
         try:
@@ -530,7 +553,7 @@ class Engine:
             nifty_day=nifty_day, nifty_open=nifty_open,
             entry_time=now.isoformat(timespec="seconds"), entry_price=entry,
             last_signal_at=now.isoformat(timespec="seconds"), status="OPEN", book=B.name, note=note, stretch=stretch,
-            nifty_range=nifty_range,
+            nifty_range=nifty_range, run5=None if run5 is None else round(run5, 2),
         )
         trade = self.store.get_trade(trade_id)
         self.place_stop(trade)
@@ -546,8 +569,52 @@ class Engine:
         """If the stop-loss order has filled, record the exit and return True."""
         status, _, avg = self.broker.order_state(trade["sl_order_id"])
         if status in FILLED:
-            self._close(trade, f"{self.cfg.stop_loss_pct:g}% stop-loss", avg or trade["sl_price"])
+            why = "break-even stop" if trade.get("be_moved") else f"{self.cfg.stop_loss_pct:g}% stop-loss"
+            self._close(trade, why, avg or trade["sl_price"])
             return True
+        return False
+
+    def _breakeven(self, trade):
+        """Once a trade is BREAKEVEN_AFTER_PCT in profit, move its stop-loss to entry + BREAKEVEN_LOCK_PCT.
+        Returns True if the trade was closed here."""
+        after = getattr(self.cfg, "breakeven_after_pct", 0)
+        if not after or trade.get("be_moved") or not trade.get("entry_price") or not self.cfg.stop_loss_pct:
+            return False
+        try:
+            px = self.broker.ltp(trade["symbol"])
+        except Exception:
+            px = None
+        if not px:
+            return False
+        sign = -1 if trade["side"] == "SELL" else 1
+        if sign * (px / trade["entry_price"] - 1) * 100 < after:
+            return False
+        new = self.breakeven_price(trade["entry_price"], trade["side"])
+        self.store.update_trade(trade["id"], be_moved=1)
+        trade["be_moved"] = 1
+        if trade.get("sl_order_id"):
+            if self._stop_hit(trade):
+                return True
+            try:
+                self.broker.cancel(trade["sl_order_id"])
+                status, _, _ = self.broker.order_state(trade["sl_order_id"])
+            except Exception as e:  # couldn't cancel: keep the old stop, try again later
+                self.log.warning("Break-even: could not cancel the stop of %s: %s", trade["symbol"], e)
+                self.store.update_trade(trade["id"], be_moved=0)
+                trade["be_moved"] = 0
+                return False
+            if status in FILLED:
+                return self._stop_hit(trade)
+            if status not in DEAD:   # old stop still live: undo, retry later (never two stops at once)
+                self.store.update_trade(trade["id"], be_moved=0)
+                trade["be_moved"] = 0
+                return False
+            self.store.update_trade(trade["id"], sl_order_id=None)
+            trade["sl_order_id"] = None
+        self.place_stop(trade)   # at the break-even price (retried every tick if it fails)
+        self.log.info("Break-even stop for %s moved to %.2f", trade["symbol"], new)
+        self.notify(f"{trade['symbol']}: {after:g}% in profit, stop-loss moved to {new:.2f} (break-even)"
+                    + (" [PAPER]" if self.cfg.dry_run else ""))
         return False
 
     def exit(self, trade, reason, prices=None):
@@ -694,6 +761,8 @@ class Engine:
             self.place_stop(active)  # retry if placing it failed at entry
         if active["id"] in self._pending_exit:  # an earlier exit failed: keep trying
             self.exit(active, self._pending_exit[active["id"]])
+            return
+        if self._breakeven(active):
             return
         if now.time() >= self.cfg.square_off_time or active["day"] != now.date().isoformat():
             self.exit(active, f"{self.cfg.square_off_time:%H:%M} square-off")

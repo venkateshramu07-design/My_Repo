@@ -407,7 +407,8 @@ def miss_reason(decision, entry_at, cfg, symbol=None):
                 return "Stock lost earlier today"
         if "every signal is a stock that lost" in text:
             return "Stock lost earlier today"
-    if symbol and ("normal daily range" in text or "already fallen" in text or "already risen" in text):
+    if symbol and ("normal daily range" in text or "already fallen" in text or "already risen" in text
+                   or "in 5 days" in text):
         for part in text.split(";"):
             for piece in part.split("), "):
                 if piece.strip().startswith("no entry: skipped "):
@@ -417,6 +418,8 @@ def miss_reason(decision, entry_at, cfg, symbol=None):
                 if piece.strip().split(" ")[0] == symbol.lower():
                     if "normal daily range" in piece:
                         return "Stretched: already moved too far today"
+                    if "in 5 days" in piece:
+                        return "Already ran up too much in 5 days"
                     if "already fallen" in piece or "already risen" in piece:
                         return "Already moved more than MAX_PRIOR_MOVE_PCT"
     m = re.search(r"outside (?:long )?entry window (\d\d:\d\d)-(\d\d:\d\d)", text)
@@ -461,6 +464,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
                                  stop_after_loss=False, long_stop_after_loss=False,   # every signal, even after a loss
                                  max_prior_move_pct=0, short_max_stretch=0, long_max_stretch=0,  # even stretched ones,
                                  short_min_nifty_range=0,                              # and shorts on calm days,
+                                 long_max_run_5d=0,                                    # and longs that already ran up,
                                  stretch_scores=True,                                  # with each one's stretch recorded
                                  paper_capital=0)                                 # and no capital limit
     clock = [datetime.combine(day, time(9, 15), tzinfo=IST)]
