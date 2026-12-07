@@ -48,8 +48,13 @@ def market_cap(symbol):
     return _CAPS.get(symbol.upper())
 
 
-def _floor15(t):
-    return t.replace(minute=t.minute - t.minute % 15, second=0, microsecond=0)
+def _floor(t, m):
+    return t.replace(minute=t.minute - t.minute % m, second=0, microsecond=0)
+
+
+def candle_minutes(engine):
+    """The scan's candle size: 5 for 5-minute alerts, else 15 (what the score was first built on)."""
+    return 5 if getattr(engine.cfg, "alert_interval_minutes", 15) == 5 else 15
 
 
 def _call(fn, *args):
@@ -64,14 +69,23 @@ def score(engine, symbol, book, alert_id, now, side="SELL"):
     b = engine.broker
     names = SHORT_CHECKS if side == "SELL" else LONG_CHECKS
     c = dict.fromkeys(names)
-    raw = _call(b.candles, symbol, now) if hasattr(b, "candles") else None   # [(start, o, h, l, c[, v])]
+    m = candle_minutes(engine)
+    if not hasattr(b, "candles"):
+        raw = None
+    elif m == 15:
+        raw = _call(b.candles, symbol, now)
+    else:
+        raw = _call(b.candles, symbol, now, m)                      # [(start, o, h, l, c[, v])]
     nifty = _call(b.index_day_change) if hasattr(b, "index_day_change") else None
     has_data = raw is not None or nifty is not None
     candles = raw or []
-    sig_start = _floor15(now) - timedelta(minutes=15)          # the candle Chartink just scanned
+    sig_start = _floor(now, m) - timedelta(minutes=m)          # the candle Chartink just scanned
     by_start = {k[0]: k for k in candles}
-    sig, before = by_start.get(sig_start), by_start.get(sig_start - timedelta(minutes=15))
-    move30 = (sig[4] / before[1] - 1) * 100 if (sig and before and before[1]) else None   # 30 min up to now
+    # the move over the 30 minutes up to now: from the open of the candle 30 min back to the signal candle's close
+    sig, before = by_start.get(sig_start), by_start.get(sig_start - timedelta(minutes=30 - m))
+    move30 = (sig[4] / before[1] - 1) * 100 if (sig and before and before[1]) else None
+    # a 5-minute candle moves less than a 15-minute one: the range bar scales with the square root of the time
+    range_min = 0.4 if m == 15 else 0.25
 
     if side == "SELL":
         c["time"] = time(10, 0) <= now.time() < time(12, 0)
@@ -80,7 +94,7 @@ def score(engine, symbol, book, alert_id, now, side="SELL"):
         if move30 is not None:
             c["push"] = move30 <= -0.3
         if sig and sig[1]:
-            c["candle"] = (sig[2] - sig[3]) / sig[1] * 100 >= 0.4
+            c["candle"] = (sig[2] - sig[3]) / sig[1] * 100 >= range_min
         c["first"] = _first_today(engine, symbol, book, alert_id, now)
         chg = _call(b.day_change_pct, symbol)
         if chg is not None:
@@ -92,7 +106,9 @@ def score(engine, symbol, book, alert_id, now, side="SELL"):
             day_high = max(k[2] for k in candles if k[0] <= sig_start)
             c["high"] = (sig[4] / day_high - 1) * 100 >= -0.4
         if sig and len(sig) > 5 and hasattr(b, "avg_volume"):
-            normal = _call(b.avg_volume, symbol, now)
+            normal = _call(b.avg_volume, symbol, now)        # normal 15-minute volume
+            if normal and m != 15:
+                normal = normal * m / 15
             if normal:
                 c["volume"] = sig[5] / normal >= 0.7
         cap = market_cap(symbol)
@@ -106,7 +122,7 @@ def score(engine, symbol, book, alert_id, now, side="SELL"):
 
     n = sum(1 for v in c.values() if v is not False)
     marks = "".join("✓" if c[k] is True else "?" if c[k] is None else "✗" for k in names)
-    return dict(score=n, checks=c, text=f"{n}/6 {marks}", failed=[LABELS[k] for k in names if c[k] is False],
+    return dict(score=n, checks=c, text=f"{n}/6 {marks}", failed=[("signal candle 0.25%+" if k == "candle" and m == 5 else LABELS[k]) for k in names if c[k] is False],
                 has_data=has_data)
 
 

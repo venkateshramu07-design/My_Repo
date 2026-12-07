@@ -175,20 +175,23 @@ class GrowwBroker:
         value = data.get(key) if isinstance(data, dict) else None
         return float(value) if value else None
 
-    def candles(self, symbol, now):
-        """Today's finished 15-minute candles up to now: [(start, open, high, low, close)] (cached for a minute)."""
-        key = ("c", symbol)
+    def candles(self, symbol, now, minutes=15):
+        """Today's finished `minutes`-minute candles (5 or 15) up to now: [(start, open, high, low, close, volume)]
+        (cached for a minute)."""
+        minutes = 5 if minutes == 5 else 15
+        key = ("c", symbol, minutes)
         hit = self._ltp_cache.get(key)
         if hit and time.monotonic() - hit[0] < 60:
             return hit[1]
         g = self.client()
         r = g.get_historical_candle_data(
             trading_symbol=symbol, exchange=self.cfg.exchange, segment=g.SEGMENT_CASH,
-            start_time=f"{now:%Y-%m-%d} 09:15:00", end_time=f"{now:%Y-%m-%d %H:%M:%S}", interval_in_minutes=15, timeout=8)
+            start_time=f"{now:%Y-%m-%d} 09:15:00", end_time=f"{now:%Y-%m-%d %H:%M:%S}", interval_in_minutes=minutes,
+            timeout=8)
         out = []
         for c in (r or {}).get("candles") or []:
             t = _ts(c[0])
-            if t and t + timedelta(minutes=15) <= now:
+            if t and t + timedelta(minutes=minutes) <= now:
                 out.append((t, float(c[1]), float(c[2]), float(c[3]), float(c[4]),
                             float(c[5]) if len(c) > 5 and c[5] is not None else 0.0))
         self._ltp_cache[key] = (time.monotonic(), out)
@@ -427,8 +430,10 @@ class PaperBroker:
         f = getattr(self.data, "margin_per_share", None)
         return f(symbol, side, price, qty) if f else None
 
-    def candles(self, symbol, now):
-        return self.data.candles(symbol, now) if self.data and hasattr(self.data, "candles") else None
+    def candles(self, symbol, now, minutes=15):
+        if not (self.data and hasattr(self.data, "candles")):
+            return None
+        return self.data.candles(symbol, now, minutes) if minutes != 15 else self.data.candles(symbol, now)
 
     def index_day_change(self):
         return self.data.index_day_change() if self.data and hasattr(self.data, "index_day_change") else None

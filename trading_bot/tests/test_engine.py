@@ -1747,3 +1747,38 @@ def test_no_second_trade_in_a_stock_that_lost_today(monkeypatch):
     b2 = Bot(monkeypatch, fresh_signal_only=False, max_open_trades=3)      # off (the default): AAA is traded again
     b2.at("11:00"); b2.alert("AAA", "100"); b2.at("11:15"); b2.alert("BBB", "105")
     b2.at("11:30"); assert "entered SELL AAA" in b2.alert("AAA,BBB", "100,105")
+
+
+def test_quality_score_reads_5_minute_candles_for_5_minute_alerts(monkeypatch):
+    class M5(_Market):
+        def candles(self, s, now, minutes=15):
+            assert minutes == 5
+            from datetime import datetime as _d
+            st = lambda hh, mm: _d(2026, 11, 27, hh, mm, tzinfo=IST)
+            rows = {"AAA": [(st(10, 30), 100, 100.05, 99.95, 99.98), (st(10, 55), 99.8, 99.9, 99.55, 99.6)],
+                    "BBB": [(st(10, 30), 100, 100.02, 99.99, 100.0), (st(10, 55), 100, 100.03, 99.99, 100.0)]}
+            return [c for c in rows.get(s, []) if c[0].timestamp() + 300 <= now.timestamp()]
+    b = Bot(monkeypatch, fresh_signal_only=True, max_open_trades=1, min_quality_score=5,
+            alert_interval_minutes=5, signal_timeout_minutes=6)
+    b.broker.data = M5()
+    b.at("11:00")
+    r = b.alert("BBB,AAA", "100,100")
+    assert "AAA 6/6" in r and "entered SELL AAA" in r                # pushed 0.4% in 30 min, 0.35% candle
+    assert "signal candle 0.25%+" in r and "BBB 3/6" in r
+
+
+def test_advisor_tests_quality_filters():
+    import advisor
+    from engine import Book
+    opps = []
+    for i in range(1, 26):
+        day = f"2026-11-{i + 1:02d}"
+        for n, (sym, q, net) in enumerate((("HI", 6, 500), ("LO", 2, -300))):
+            ent = "10:30" if n == 0 else "10:45"
+            opps.append(dict(day=day, id=n + 1, book="main", symbol=sym, entry_time=ent, entry_price=300, qscore=q,
+                             entry_at=f"{day}T{ent}:09+05:30", exit_at=f"{day}T11:30:00+05:30", net=net, gross=net + 60,
+                             charges=60, held_min=60, exit_reason="signal no longer true", taken=True))
+    cfg = make_cfg(entry_start=t("10:00"), entry_end=t("12:00"), quality_scores=False)
+    a = advisor.advise(cfg, {"main": Book("main", "SELL", 6, 6, 1, start=t("10:00"), end=t("12:00"))}, opps)
+    top = a["suggestions"][0]
+    assert top["settings"]["MIN_QUALITY_SCORE"] in ("3", "4", "5", "6") and top["delta"] == 7500

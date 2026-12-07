@@ -153,18 +153,20 @@ class HistoryPrices:
         for k, v in buckets.items():
             if k.date() in days:
                 slots.setdefault(f"{k:%H:%M}", []).append(v)
-        c15 = {}
-        for t, o, h, l, c, v in today:
-            start = t.replace(minute=t.minute - t.minute % 15)
-            k = c15.get(start)
-            if k is None:
-                c15[start] = [start, o, h, l, c, v]
-            else:
-                k[2], k[3], k[4], k[5] = max(k[2], h), min(k[3], l), c, k[5] + v
+        def bucket(size):
+            out = {}
+            for t, o, h, l, c, v in today:
+                start = t.replace(minute=t.minute - t.minute % size)
+                k = out.get(start)
+                if k is None:
+                    out[start] = [start, o, h, l, c, v]
+                else:
+                    k[2], k[3], k[4], k[5] = max(k[2], h), min(k[3], l), c, k[5] + v
+            return [tuple(v) for v in out.values()]
         return dict(times=[x[0] for x in today], opens=[x[1] for x in today], closes=[x[4] for x in today],
                     prev_close=prev_close, avg_vol=(sum(vols) / len(vols)) if vols else None,
                     slot_vol={k: sum(v) / len(v) for k, v in slots.items()},
-                    c15=[tuple(v) for v in c15.values()])
+                    c15=bucket(15), c5=bucket(5) if used in (1, 5) else None)
 
     def _load(self, sym):
         key = (self.day, sym)
@@ -219,9 +221,13 @@ class HistoryPrices:
         p = self._price_at(d, self.clock[0])
         return (p / d["prev_close"] - 1) * 100 if p and d["prev_close"] else None
 
-    def candles(self, sym, now):
-        """Today's finished 15-minute candles up to the simulated time."""
-        return [c for c in self._load(sym)["c15"] if c[0] + timedelta(minutes=15) <= now]
+    def candles(self, sym, now, minutes=15):
+        """Today's finished 15- (or 5-) minute candles up to the simulated time. 5-minute candles need Groww's
+        1- or 5-minute history for that day; without it there are none (the quality checks then show "?")."""
+        d = self._load(sym)
+        rows = d.get("c5") if minutes == 5 else d["c15"]
+        size = 5 if minutes == 5 else 15
+        return [c for c in (rows or []) if c[0] + timedelta(minutes=size) <= now] if rows is not None else None
 
     def index_day_change(self):
         return self.day_change_pct("NIFTY")
@@ -398,6 +404,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
                                  long_second_only_after_win=False, second_only_after_win=False, daily_loss_limit=0,
                                  stop_after_loss=False, long_stop_after_loss=False,   # every signal, even after a loss
                                  min_quality_score=0, min_quality_score_long=0,   # every signal, weak ones included
+                                 quality_scores=True,                  # but scored, so quality filters can be tested
                                  paper_capital=0)                                 # and no capital limit
     clock = [datetime.combine(day, time(9, 15), tzinfo=IST)]
     prices = HistoryPrices(client, day.isoformat(), clock, progress)
@@ -426,7 +433,10 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
     for r in sorted(all_rows, key=lambda r: (r["entry_at"], r["symbol"])):
         took = (r["book"], r["symbol"], r["entry_at"]) in taken
         if took:
+            score = r.get("qscore")
             r = taken[(r["book"], r["symbol"], r["entry_at"])]
+            if r.get("qscore") is None and score is not None:    # your rules may not score: keep the score
+                r = dict(r, qscore=score)
         opps.append(dict(r, exit_reason=r["reason"], taken=took,
                          reason="" if took else miss_reason(decision_at.get((r["book"], r["entry_at"])), r["entry_at"], base,
                                                             r["symbol"])))

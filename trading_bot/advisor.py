@@ -32,6 +32,8 @@ def rules_of(cfg, books):
              initial=getattr(cfg, "total_initial_trades", 0) or 0,
              loss_limit=getattr(cfg, "daily_loss_limit", 0) or 0,
              no_reentry=bool(getattr(cfg, "no_reentry_after_loss", False)),
+             quality=dict(main=(getattr(cfg, "min_quality_score", 0) or 0) if getattr(cfg, "quality_scores", True) else 0,
+                          long=(getattr(cfg, "min_quality_score_long", 0) or 0) if getattr(cfg, "quality_scores", True) else 0),
              sides={})
     for name, b in books.items():
         r["sides"][name] = dict(start=b.start or cfg.entry_start, end=b.end or cfg.entry_end, open=b.max_open,
@@ -67,6 +69,9 @@ def replay(opps, rules):
             if rules.get("loss_limit") and booked[0] <= -rules["loss_limit"]:
                 continue    # daily loss limit hit (open trades it would close early are not re-priced here)
             if rules.get("no_reentry") and o["symbol"] in lost_syms:
+                continue
+            q = (rules.get("quality") or {}).get(o["book"], 0)
+            if q and o.get("qscore") is not None and o["qscore"] < q:
                 continue
             if any(x["symbol"] == o["symbol"] for x in open_):
                 continue
@@ -161,6 +166,19 @@ def _variants(rules):
               f"{word[name]} window starts at {_hm(st)} instead of {_hm(s['start'])}",
               {start_key: _hm(st), **keep_long},
               lambda r, n=name, st=st: r["sides"][n].update(start=st))
+    for name in sides:
+        now_q = (rules.get("quality") or {}).get(name, 0)
+        env = "MIN_QUALITY_SCORE" if name == "main" else "MIN_QUALITY_SCORE_LONG"
+        for q in (0, 3, 4, 5, 6):
+            if q == now_q:
+                continue
+            title = (f"{word[name].capitalize()}: no quality filter" if not q
+                     else f"{word[name].capitalize()}: only signals scoring {q}+ of 6")
+            change = (f"{word[name]}s: take signals whatever their quality score" if not q else
+                      f"{word[name]}s: take only signals with a quality score of {q} or more"
+                      + (f" instead of {now_q}" if now_q else " (now no filter)"))
+            v(title, change, {env: str(q), "QUALITY_SCORES": "true"},
+              lambda r, n=name, q=q: r.setdefault("quality", {}).update({n: q}))
     flag = rules.get("no_reentry", False)
     v("Allow a second trade in a stock that lost" if flag else "No second trade in a stock that lost today",
       "allow trading a stock again after it lost today" if flag else "skip a stock for the rest of the day once its trade lost",
@@ -564,7 +582,9 @@ def advise(cfg, books, opps, tests=None):
              "STOP_LOSS_PCT": "Stop-loss %", "SIGNAL_TIMEOUT_MINUTES": "Missing-alert timeout",
              "FRESH_SIGNAL_ONLY": "Fresh signals only", "SQUARE_OFF_TIME": "Square-off time",
              "EXIT_AFTER_MISSED_ALERTS": "Exit after missed alerts",
-             "NO_REENTRY_AFTER_LOSS": "Second trade in a stock that lost"}
+             "NO_REENTRY_AFTER_LOSS": "Second trade in a stock that lost",
+             "QUALITY_SCORES": "Quality score", "MIN_QUALITY_SCORE": "Short: quality filter",
+             "MIN_QUALITY_SCORE_LONG": "Long: quality filter"}
     suggested = {names.get(k, k) for g in good for k in g["settings"]}
     for group, deltas in keep.items():
         if names.get(group, group) not in suggested and deltas and max(deltas) < need:
