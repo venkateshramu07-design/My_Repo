@@ -185,11 +185,18 @@ class Engine:
                 return f"ignored: alert from another scan ({scan})"
 
             # 1) Manage the open trades: hold while the stock is still in the alert, else exit.
+            need = max(1, getattr(self.cfg, "exit_after_missed", 1))
             for trade in mine:
                 if trade["symbol"] in symbols:
-                    self.store.update_trade(trade["id"], last_signal_at=now.isoformat(timespec="seconds"))
+                    self.store.update_trade(trade["id"], last_signal_at=now.isoformat(timespec="seconds"), missed=0)
                     results.append(f"holding {trade['symbol']}: signal still true")
-                elif self.exit(trade, "signal no longer true", dict(signals)):
+                    continue
+                missed = (trade.get("missed") or 0) + 1
+                if missed < need:
+                    self.store.update_trade(trade["id"], missed=missed)
+                    results.append(f"holding {trade['symbol']}: missing from {missed} alert(s), exits after {need}")
+                elif self.exit(trade, "signal no longer true" if need == 1 else f"missing from {need} alerts",
+                               dict(signals)):
                     results.append(f"exited {trade['symbol']}")
                 else:
                     results.append(f"exit of {trade['symbol']} failed")
@@ -646,5 +653,6 @@ class Engine:
             self.exit(active, f"{self.cfg.square_off_time:%H:%M} square-off")
             return
         last = datetime.fromisoformat(active["last_signal_at"])
-        if self.cfg.signal_timeout_minutes and now - last > timedelta(minutes=self.cfg.signal_timeout_minutes):
-            self.exit(active, f"no signal for {self.cfg.signal_timeout_minutes:g} min")
+        timeout = self.cfg.timeout_minutes
+        if timeout and now - last > timedelta(minutes=timeout):
+            self.exit(active, f"no signal for {timeout:g} min")

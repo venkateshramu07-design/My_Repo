@@ -48,7 +48,7 @@ class Store:
         # databases created by an older version of the bot get the new columns
         for table, col, typ in (("trades", "sl_order_id", "TEXT"), ("trades", "sl_price", "REAL"),
                                 ("trades", "book", "TEXT DEFAULT 'main'"), ("alerts", "book", "TEXT DEFAULT 'main'"),
-                                ("alerts", "result", "TEXT")):
+                                ("alerts", "result", "TEXT"), ("trades", "missed", "INTEGER DEFAULT 0")):
             cols = {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}
             if col not in cols:
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")

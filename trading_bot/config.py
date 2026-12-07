@@ -89,6 +89,8 @@ class Config:
     margin_from_groww: bool = False
     # paper mode: pretend the Groww account holds this much margin (₹); trades that don't fit are skipped. 0 = no limit
     paper_capital: float = 0.0
+    # a trade closes once its stock has been missing from this many alerts in a row (1 = the first alert without it)
+    exit_after_missed: int = 1
     total_max_open: int = 0       # long + short open at the same time; 0 = only the per-side limits
     total_max_per_day: int = 0    # long + short trades a day; 0 = only the per-side limits
     # "keep going until a loss" for long + short together: the first TOTAL_INITIAL_TRADES of the day freely, then
@@ -134,6 +136,7 @@ class Config:
         )
         # how often Chartink sends alerts; the signal timeout defaults to one interval + 1 minute
         cfg.alert_interval_minutes = float(os.getenv("ALERT_INTERVAL_MINUTES", "15"))
+        cfg.exit_after_missed = int(os.getenv("EXIT_AFTER_MISSED_ALERTS", "1") or 1)
         cfg.second_only_after_win = _bool("SECOND_ONLY_AFTER_WIN", False)
         cfg.quality_scores = _bool("QUALITY_SCORES", True)
         cfg.min_quality_score = int(os.getenv("MIN_QUALITY_SCORE", "0") or 0)
@@ -161,6 +164,14 @@ class Config:
         cfg.daily_loss_limit = float(raw) if raw else round(0.12 * cfg.margin_per_trade, 2)
         cfg.validate()
         return cfg
+
+    @property
+    def timeout_minutes(self):
+        """The no-alert timeout as it really works: with EXIT_AFTER_MISSED_ALERTS above 1, a trade also waits that
+        many alert intervals with no alert at all (Chartink sends nothing when no stock matches). 0 = off."""
+        if not self.signal_timeout_minutes:
+            return 0
+        return self.signal_timeout_minutes + (max(1, self.exit_after_missed) - 1) * self.alert_interval_minutes
 
     def validate(self):
         if len(self.webhook_secret) < 16 or self.webhook_secret.startswith("change-me"):
@@ -195,6 +206,8 @@ class Config:
             raise ValueError("CONFIRM_ALERTS must be at least 1")
         if self.total_initial_trades < 0:
             raise ValueError("TOTAL_INITIAL_TRADES can't be negative (0 = no one-at-a-time step)")
+        if self.exit_after_missed < 1:
+            raise ValueError("EXIT_AFTER_MISSED_ALERTS must be at least 1")
         if self.alert_interval_minutes < 1:
             raise ValueError("ALERT_INTERVAL_MINUTES must be at least 1")
         if self.signal_timeout_minutes < 0:

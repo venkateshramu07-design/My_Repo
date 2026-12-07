@@ -1676,3 +1676,38 @@ def test_trade_limits_of_zero_mean_no_limit(monkeypatch):
     b = Bot(monkeypatch, max_open_trades=config.NO_LIMIT, max_trades_per_day=config.NO_LIMIT)
     r = b.alert("AAA,BBB,CCC,DDD,EEE,FFF,GGG", "100,100,100,100,100,100,100")
     assert r.count("entered SELL") == 7
+
+
+def test_exit_after_two_missed_alerts(monkeypatch):
+    b = Bot(monkeypatch, exit_after_missed=2, alert_interval_minutes=5, signal_timeout_minutes=6, fresh_signal_only=False)
+    b.at("11:00"); assert "entered SELL AAA" in b.alert("AAA")
+    b.at("11:05"); r = b.alert("BBB")
+    assert "holding AAA: missing from 1 alert(s), exits after 2" in r and b.active["symbol"] == "AAA"
+    b.at("11:10"); assert "holding AAA: signal still true" in b.alert("AAA,BBB")   # back: the count starts again
+    b.at("11:15"); b.alert("BBB")
+    b.at("11:20"); assert "exited AAA" in b.alert("BBB")
+    t = [x for x in b.store.trades_on("2026-11-27") if x["symbol"] == "AAA"][0]
+    assert t["exit_reason"] == "missing from 2 alerts"
+
+
+def test_exit_after_two_missed_alerts_also_waits_longer_with_no_alert():
+    cfg = make_cfg(exit_after_missed=2, alert_interval_minutes=5, signal_timeout_minutes=6)
+    assert cfg.timeout_minutes == 11          # 6 min + one more 5-min alert
+    assert make_cfg(alert_interval_minutes=5, signal_timeout_minutes=6).timeout_minutes == 6
+    assert make_cfg(exit_after_missed=2, signal_timeout_minutes=0).timeout_minutes == 0   # off stays off
+
+
+def test_exit_after_missed_is_tested_by_the_advisor():
+    import advisor
+    from engine import Book
+    cfg = make_cfg(confirm_alerts=1, stop_loss_pct=2, signal_timeout_minutes=6, alert_interval_minutes=5)
+    keys = {v["key"] for v in advisor.entry_exit_variants(cfg, {"main": Book("main", "SELL", 2, 6, 1)})}
+    assert {"missed=2", "missed=3"} <= keys and "missed=1" not in keys
+
+
+def test_two_missed_alerts_timeout_in_the_engine(monkeypatch):
+    b = Bot(monkeypatch, exit_after_missed=2, alert_interval_minutes=5, signal_timeout_minutes=6)
+    b.at("11:00"); b.alert("AAA")
+    b.at("11:08"); b.tick(); assert b.active is not None          # one alert missing: still held
+    b.at("11:12"); b.tick(); assert b.active is None
+    assert b.store.trades_on("2026-11-27")[0]["exit_reason"] == "no signal for 11 min"

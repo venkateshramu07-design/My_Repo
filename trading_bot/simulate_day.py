@@ -656,7 +656,7 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
                 tests = None
             res = simulate_range(cfg, by_day, g.client(), progress=lambda msg: _job.update(progress=msg), tests=tests)
             res["source"] = (f"Chartink export (uploaded), {candle}-min candles: an alert every candle the stock is in the file"
-                             + (f", so alerts {candle} min apart and the no-alert timeout {cfg.signal_timeout_minutes:g} min"
+                             + (f", so alerts {candle} min apart and the no-alert timeout {cfg.timeout_minutes:g} min"
                                 if candle != engine.cfg.alert_interval_minutes else "")
                              if uploads else "live alerts logged by the bot")
             res["candle_minutes"] = candle or engine.cfg.alert_interval_minutes

@@ -216,6 +216,12 @@ def entry_exit_variants(cfg, books):
                               "don't close a trade just because no alert came (it still closes when an alert leaves the stock out)")):
         if t != timeout:
             v(f"timeout={t:g}", title, change, {"SIGNAL_TIMEOUT_MINUTES": f"{t:g}" if t else "off"}, signal_timeout_minutes=t)
+    now_missed = getattr(cfg, "exit_after_missed", 1)
+    for n in (1, 2, 3):
+        if n != now_missed:
+            v(f"missed={n}", f"Exit after {n} missed alert{'s' if n > 1 else ''}",
+              f"close a trade once its stock is missing from {n} alert{'s' if n > 1 else ''} in a row instead of {now_missed}",
+              {"EXIT_AFTER_MISSED_ALERTS": str(n)}, exit_after_missed=n)
     v(f"fresh={not cfg.fresh_signal_only}",
       "Also enter stocks already in the earlier alert" if cfg.fresh_signal_only else "Only fresh signals",
       "enter a stock even if it was already in the alert before" if cfg.fresh_signal_only
@@ -413,7 +419,8 @@ def advise(cfg, books, opps, tests=None):
              "TOTAL_MAX_PER_DAY": "Trades a day", "LONG_ENABLED": "Trading both sides",
              "CONFIRM_ALERTS": "Short: alerts in a row", "LONG_CONFIRM_ALERTS": "Long: alerts in a row",
              "STOP_LOSS_PCT": "Stop-loss %", "SIGNAL_TIMEOUT_MINUTES": "Missing-alert timeout",
-             "FRESH_SIGNAL_ONLY": "Fresh signals only", "SQUARE_OFF_TIME": "Square-off time"}
+             "FRESH_SIGNAL_ONLY": "Fresh signals only", "SQUARE_OFF_TIME": "Square-off time",
+             "EXIT_AFTER_MISSED_ALERTS": "Exit after missed alerts"}
     suggested = {names.get(k, k) for g in good for k in g["settings"]}
     for group, deltas in keep.items():
         if names.get(group, group) not in suggested and deltas and max(deltas) < need:
