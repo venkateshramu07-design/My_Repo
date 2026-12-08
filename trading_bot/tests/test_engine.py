@@ -2003,3 +2003,41 @@ def test_red_candle_rule_off_by_default(monkeypatch):
     b.broker.data = _CandleData()
     r = _long_alert(b, "11:00", "RED,GREEN")
     assert "entered BUY RED" in r
+
+
+def test_profit_target_exits_and_holds_through_signal_loss(monkeypatch):
+    b = Bot(monkeypatch, profit_target_pct=0.5, exit_on_signal=False, max_prior_move_pct=0, stop_loss_pct=1,
+            fresh_signal_only=False)
+    d = _MovingData(); b.broker.data = d
+    b.at("11:00")
+    assert "entered SELL AAA" in b.alert("AAA", "100")
+    assert b.store.active_trade()["sl_price"] == 101.0
+    b.at("11:15")
+    r = b.alert("BBB", "50")                                     # AAA left the alert: still held
+    assert "holding AAA: until target" in r
+    b.at("11:40"); d.px = 99.7; b.app.engine.tick()
+    aaa = [x for x in b.store.active_trades() if x["symbol"] == "AAA"]
+    assert aaa                                                   # 0.3%: no target yet, no signal timeout
+    d.px = 99.5; b.app.engine.tick()
+    t2 = [x for x in b.store.trades_on(b.app.engine.now().date().isoformat()) if x["symbol"] == "AAA"][0]
+    assert t2["status"] == "CLOSED" and t2["exit_reason"] == "0.5% profit target"
+    b.at("11:45")
+    r = b.alert("AAA", "99")
+    assert "took its profit target earlier today" in r and "entered SELL AAA" not in r
+
+
+def test_target_mode_off_by_default(monkeypatch):
+    b = Bot(monkeypatch, max_prior_move_pct=0, stop_loss_pct=2)
+    d = _MovingData(); b.broker.data = d
+    b.at("11:00")
+    b.alert("AAA", "100")
+    d.px = 95.0; b.app.engine.tick()
+    assert b.store.active_trade()["status"] == "OPEN"
+
+
+def test_no_signal_exit_needs_a_target_or_stop():
+    import pytest as _pt
+    with _pt.raises(ValueError):
+        make_cfg(exit_on_signal=False, stop_loss_pct=0, profit_target_pct=0).validate()
+    with _pt.raises(ValueError):
+        make_cfg(profit_target_pct=-1).validate()

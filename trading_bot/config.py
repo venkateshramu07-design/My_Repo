@@ -103,6 +103,12 @@ class Config:
     # break-even stop: once a trade is this % in profit, its stop-loss moves to entry + BREAKEVEN_LOCK_PCT. 0 = off
     breakeven_after_pct: float = 0.0
     breakeven_lock_pct: float = 0.05
+    # profit target: close a trade as soon as it is this % in profit. 0 = off. A stock that hit its target is not
+    # traded again that day
+    profit_target_pct: float = 0.0
+    # close a trade when its stock drops out of the alert. false = hold until the profit target, the stop-loss or
+    # the square-off (target mode)
+    exit_on_signal: bool = True
     stretch_scores: bool = True   # work out each entry's stretch even when not filtering (shown, and tested by the Simulator)
     total_max_open: int = 0       # long + short open at the same time; 0 = only the per-side limits
     total_max_per_day: int = 0    # long + short trades a day; 0 = only the per-side limits
@@ -158,6 +164,8 @@ class Config:
         cfg.long_skip_red_candle = _bool("LONG_SKIP_RED_CANDLE", False)
         cfg.breakeven_after_pct = float(os.getenv("BREAKEVEN_AFTER_PCT", "0") or 0)
         cfg.breakeven_lock_pct = float(os.getenv("BREAKEVEN_LOCK_PCT", "0.05") or 0)
+        cfg.profit_target_pct = float(os.getenv("PROFIT_TARGET_PCT", "0") or 0)
+        cfg.exit_on_signal = _bool("EXIT_ON_SIGNAL", True)
         cfg.second_only_after_win = _bool("SECOND_ONLY_AFTER_WIN", False)
         cfg.stop_after_loss = _bool("STOP_AFTER_LOSS", False)
         cfg.initial_trades = int(os.getenv("INITIAL_TRADES", "2"))
@@ -232,6 +240,10 @@ class Config:
             raise ValueError("BREAKEVEN_AFTER_PCT and BREAKEVEN_LOCK_PCT can't be negative (0 = off)")
         if self.breakeven_after_pct and self.breakeven_lock_pct >= self.breakeven_after_pct:
             raise ValueError("BREAKEVEN_LOCK_PCT must be below BREAKEVEN_AFTER_PCT")
+        if self.profit_target_pct < 0:
+            raise ValueError("PROFIT_TARGET_PCT can't be negative (0 = off)")
+        if not self.exit_on_signal and not (self.profit_target_pct or self.stop_loss_pct):
+            raise ValueError("EXIT_ON_SIGNAL=false needs a PROFIT_TARGET_PCT or a STOP_LOSS_PCT")
         if self.exit_after_missed < 1:
             raise ValueError("EXIT_AFTER_MISSED_ALERTS must be at least 1")
         if self.alert_interval_minutes < 1:

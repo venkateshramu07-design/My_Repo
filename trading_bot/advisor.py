@@ -284,6 +284,17 @@ def entry_exit_variants(cfg, books):
               f"once a trade is {p:g}% in profit, move its stop-loss to entry (+{getattr(cfg, 'breakeven_lock_pct', 0.05):g}%)"
               + (f" (now after +{now_be:g}%)" if now_be else " (now off)"),
               {"BREAKEVEN_AFTER_PCT": f"{p:g}"}, breakeven_after_pct=p)
+    now_tg = getattr(cfg, "profit_target_pct", 0) or 0
+    on_sig = getattr(cfg, "exit_on_signal", True)
+    for tg, sl in ((0.5, 1.0), (0.75, 2.0), (1.0, 3.0)):
+        if (tg, sl) != (now_tg, cfg.stop_loss_pct) or on_sig:
+            v(f"target={tg:g}/{sl:g}", f"Profit target {tg:g}%, stop {sl:g}%",
+              f"close at +{tg:g}% or -{sl:g}% (or the square-off), not when the stock leaves the alert",
+              {"PROFIT_TARGET_PCT": f"{tg:g}", "STOP_LOSS_PCT": f"{sl:g}", "EXIT_ON_SIGNAL": "false"},
+              profit_target_pct=tg, stop_loss_pct=sl, exit_on_signal=False)
+    if now_tg or not on_sig:
+        v("target=0", "Exit on signal (no profit target)", "close when the stock leaves the alert, no profit target",
+          {"PROFIT_TARGET_PCT": "0", "EXIT_ON_SIGNAL": "true"}, profit_target_pct=0, exit_on_signal=True)
     now_missed = getattr(cfg, "exit_after_missed", 1)
     for n in (1, 2, 3):
         if n != now_missed:
@@ -680,7 +691,8 @@ def advise(cfg, books, opps, tests=None):
              "NO_REENTRY_AFTER_LOSS": "Second trade in a stock that lost",
              "SHORT_MAX_STRETCH": "Short: stretch limit", "LONG_MAX_STRETCH": "Long: stretch limit",
              "SHORT_MIN_NIFTY_RANGE": "Short: calm-market gate", "LONG_MAX_RUN_5D": "Long: 5-day run limit",
-             "BREAKEVEN_AFTER_PCT": "Break-even stop", "LONG_SKIP_RED_CANDLE": "Long: red signal candle"}
+             "BREAKEVEN_AFTER_PCT": "Break-even stop", "LONG_SKIP_RED_CANDLE": "Long: red signal candle",
+             "PROFIT_TARGET_PCT": "Profit target", "EXIT_ON_SIGNAL": "Exit on signal"}
     suggested = {names.get(k, k) for g in good for k in g["settings"]}
     for group, deltas in keep.items():
         if names.get(group, group) not in suggested and deltas and max(deltas) < need:

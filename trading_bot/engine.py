@@ -187,6 +187,9 @@ class Engine:
             # 1) Manage the open trades: hold while the stock is still in the alert, else exit.
             need = max(1, getattr(self.cfg, "exit_after_missed", 1))
             for trade in mine:
+                if not getattr(self.cfg, "exit_on_signal", True):
+                    results.append(f"holding {trade['symbol']}: until target, stop-loss or square-off")
+                    continue
                 if trade["symbol"] in symbols:
                     self.store.update_trade(trade["id"], last_signal_at=now.isoformat(timespec="seconds"), missed=0)
                     results.append(f"holding {trade['symbol']}: signal still true")
@@ -229,6 +232,15 @@ class Engine:
                     if B.confirm > 1:
                         return done(f"no entry: no stock has been a fresh signal for {B.confirm} alerts in a row yet")
                     return done("no entry: no fresh signal (all stocks were already in the previous alert)")
+            if getattr(self.cfg, "profit_target_pct", 0):
+                hit = {t["symbol"] for t in self.store.trades_on(now.date().isoformat())
+                       if t["status"] == "CLOSED" and "profit target" in (t.get("exit_reason") or "")}
+                again = [s for s, _ in candidates if s in hit]
+                if again:
+                    results.append(f"skipped {', '.join(again)}: took its profit target earlier today")
+                    candidates = [(s, p) for s, p in candidates if s not in hit]
+                    if not candidates:
+                        return done("no entry: every signal is a stock that hit its profit target earlier today")
             if getattr(self.cfg, "no_reentry_after_loss", False):
                 lost = {t["symbol"] for t in self.store.trades_on(now.date().isoformat())
                         if t["status"] == "CLOSED" and not self._won(t)}
@@ -638,6 +650,26 @@ class Engine:
                     + (" [PAPER]" if self.cfg.dry_run else ""))
         return False
 
+    def target_price(self, entry, side):
+        pct = getattr(self.cfg, "profit_target_pct", 0) / 100
+        return entry * (1 - pct) if side == "SELL" else entry * (1 + pct)
+
+    def _target_hit(self, trade):
+        """Close the trade once its live price reaches PROFIT_TARGET_PCT in profit. Returns True if it closed."""
+        pct = getattr(self.cfg, "profit_target_pct", 0)
+        if not pct or not trade.get("entry_price"):
+            return False
+        try:
+            px = self.broker.ltp(trade["symbol"])
+        except Exception:
+            px = None
+        if not px:
+            return False
+        target = self.target_price(trade["entry_price"], trade["side"])
+        if (px <= target) if trade["side"] == "SELL" else (px >= target):
+            return bool(self.exit(trade, f"{pct:g}% profit target"))
+        return False
+
     def exit(self, trade, reason, prices=None):
         symbol, side = trade["symbol"], trade["side"]
         exit_side = "BUY" if side == "SELL" else "SELL"
@@ -785,8 +817,12 @@ class Engine:
             return
         if self._breakeven(active):
             return
+        if self._target_hit(active):
+            return
         if now.time() >= self.cfg.square_off_time or active["day"] != now.date().isoformat():
             self.exit(active, f"{self.cfg.square_off_time:%H:%M} square-off")
+            return
+        if not getattr(self.cfg, "exit_on_signal", True):
             return
         last = datetime.fromisoformat(active["last_signal_at"])
         timeout = self.cfg.timeout_minutes

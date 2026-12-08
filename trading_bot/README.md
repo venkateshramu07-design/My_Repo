@@ -105,6 +105,8 @@ Then run `sudo systemctl enable --now tradebot`. Logs: `journalctl -u tradebot -
 | `STOP_LOSS_PCT` | 2 | Emergency stop-loss % against the entry price (0 = off) |
 | `BREAKEVEN_AFTER_PCT` | 0 | Once a trade is this % in profit, move its stop-loss to entry + `BREAKEVEN_LOCK_PCT` (0 = off) |
 | `BREAKEVEN_LOCK_PCT` | 0.05 | How far past entry the break-even stop sits (covers charges) |
+| `PROFIT_TARGET_PCT` | 0 | Close a trade once it is this % in profit; no second trade that day in a stock that hit its target (0 = off) |
+| `EXIT_ON_SIGNAL` | true | false = hold a trade until its target, stop-loss or square-off, even after its stock leaves the alert |
 | `SHORT_MAX_STRETCH` / `LONG_MAX_STRETCH` | 0 | Skip a signal already moved more than this many normal daily ranges your way today (0 = off) |
 | `SHORT_MIN_NIFTY_RANGE` | 0 | No new shorts while Nifty's 10-day average daily range (%) is below this (0 = off) |
 | `LONG_MAX_RUN_5D` | 0 | No long in a stock up this % or more over the last 5 trading days (0 = off) |

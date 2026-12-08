@@ -648,6 +648,12 @@
       <dt>Break-even stop</dt><dd>${r.breakeven_after_pct
           ? `Once a trade is <b>${r.breakeven_after_pct}%</b> in profit, its stop-loss moves to entry +${r.breakeven_lock_pct}% (a winner can't turn into a real loss)`
           : "Off (the stop-loss stays where it was placed)"}</dd>
+      <dt>Profit target</dt><dd>${r.profit_target_pct
+          ? `Close a trade as soon as it is <b>${r.profit_target_pct}%</b> in profit; a stock that hit its target is not traded again that day`
+          : "Off"}</dd>
+      <dt>Exit on signal</dt><dd>${r.exit_on_signal === false
+          ? "Off: a trade is held until its profit target, its stop-loss or the square-off, even if the stock leaves the alert"
+          : "On: a trade closes when its stock leaves the alert"}</dd>
       <dt>Calm-market gate</dt><dd>${r.short_min_nifty_range
           ? `No new shorts on a day when Nifty's average daily range of the last 10 days is under <b>${r.short_min_nifty_range}%</b>`
           : "Off (shorts every day)"}
