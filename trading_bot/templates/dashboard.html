@@ -654,6 +654,9 @@
       <dt>Exit on signal</dt><dd>${r.exit_on_signal === false
           ? "Off: a trade is held until its profit target, its stop-loss or the square-off, even if the stock leaves the alert"
           : "On: a trade closes when its stock leaves the alert"}</dd>
+      <dt>Day profit target</dt><dd>${r.day_profit_target
+          ? `Once today is <b>₹${Number(r.day_profit_target).toLocaleString("en-IN")}</b> up (booked + open, after charges), close every trade and stop for the day`
+          : "Off"}</dd>
       <dt>Calm-market gate</dt><dd>${r.short_min_nifty_range
           ? `No new shorts on a day when Nifty's average daily range of the last 10 days is under <b>${r.short_min_nifty_range}%</b>`
           : "Off (shorts every day)"}

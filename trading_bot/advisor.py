@@ -295,6 +295,13 @@ def entry_exit_variants(cfg, books):
     if now_tg or not on_sig:
         v("target=0", "Exit on signal (no profit target)", "close when the stock leaves the alert, no profit target",
           {"PROFIT_TARGET_PCT": "0", "EXIT_ON_SIGNAL": "true"}, profit_target_pct=0, exit_on_signal=True)
+    now_dt = getattr(cfg, "day_profit_target", 0) or 0
+    for amt in (0, 500, 1000, 2000):
+        if amt != now_dt:
+            v(f"daytarget={amt}", "No day profit target" if not amt else f"Day profit target ₹{amt:,}",
+              "keep trading after a good start" if not amt else
+              f"once today is ₹{amt:,} up (booked + open), close everything and stop for the day",
+              {"DAY_PROFIT_TARGET": str(amt)}, day_profit_target=amt)
     now_missed = getattr(cfg, "exit_after_missed", 1)
     for n in (1, 2, 3):
         if n != now_missed:
@@ -692,7 +699,8 @@ def advise(cfg, books, opps, tests=None):
              "SHORT_MAX_STRETCH": "Short: stretch limit", "LONG_MAX_STRETCH": "Long: stretch limit",
              "SHORT_MIN_NIFTY_RANGE": "Short: calm-market gate", "LONG_MAX_RUN_5D": "Long: 5-day run limit",
              "BREAKEVEN_AFTER_PCT": "Break-even stop", "LONG_SKIP_RED_CANDLE": "Long: red signal candle",
-             "PROFIT_TARGET_PCT": "Profit target", "EXIT_ON_SIGNAL": "Exit on signal"}
+             "PROFIT_TARGET_PCT": "Profit target", "EXIT_ON_SIGNAL": "Exit on signal",
+             "DAY_PROFIT_TARGET": "Day profit target"}
     suggested = {names.get(k, k) for g in good for k in g["settings"]}
     for group, deltas in keep.items():
         if names.get(group, group) not in suggested and deltas and max(deltas) < need:

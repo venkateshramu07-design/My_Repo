@@ -70,6 +70,7 @@ class Engine:
         self._pending_exit = {}  # trade id -> reason, for exits that failed and must be retried
         self._groww_warned = False
         self._loss_hit = None  # (day, P&L) once today's loss limit was hit
+        self._day_won = None   # (day, P&L) once today's day profit target was reached
         self._last_stop_check = {}  # trade id -> monotonic seconds of the last stop-loss check
         if hasattr(broker, "restore"):  # paper mode: rebuild pretend orders after a restart
             broker.restore(store.active_trades())
@@ -367,6 +368,9 @@ class Engine:
         hit = self._loss_limit_hit(now)
         if hit is not None:
             return f"daily loss limit hit (today ₹{hit:,.0f}, limit −₹{self.cfg.daily_loss_limit:,.0f})"
+        won = self._day_target_hit(now)
+        if won is not None:
+            return f"day profit target reached (today ₹{won:,.0f}, target ₹{self.cfg.day_profit_target:,.0f})"
         taken = self.store.count_trades(day, B.name)
         if taken >= B.max_per_day:
             return f"already took {B.max_per_day} trade(s) today"
@@ -758,6 +762,38 @@ class Engine:
         booked = self.day_pnl(now, live=False)
         return booked if booked <= -limit else None
 
+    def _day_target_hit(self, now):
+        """Today's P&L if the day profit target was reached today, else None. Survives restarts."""
+        target = getattr(self.cfg, "day_profit_target", 0)
+        if not target:
+            return None
+        day = now.date().isoformat()
+        if self._day_won and self._day_won[0] == day:
+            return self._day_won[1]
+        booked = self.day_pnl(now, live=False)
+        if booked >= target or any(t.get("exit_reason") == "day profit target" for t in self.store.trades_on(day)):
+            self._day_won = (day, booked)
+            return booked
+        return None
+
+    def check_day_target(self):
+        """Close everything and stop for the day once today's P&L (booked + open) reaches DAY_PROFIT_TARGET."""
+        target = getattr(self.cfg, "day_profit_target", 0)
+        now = self.now()
+        if not target or (self._day_won and self._day_won[0] == now.date().isoformat()):
+            return False
+        pnl = self.day_pnl(now)
+        if pnl < target:
+            return False
+        self._day_won = (now.date().isoformat(), pnl)
+        open_trades = self.store.active_trades()
+        self.notify(f"DAY PROFIT TARGET reached: today ₹{pnl:,.0f} (target ₹{target:,.0f}). "
+                    f"Closing {len(open_trades)} open trade(s); no new trades today."
+                    + (" [PAPER]" if self.cfg.dry_run else ""))
+        for t in open_trades:
+            self.exit(t, "day profit target")
+        return True
+
     def check_loss_limit(self):
         """Close everything and stop for the day once today's P&L (booked + open) reaches −DAILY_LOSS_LIMIT."""
         limit = self.cfg.daily_loss_limit
@@ -783,6 +819,8 @@ class Engine:
                 self._tick_one(active)
             if self.store.active_trades():
                 self.check_loss_limit()
+            if self.store.active_trades():
+                self.check_day_target()
 
     GROWW_DOWN_WARN_SECONDS = 120
 

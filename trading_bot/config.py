@@ -109,6 +109,9 @@ class Config:
     # close a trade when its stock drops out of the alert. false = hold until the profit target, the stop-loss or
     # the square-off (target mode)
     exit_on_signal: bool = True
+    # day profit target (₹): once today's P&L (booked + open, after charges) reaches this, close every open trade and
+    # take no new trades today, so a good morning can't turn into a losing day. 0 = off
+    day_profit_target: float = 0.0
     stretch_scores: bool = True   # work out each entry's stretch even when not filtering (shown, and tested by the Simulator)
     total_max_open: int = 0       # long + short open at the same time; 0 = only the per-side limits
     total_max_per_day: int = 0    # long + short trades a day; 0 = only the per-side limits
@@ -166,6 +169,7 @@ class Config:
         cfg.breakeven_lock_pct = float(os.getenv("BREAKEVEN_LOCK_PCT", "0.05") or 0)
         cfg.profit_target_pct = float(os.getenv("PROFIT_TARGET_PCT", "0") or 0)
         cfg.exit_on_signal = _bool("EXIT_ON_SIGNAL", True)
+        cfg.day_profit_target = float(os.getenv("DAY_PROFIT_TARGET", "0") or 0)
         cfg.second_only_after_win = _bool("SECOND_ONLY_AFTER_WIN", False)
         cfg.stop_after_loss = _bool("STOP_AFTER_LOSS", False)
         cfg.initial_trades = int(os.getenv("INITIAL_TRADES", "2"))
@@ -240,6 +244,8 @@ class Config:
             raise ValueError("BREAKEVEN_AFTER_PCT and BREAKEVEN_LOCK_PCT can't be negative (0 = off)")
         if self.breakeven_after_pct and self.breakeven_lock_pct >= self.breakeven_after_pct:
             raise ValueError("BREAKEVEN_LOCK_PCT must be below BREAKEVEN_AFTER_PCT")
+        if self.day_profit_target < 0:
+            raise ValueError("DAY_PROFIT_TARGET can't be negative (0 = off)")
         if self.profit_target_pct < 0:
             raise ValueError("PROFIT_TARGET_PCT can't be negative (0 = off)")
         if not self.exit_on_signal and not (self.profit_target_pct or self.stop_loss_pct):

@@ -467,6 +467,7 @@ def build(engine, store, cfg):
             breakeven_after_pct=getattr(cfg, "breakeven_after_pct", 0), breakeven_lock_pct=getattr(cfg, "breakeven_lock_pct", 0),
             profit_target_pct=getattr(cfg, "profit_target_pct", 0),
             exit_on_signal=getattr(cfg, "exit_on_signal", True),
+            day_profit_target=getattr(cfg, "day_profit_target", 0),
             decision_start=f"{cfg.decision_start:%H:%M}" if cfg.decision_start else None,
             total_max_open=getattr(cfg, "total_max_open", 0), total_max_per_day=getattr(cfg, "total_max_per_day", 0),
             total_stop_after_loss=getattr(cfg, "total_stop_after_loss", False),
@@ -541,7 +542,8 @@ def report_text(engine, store, cfg, day=None):
            f"no long after a 5-day run of {cfg.long_max_run_5d or 'off'}%, "
            f"no long on a red signal candle: {'on' if getattr(cfg, 'long_skip_red_candle', False) else 'off'}, "
            f"break-even stop after +{cfg.breakeven_after_pct or 'off'}%, "
-           f"profit target {getattr(cfg, 'profit_target_pct', 0) or 'off'}%, exit on signal: {'on' if getattr(cfg, 'exit_on_signal', True) else 'off'}",
+           f"profit target {getattr(cfg, 'profit_target_pct', 0) or 'off'}%, exit on signal: {'on' if getattr(cfg, 'exit_on_signal', True) else 'off'}, "
+           f"day profit target Rs{getattr(cfg, 'day_profit_target', 0) or 'off'}",
            f"RESULT: {len(rows)} trades, {wins} won, {len(done) - wins} lost, net after charges Rs{net:+,.0f}",
            "", "TRADES (side symbol qty | in > out | entry > exit/now | gross charges NET | reason | price source)"]
     for r in sorted(rows, key=lambda r: r["entry_time"]):

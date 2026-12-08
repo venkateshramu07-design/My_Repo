@@ -2041,3 +2041,34 @@ def test_no_signal_exit_needs_a_target_or_stop():
         make_cfg(exit_on_signal=False, stop_loss_pct=0, profit_target_pct=0).validate()
     with _pt.raises(ValueError):
         make_cfg(profit_target_pct=-1).validate()
+
+
+def test_day_profit_target_closes_all_and_stops_for_the_day(monkeypatch):
+    b = Bot(monkeypatch, day_profit_target=500, max_prior_move_pct=0, stop_loss_pct=2, fresh_signal_only=False,
+            max_open_trades=2, max_trades_per_day=5)
+    d = _MovingData(); b.broker.data = d
+    b.at("11:00")
+    r = b.alert("AAA", "100")
+    assert "entered SELL AAA" in r
+    qty = b.store.active_trade()["qty"]
+    d.px = 99.9; b.app.engine.tick()
+    assert b.store.active_trades()                                # small profit: keep going
+    d.px = 100 - 600 / qty; b.app.engine.tick()                   # ~₹600 open profit before charges
+    if b.app.engine.day_pnl() < 500:
+        d.px = 100 - 800 / qty; b.app.engine.tick()
+    assert not b.store.active_trades()
+    t2 = b.store.trades_on(b.app.engine.now().date().isoformat())[0]
+    assert t2["exit_reason"] == "day profit target"
+    b.at("11:15")
+    r = b.alert("BBB", "50")
+    assert "day profit target reached" in r and "entered" not in r
+    b.app.engine._day_won = None                                  # a restart still remembers it
+    assert "day profit target reached" in b.alert("CCC", "50")
+
+
+def test_day_profit_target_off_by_default(monkeypatch):
+    b = Bot(monkeypatch, max_prior_move_pct=0, stop_loss_pct=2)
+    d = _MovingData(); b.broker.data = d
+    b.at("11:00"); b.alert("AAA", "100")
+    d.px = 90.0; b.app.engine.tick()
+    assert b.store.active_trades()
