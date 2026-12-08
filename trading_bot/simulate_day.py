@@ -114,6 +114,7 @@ class HistoryPrices:
         attempts = [("old", 1, rng0), ("old", 1, rng0), ("new", 1, day0), ("new", 1, rng0),
                     ("old", 5, rng0), ("new", 5, day0), ("old", 15, rng0), ("new", 15, day0)]
         raw, used = [], 0
+        tried = []   # what went wrong on the way; only reported if the stock ends up with no prices at all
         for how, interval, start in attempts:
             if how == "new" and self._new_fails >= 3:
                 continue
@@ -128,7 +129,7 @@ class HistoryPrices:
             if got is None:
                 if how == "new":
                     self._new_fails += 1
-                self._note(f"{how} {interval}-min {sym}: {type(err).__name__}: {str(err)[:120]}")
+                tried.append(f"{how} {interval}-min {sym}: {type(err).__name__}: {str(err)[:120]}")
                 continue
             if any(x[0].date() == self._date for x in got):
                 raw, used = got, interval
@@ -141,9 +142,12 @@ class HistoryPrices:
                 break
             if got:
                 ds = sorted({x[0].date().isoformat() for x in got})
-                self._note(f"{how} {interval}-min {sym}: {len(got)} candles on {ds[0]}..{ds[-1]}, none on {self.day}")
+                tried.append(f"{how} {interval}-min {sym}: {len(got)} candles on {ds[0]}..{ds[-1]}, none on {self.day}")
             elif how != "new" or hasattr(self.g, "get_historical_candles"):
-                self._note(f"{how} {interval}-min {sym}: no candles")
+                tried.append(f"{how} {interval}-min {sym}: no candles")
+        if not used:
+            for t in tried:
+                self._note(t)
         self.used[sym] = used
         if raw and not any(x[0].date() < self._date for x in raw):
             # near the older service's ~3-month limit it can have the day but not the days before it:
