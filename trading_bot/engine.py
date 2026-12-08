@@ -270,17 +270,36 @@ class Engine:
                 if run_limit and run5 is not None and run5 >= run_limit:
                     skipped.append(f"{symbol} (already up {run5:.1f}% in 5 days, limit {run_limit:g}%)")
                     continue
+                candle = self.signal_candle(symbol, now) if B.side == "BUY" else None
+                if B.side == "BUY" and getattr(self.cfg, "long_skip_red_candle", False) and candle is not None and candle < 0:
+                    skipped.append(f"{symbol} (red signal candle {candle:+.2f}%)")
+                    continue
                 if most and st is None:
                     self.log.warning("No stretch for %s (no daily range): trading it anyway", symbol)
                 reason = self._already_moved(symbol, B.side, st)
                 if reason:
                     skipped.append(f"{symbol} ({reason})")
                     continue
-                results.append(self.enter(symbol, price, scan, now, B, stretch=st, nifty_range=calm, run5=run5))
+                results.append(self.enter(symbol, price, scan, now, B, stretch=st, nifty_range=calm, run5=run5,
+                                           signal_candle=candle))
                 entered += 1
             if skipped:
                 results.append(("no entry: " if not entered else "") + "skipped " + ", ".join(skipped))
             return done()
+
+    def signal_candle(self, symbol, now):
+        """% move (close vs open) of the 15-minute candle that just closed, i.e. the one that triggered this alert.
+        None if Groww doesn't have it yet."""
+        b = self.broker
+        if not hasattr(b, "candles"):
+            return None
+        try:
+            start = now.replace(minute=now.minute - now.minute % 15, second=0, microsecond=0) - timedelta(minutes=15)
+            c = next((c for c in (b.candles(symbol, now) or []) if c[0] == start), None)
+            return (c[4] / c[1] - 1) * 100 if c and c[1] else None
+        except Exception as e:
+            self.log.warning("Signal candle unavailable for %s: %s", symbol, e)
+            return None
 
     def volume_surge(self, symbol, now):
         """Volume of the 15-minute candle that just closed, as a multiple of its normal volume at that time of day
@@ -511,7 +530,8 @@ class Engine:
         trade.update(sl_order_id=oid, sl_price=trigger)
         return True
 
-    def enter(self, symbol, alert_price, scan, now, B=None, note=None, stretch=None, nifty_range=None, run5=None):
+    def enter(self, symbol, alert_price, scan, now, B=None, note=None, stretch=None, nifty_range=None, run5=None,
+              signal_candle=None):
         B = B or self.books["main"]
         side = B.side
         try:
@@ -554,6 +574,7 @@ class Engine:
             entry_time=now.isoformat(timespec="seconds"), entry_price=entry,
             last_signal_at=now.isoformat(timespec="seconds"), status="OPEN", book=B.name, note=note, stretch=stretch,
             nifty_range=nifty_range, run5=None if run5 is None else round(run5, 2),
+            signal_candle=None if signal_candle is None else round(signal_candle, 2),
         )
         trade = self.store.get_trade(trade_id)
         self.place_stop(trade)

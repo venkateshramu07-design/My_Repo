@@ -1975,3 +1975,31 @@ def test_breakeven_lock_must_be_below_trigger():
     import pytest as _pt
     with _pt.raises(ValueError):
         make_cfg(breakeven_after_pct=0.5, breakeven_lock_pct=0.5).validate()
+
+
+class _CandleData(_StretchData):
+    """Groww stand-in with the 10:45-11:00 signal candle: RED fell, GREEN rose."""
+    def daily_stats(self, s, day, days=14): return None
+    def candles(self, s, now, minutes=15):
+        start = datetime(2026, 11, 27, 10, 45, tzinfo=IST)
+        o, c = {"RED": (100, 99.5), "GREEN": (100, 100.6)}[s]
+        return [(start, o, max(o, c), min(o, c), c, 1000)]
+
+
+def test_long_skips_a_red_signal_candle(monkeypatch):
+    b = Bot(monkeypatch, long_enabled=True, long_max_open=2, long_max_per_day=2, long_confirm_alerts=1,
+            long_skip_red_candle=True, max_prior_move_pct=0, long_entry_start=t("10:00"), long_entry_end=t("14:00"))
+    b.broker.data = _CandleData()
+    r = _long_alert(b, "11:00", "RED,GREEN")
+    assert "entered BUY GREEN" in r and "skipped RED (red signal candle -0.50%)" in r
+    assert b.store.active_trade()["signal_candle"] == 0.6
+    import simulate_day
+    assert simulate_day.miss_reason(r, "2026-11-27T11:00:09+05:30", b.app.engine.cfg, "RED") == "Long: red signal candle"
+
+
+def test_red_candle_rule_off_by_default(monkeypatch):
+    b = Bot(monkeypatch, long_enabled=True, long_max_open=2, long_max_per_day=2, long_confirm_alerts=1,
+            max_prior_move_pct=0, long_entry_start=t("10:00"), long_entry_end=t("14:00"))
+    b.broker.data = _CandleData()
+    r = _long_alert(b, "11:00", "RED,GREEN")
+    assert "entered BUY RED" in r

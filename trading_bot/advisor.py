@@ -35,6 +35,7 @@ def rules_of(cfg, books):
              stretch=dict(main=getattr(cfg, "short_max_stretch", 0) or 0, long=getattr(cfg, "long_max_stretch", 0) or 0),
              calm=getattr(cfg, "short_min_nifty_range", 0) or 0,
              run5=getattr(cfg, "long_max_run_5d", 0) or 0,
+             red=bool(getattr(cfg, "long_skip_red_candle", False)),
              sides={})
     for name, b in books.items():
         r["sides"][name] = dict(start=b.start or cfg.entry_start, end=b.end or cfg.entry_end, open=b.max_open,
@@ -77,6 +78,8 @@ def replay(opps, rules):
             run = rules.get("run5", 0)
             if run and o.get("side") == "BUY" and o.get("run5") is not None and o["run5"] >= run:
                 continue    # long in a stock that already ran up in the last 5 days
+            if rules.get("red") and o.get("side") == "BUY" and o.get("signal_candle") is not None and o["signal_candle"] < 0:
+                continue    # long on a red signal candle
             calm = rules.get("calm", 0)
             if calm and o.get("side") == "SELL" and o.get("nifty_range") is not None and o["nifty_range"] < calm:
                 continue    # calm market: no shorts that day
@@ -204,6 +207,12 @@ def _variants(rules):
               f"longs: skip a stock that already rose {c:g}% or more over the last 5 trading days"
               + (f" (now {now_r:g}%)" if now_r else " (now no limit)"),
               {"LONG_MAX_RUN_5D": f"{c:g}"}, lambda r, c=c: r.update(run5=c))
+    if "long" in sides:
+        red = rules.get("red", False)
+        v("Longs: also on a red signal candle" if red else "Longs: skip a red signal candle",
+          "longs: enter whatever the signal candle did" if red else
+          "longs: skip a stock whose 15-minute signal candle closed below its open",
+          {"LONG_SKIP_RED_CANDLE": "false" if red else "true"}, lambda r, f=red: r.update(red=not f))
     flag = rules.get("no_reentry", False)
     v("Allow a second trade in a stock that lost" if flag else "No second trade in a stock that lost today",
       "allow trading a stock again after it lost today" if flag else "skip a stock for the rest of the day once its trade lost",
@@ -671,7 +680,7 @@ def advise(cfg, books, opps, tests=None):
              "NO_REENTRY_AFTER_LOSS": "Second trade in a stock that lost",
              "SHORT_MAX_STRETCH": "Short: stretch limit", "LONG_MAX_STRETCH": "Long: stretch limit",
              "SHORT_MIN_NIFTY_RANGE": "Short: calm-market gate", "LONG_MAX_RUN_5D": "Long: 5-day run limit",
-             "BREAKEVEN_AFTER_PCT": "Break-even stop"}
+             "BREAKEVEN_AFTER_PCT": "Break-even stop", "LONG_SKIP_RED_CANDLE": "Long: red signal candle"}
     suggested = {names.get(k, k) for g in good for k in g["settings"]}
     for group, deltas in keep.items():
         if names.get(group, group) not in suggested and deltas and max(deltas) < need:

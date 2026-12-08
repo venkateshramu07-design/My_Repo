@@ -141,7 +141,7 @@ def _trade_row(t, live=None, source="", engine=None, cfg=None):
     )
     if t.get("stretch") is not None:
         row["stretch"] = t["stretch"]
-    for k in ("nifty_range", "nifty_day", "nifty_open", "run5"):
+    for k in ("nifty_range", "nifty_day", "nifty_open", "run5", "signal_candle"):
         if t.get(k) is not None:
             row[k] = t[k]
     note = t.get("note") or ""
@@ -463,6 +463,7 @@ def build(engine, store, cfg):
             short_max_stretch=getattr(cfg, "short_max_stretch", 0), long_max_stretch=getattr(cfg, "long_max_stretch", 0),
             short_min_nifty_range=getattr(cfg, "short_min_nifty_range", 0),
             long_max_run_5d=getattr(cfg, "long_max_run_5d", 0),
+            long_skip_red_candle=bool(getattr(cfg, "long_skip_red_candle", False)),
             breakeven_after_pct=getattr(cfg, "breakeven_after_pct", 0), breakeven_lock_pct=getattr(cfg, "breakeven_lock_pct", 0),
             decision_start=f"{cfg.decision_start:%H:%M}" if cfg.decision_start else None,
             total_max_open=getattr(cfg, "total_max_open", 0), total_max_per_day=getattr(cfg, "total_max_per_day", 0),
@@ -536,6 +537,7 @@ def report_text(engine, store, cfg, day=None):
            f"stretch limit short {cfg.short_max_stretch or 'off'} long {cfg.long_max_stretch or 'off'}, "
            f"no shorts when Nifty's 10-day range < {cfg.short_min_nifty_range or 'off'}, "
            f"no long after a 5-day run of {cfg.long_max_run_5d or 'off'}%, "
+           f"no long on a red signal candle: {'on' if getattr(cfg, 'long_skip_red_candle', False) else 'off'}, "
            f"break-even stop after +{cfg.breakeven_after_pct or 'off'}%",
            f"RESULT: {len(rows)} trades, {wins} won, {len(done) - wins} lost, net after charges Rs{net:+,.0f}",
            "", "TRADES (side symbol qty | in > out | entry > exit/now | gross charges NET | reason | price source)"]

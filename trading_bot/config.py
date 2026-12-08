@@ -98,6 +98,8 @@ class Config:
     short_min_nifty_range: float = 0.0
     # no long in a stock that already rose this much (%) over the last 5 trading days (up to yesterday's close). 0 = off
     long_max_run_5d: float = 0.0
+    # no long when the 15-minute candle that triggered the alert closed below its open (a red signal candle)
+    long_skip_red_candle: bool = False
     # break-even stop: once a trade is this % in profit, its stop-loss moves to entry + BREAKEVEN_LOCK_PCT. 0 = off
     breakeven_after_pct: float = 0.0
     breakeven_lock_pct: float = 0.05
@@ -153,6 +155,7 @@ class Config:
         cfg.long_max_stretch = float(os.getenv("LONG_MAX_STRETCH", "0") or 0)
         cfg.short_min_nifty_range = float(os.getenv("SHORT_MIN_NIFTY_RANGE", "0") or 0)
         cfg.long_max_run_5d = float(os.getenv("LONG_MAX_RUN_5D", "0") or 0)
+        cfg.long_skip_red_candle = _bool("LONG_SKIP_RED_CANDLE", False)
         cfg.breakeven_after_pct = float(os.getenv("BREAKEVEN_AFTER_PCT", "0") or 0)
         cfg.breakeven_lock_pct = float(os.getenv("BREAKEVEN_LOCK_PCT", "0.05") or 0)
         cfg.second_only_after_win = _bool("SECOND_ONLY_AFTER_WIN", False)

@@ -642,6 +642,9 @@
           ? `No long in a stock that already rose <b>${r.long_max_run_5d}%</b> or more over the last 5 trading days`
           : "Off"}
         <div class="muted" style="font-size:11.5px;margin-top:2px">A stock that already ran up hard this week has little left; those longs lost in every month tested.</div></dd>
+      <dt>Long: red signal candle</dt><dd>${r.long_skip_red_candle
+          ? "No long when the 15-minute candle that triggered the alert closed below its open"
+          : "Off"}</dd>
       <dt>Break-even stop</dt><dd>${r.breakeven_after_pct
           ? `Once a trade is <b>${r.breakeven_after_pct}%</b> in profit, its stop-loss moves to entry +${r.breakeven_lock_pct}% (a winner can't turn into a real loss)`
           : "Off (the stop-loss stays where it was placed)"}</dd>
