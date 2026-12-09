@@ -256,12 +256,6 @@ class Engine:
                 candidates = sorted(candidates, key=lambda c: -(surge[c[0]] or 0))  # biggest first (stable)
                 results.append("picked by volume surge: " + ", ".join(
                     f"{s} {surge[s]:.1f}x" if surge[s] is not None else f"{s} ?" for s, _ in candidates))
-            gaps = {}
-            if B.side == "SELL" and getattr(self.cfg, "short_pick_by_gap", False) and len(candidates) > 1:
-                gaps = {s: self.gap(s, now) for s, _ in candidates}
-                candidates = sorted(candidates, key=lambda c: -(gaps[c[0]] if gaps[c[0]] is not None else -1e9))
-                results.append("picked by gap-up: " + ", ".join(
-                    f"{s} {gaps[s]:+.2f}%" if gaps[s] is not None else f"{s} ?" for s, _ in candidates))
             calm = None
             if B.side == "SELL":
                 floor = getattr(self.cfg, "short_min_nifty_range", 0)
@@ -300,7 +294,7 @@ class Engine:
                     skipped.append(f"{symbol} ({reason})")
                     continue
                 results.append(self.enter(symbol, price, scan, now, B, stretch=st, nifty_range=calm, run5=run5,
-                                           signal_candle=candle, gap=gaps.get(symbol)))
+                                           signal_candle=candle))
                 entered += 1
             if skipped:
                 results.append(("no entry: " if not entered else "") + "skipped " + ", ".join(skipped))
@@ -318,19 +312,6 @@ class Engine:
             return (c[4] / c[1] - 1) * 100 if c and c[1] else None
         except Exception as e:
             self.log.warning("Signal candle unavailable for %s: %s", symbol, e)
-            return None
-
-    def gap(self, symbol, now):
-        """% gap at today's open: first 15-minute candle's open vs yesterday's close. None if Groww data isn't there."""
-        b = self.broker
-        if not (hasattr(b, "candles") and hasattr(b, "daily_stats")):
-            return None
-        try:
-            first = (b.candles(symbol, now) or [None])[0]
-            prev = (b.daily_stats(symbol, now.date()) or {}).get("prev_close")
-            return (first[1] / prev - 1) * 100 if first and first[1] and prev else None
-        except Exception as e:
-            self.log.warning("Gap unavailable for %s: %s", symbol, e)
             return None
 
     def volume_surge(self, symbol, now):
@@ -568,7 +549,7 @@ class Engine:
         return True
 
     def enter(self, symbol, alert_price, scan, now, B=None, note=None, stretch=None, nifty_range=None, run5=None,
-              signal_candle=None, gap=None):
+              signal_candle=None):
         B = B or self.books["main"]
         side = B.side
         try:
@@ -612,7 +593,6 @@ class Engine:
             last_signal_at=now.isoformat(timespec="seconds"), status="OPEN", book=B.name, note=note, stretch=stretch,
             nifty_range=nifty_range, run5=None if run5 is None else round(run5, 2),
             signal_candle=None if signal_candle is None else round(signal_candle, 2),
-            gap=None if gap is None else round(gap, 2),
         )
         trade = self.store.get_trade(trade_id)
         self.place_stop(trade)

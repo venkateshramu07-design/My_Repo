@@ -1133,21 +1133,6 @@ def test_short_keeps_chartink_order(monkeypatch):
     assert b.alert("ZZZ,AAA", "1000,1000") == "entered SELL ZZZ x100; skipped AAA: max 1 open trades reached"
 
 
-def test_short_picks_biggest_gap_up(monkeypatch):
-    start = datetime(2026, 11, 27, 9, 15, tzinfo=IST)
-    opens = {"AAA": 101.0, "BBB": 104.0, "CCC": 99.0}          # yesterday's close is 100 for all
-    b = Bot(monkeypatch, max_open_trades=1, short_pick_by_gap=True, fresh_signal_only=False)
-    b.broker.candles = lambda s, now: [(start, opens[s], 105, 98, 100, 1000.0)] if s in opens else []
-    b.broker.daily_stats = lambda s, day, days=14: dict(prev_close=100.0, range=2.0)
-    b.at("11:05")
-    r = b.alert("AAA,CCC,BBB,DDD", "1000,1000,1000,1000")
-    assert "picked by gap-up: BBB +4.00%, AAA +1.00%, CCC -1.00%, DDD ?" in r
-    assert "entered SELL BBB" in r
-    t = b.store.active_trades("main")[0]
-    assert t["symbol"] == "BBB" and t["gap"] == 4.0
-    assert b.client.get(f"/api/dashboard/{SECRET}").get_json()["rules"]["books"]["main"]["pick"] == "gap"
-
-
 def test_short_keeps_going_until_a_loss(monkeypatch):
     b = Bot(monkeypatch, max_open_trades=2, max_trades_per_day=20, stop_after_loss=True, initial_trades=2,
             fresh_signal_only=False)
