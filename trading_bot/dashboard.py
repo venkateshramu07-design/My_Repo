@@ -141,7 +141,7 @@ def _trade_row(t, live=None, source="", engine=None, cfg=None):
     )
     if t.get("stretch") is not None:
         row["stretch"] = t["stretch"]
-    for k in ("nifty_range", "nifty_day", "nifty_open", "run5", "signal_candle"):
+    for k in ("nifty_range", "nifty_day", "nifty_open", "run5", "signal_candle", "gap"):
         if t.get(k) is not None:
             row[k] = t[k]
     note = t.get("note") or ""
@@ -478,7 +478,8 @@ def build(engine, store, cfg):
                            second_only_after_win=b.second_only_after_win,
                            stop_after_loss=getattr(b, "stop_after_loss", False), initial=getattr(b, "initial", 1),
                            window=f"{(b.start or cfg.entry_start):%H:%M}–{(b.end or cfg.entry_end):%H:%M}",
-                           pick="volume" if n == "long" and getattr(cfg, "long_pick_by_volume", False) else "list")
+                           pick="volume" if n == "long" and getattr(cfg, "long_pick_by_volume", False)
+                           else "gap" if b.side == "SELL" and getattr(cfg, "short_pick_by_gap", False) else "list")
                    for n, b in engine.books.items()},
         ),
     )
@@ -526,6 +527,7 @@ def report_text(engine, store, cfg, day=None):
                       + (f" / {b.confirm} alerts in a row" if b.confirm > 1 else "")
                       + (f" / only {b.start:%H:%M}-{b.end:%H:%M}" if b.start and b.end and (b.start, b.end) != (cfg.entry_start, cfg.entry_end) else "")
                       + (" / picks biggest volume surge" if n == "long" and getattr(cfg, "long_pick_by_volume", False) else "")
+                      + (" / picks biggest gap-up first" if b.side == "SELL" and getattr(cfg, "short_pick_by_gap", False) else "")
                       for n, b in engine.books.items())
     if getattr(cfg, "total_max_open", 0) or getattr(cfg, "total_max_per_day", 0) or getattr(cfg, "total_stop_after_loss", False):
         books += ", long + short together: " + " / ".join(x for x in (

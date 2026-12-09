@@ -73,6 +73,7 @@ class Config:
     alert_interval_minutes: float = 15   # how often Chartink sends the alert
     decision_start: object = None        # alerts before this time are ignored for fresh / in-a-row checks
     long_pick_by_volume: bool = True
+    short_pick_by_gap: bool = False   # several short signals at once: biggest gap-up at the open first
     # "keep going until a loss": the first INITIAL_TRADES of the day are taken freely; after that one more at a
     # time (only when nothing is open), and none at all once a trade of that side has closed at a loss today.
     stop_after_loss: bool = False
@@ -176,6 +177,7 @@ class Config:
         cfg.long_stop_after_loss = _bool("LONG_STOP_AFTER_LOSS", False)
         cfg.long_initial_trades = int(os.getenv("LONG_INITIAL_TRADES", "1"))
         cfg.long_pick_by_volume = _bool("LONG_PICK_BY_VOLUME", True)
+        cfg.short_pick_by_gap = _bool("SHORT_PICK_BY_GAP", False)
         cfg.margin_from_groww = _bool("MARGIN_FROM_GROWW", False)
         cfg.paper_capital = float(os.getenv("PAPER_CAPITAL", "0") or 0)
         cfg.total_max_open = int(os.getenv("TOTAL_MAX_OPEN", "0") or 0)
