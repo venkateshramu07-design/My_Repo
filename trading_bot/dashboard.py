@@ -437,6 +437,7 @@ def build(engine, store, cfg):
     return dict(
         now=now.isoformat(timespec="seconds"), phase=code, phase_label=label,
         dry_run=cfg.dry_run, trading_enabled=cfg.trading_enabled, price_feed=feed, groww_error=groww_error,
+        halted_at=engine.halted() if hasattr(engine, "halted") else None,
         margin_per_trade=cfg.margin_per_trade, leverage=cfg.leverage, margin_from_groww=getattr(cfg, "margin_from_groww", False),
         session=dict(open="09:15", close="15:30", entry_start=f"{span(cfg)[0]:%H:%M}",
                      entry_end=f"{span(cfg)[1]:%H:%M}", square_off=f"{cfg.square_off_time:%H:%M}",

@@ -2072,3 +2072,34 @@ def test_day_profit_target_off_by_default(monkeypatch):
     b.at("11:00"); b.alert("AAA", "100")
     d.px = 90.0; b.app.engine.tick()
     assert b.store.active_trades()
+
+
+def test_panic_button_closes_all_and_blocks_new_trades_until_resume(monkeypatch, tmp_path):
+    b = Bot(monkeypatch, max_prior_move_pct=0, max_open_trades=3, max_trades_per_day=9, fresh_signal_only=False)
+    b.at("11:00")
+    r = b.alert("AAA,BBB")
+    assert "entered SELL AAA" in r and "entered SELL BBB" in r
+    j = b.client.post(f"/api/panic/{SECRET}").get_json()
+    assert j["ok"] and sorted(j["closed"]) == ["AAA", "BBB"] and j["halted_at"]
+    assert not b.store.active_trades()
+    assert {t["exit_reason"] for t in b.store.trades_on(b.app.engine.now().date().isoformat())} == {"panic button"}
+    b.at("11:15")
+    assert "stopped by the panic button" in b.alert("CCC")
+    assert b.client.get(f"/api/dashboard/{SECRET}").get_json()["halted_at"]
+    b.app.engine.resume()
+    b.at("11:30")
+    assert "entered SELL CCC" in b.alert("CCC")
+
+
+def test_panic_survives_a_restart(tmp_path):
+    from store import Store as S
+    s = S(str(tmp_path / "db" / "j.sqlite"))
+    s.set_setting("halted_at", "2026-11-27T11:00:00+05:30")
+    s2 = S(str(tmp_path / "db" / "j.sqlite"))
+    assert s2.get_setting("halted_at") == "2026-11-27T11:00:00+05:30"
+    s2.set_setting("halted_at", None)
+    assert s2.get_setting("halted_at") is None
+
+
+def test_panic_needs_the_secret(bot):
+    assert bot.client.post("/api/panic/wrong-secret-xxxxxxxx").status_code in (401, 403, 404)

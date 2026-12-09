@@ -111,6 +111,19 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
             ok = all([engine.exit(t, "manual exit") for t in store.active_trades()])
         return jsonify(ok=ok)
 
+    @app.post("/api/panic/<secret>")
+    def panic(secret):
+        """Dashboard panic button: close every open trade and take no new trades until Resume."""
+        check_secret(secret)
+        closed, failed = engine.panic()
+        return jsonify(ok=not failed, closed=closed, failed=failed, halted_at=engine.halted())
+
+    @app.post("/api/resume/<secret>")
+    def resume(secret):
+        check_secret(secret)
+        engine.resume()
+        return jsonify(ok=True, halted_at=engine.halted())
+
     @app.get("/dashboard/<secret>")
     def dashboard_page(secret):
         """The trade-tracking dashboard (HTML). It loads its numbers from /api/dashboard/<secret>."""

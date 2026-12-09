@@ -358,6 +358,8 @@ class Engine:
         B = B or self.books["main"]
         if not self.cfg.trading_enabled:
             return "trading disabled"
+        if self.halted():
+            return "stopped by the panic button (press Resume on the dashboard)"
         if now.weekday() >= 5:
             return "weekend"
         start, end = B.start or self.cfg.entry_start, B.end or self.cfg.entry_end
@@ -775,6 +777,35 @@ class Engine:
             self._day_won = (day, booked)
             return booked
         return None
+
+    def halted(self):
+        """When the panic button was pressed (ISO time), else None. Stays until Resume, also across restarts."""
+        return self.store.get_setting("halted_at")
+
+    def panic(self):
+        """Panic button: stop all new trades and close every open trade now (failed exits are retried every tick).
+        Returns (closed symbols, symbols still being retried)."""
+        with self.lock:
+            when = self.now().isoformat(timespec="seconds")
+            if not self.halted():
+                self.store.set_setting("halted_at", when)
+            closed, failed = [], []
+            for t in self.store.active_trades():
+                (closed if self.exit(t, "panic button") else failed).append(t["symbol"])
+        msg = "PANIC BUTTON pressed: no new trades until you press Resume. "
+        msg += (f"Closed {', '.join(closed)}. " if closed else "No open trades. " if not failed else "")
+        if failed:
+            msg += f"Could NOT close {', '.join(failed)} yet (retrying; check the Groww app). "
+        self.notify(msg.strip() + (" [PAPER]" if self.cfg.dry_run else ""))
+        return closed, failed
+
+    def resume(self):
+        with self.lock:
+            was = self.halted()
+            self.store.set_setting("halted_at", None)
+        if was:
+            self.notify("Trading resumed from the dashboard." + (" [PAPER]" if self.cfg.dry_run else ""))
+        return bool(was)
 
     def check_day_target(self):
         """Close everything and stop for the day once today's P&L (booked + open) reaches DAY_PROFIT_TARGET."""

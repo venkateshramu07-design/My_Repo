@@ -69,6 +69,11 @@
              color: var(--text-2); cursor: pointer; font-size: 12px; }
   .iconbtn:hover { color: var(--text); border-color: var(--text-3); }
   .iconbtn[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+  .iconbtn.panic { color: #fff; background: var(--down); border-color: var(--down); font-weight: 700; letter-spacing: .3px; }
+  .iconbtn.panic:hover { color: #fff; filter: brightness(1.1); }
+  .iconbtn.resume { color: #fff; background: var(--up); border-color: var(--up); font-weight: 700; }
+  .iconbtn.resume:hover { color: #fff; filter: brightness(1.1); }
+  .iconbtn:disabled { opacity: .6; cursor: progress; }
 
   /* panels */
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; min-width: 0; }
@@ -256,9 +261,11 @@
     <span class="pill" id="pTrading">…</span>
     <span class="pill hide-sm" id="pFeed">…</span>
     <span class="pill live" id="pLoss" style="display:none"><span class="dot"></span>DAILY LOSS LIMIT HIT · STOPPED</span>
+    <span class="pill live" id="pHalt" style="display:none"><span class="dot"></span>STOPPED BY PANIC BUTTON</span>
     <span class="spacer"></span>
     <span class="sync" id="sync"><span class="dot pulse"></span><span id="syncTxt">connecting…</span></span>
     <span class="clock mono" id="clock">--:--:--</span>
+    <button class="iconbtn panic" id="panicBtn" type="button" title="Close every open trade now and take no new trades">🛑 PANIC</button>
     <button class="iconbtn" id="reportBtn" type="button" title="Copy today's report to paste into a chat">📋 Report</button>
     <button class="iconbtn" id="soundBtn" type="button" aria-pressed="false" title="Sound on trade events">🔔</button>
     <button class="iconbtn" id="themeBtn" type="button" title="Light / dark">◐</button>
@@ -494,6 +501,14 @@
     $("phase").textContent = d.loss_limit && d.loss_limit.hit ? "Daily loss limit hit: all trades closed, no new trades today"
       : d.groww_error ? `Groww is not answering: ${d.groww_error}` : d.phase_label;
     $("pLoss").style.display = d.loss_limit && d.loss_limit.hit ? "" : "none";
+    $("pHalt").style.display = d.halted_at ? "" : "none";
+    if (!panicBusy) {
+      $("panicBtn").className = "iconbtn " + (d.halted_at ? "resume" : "panic");
+      $("panicBtn").textContent = d.halted_at ? "▶ RESUME" : "🛑 PANIC";
+      $("panicBtn").title = d.halted_at ? `Stopped at ${d.halted_at.slice(11, 16)}: press to allow new trades again`
+        : "Close every open trade now and take no new trades";
+    }
+    if (d.halted_at) $("phase").textContent = "Stopped by the panic button: no new trades until you press Resume";
     document.title = `${t.total > 0 ? "▲" : t.total < 0 ? "▼" : "•"} ${sgn(t.total)} · Trade Bot`;
 
     // KPIs
@@ -1227,6 +1242,26 @@
     $("timeline").innerHTML = `<div class="tl-bar">${zones}<div class="tl-elapsed" style="width:${nowIn ? X(n) : n >= c ? 100 : 0}%"></div>${evs}</div>
       ${nowIn ? `<div class="tl-now" style="left:${X(n)}%"></div>` : ""}${lbls}`;
   }
+
+  // ---------- panic button ----------
+  const PANIC = location.pathname.replace("/dashboard/", "/api/panic/");
+  const RESUME = location.pathname.replace("/dashboard/", "/api/resume/");
+  let panicBusy = false;
+  $("panicBtn").onclick = async () => {
+    const halted = D && D.halted_at, open = D ? D.today.open : 0;
+    const ask = halted ? "Resume trading? The bot will take new trades again on the next alert."
+      : `PANIC: close ${open ? open + " open trade(s)" : "all open trades"} at market price NOW and stop all new trades?\n\n`
+        + "The bot stays stopped (also after a restart) until you press Resume.";
+    if (!confirm(ask)) return;
+    panicBusy = true; const b = $("panicBtn"); b.disabled = true; b.textContent = halted ? "Resuming…" : "Closing…";
+    try {
+      const r = await fetch(halted ? RESUME : PANIC, {method: "POST"}); const j = await r.json();
+      if (halted) toast("Trading resumed", "New trades allowed again", "up");
+      else if (j.failed && j.failed.length) { toast("NOT ALL CLOSED", `Still open: ${esc(j.failed.join(", "))}. Retrying; close in the Groww app if needed.`, "down"); beep(220); }
+      else toast("All trades closed · trading stopped", j.closed && j.closed.length ? `Closed ${esc(j.closed.join(", "))}` : "No open trades", "down");
+    } catch (e) { alert("Could not reach the bot. Close your positions in the Groww app."); }
+    panicBusy = false; b.disabled = false; load();
+  };
 
   // ---------- polling ----------
   async function load() {

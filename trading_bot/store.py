@@ -29,6 +29,10 @@ CREATE TABLE IF NOT EXISTS alerts (
     payload TEXT NOT NULL,
     book TEXT DEFAULT 'main'
 );
+CREATE TABLE IF NOT EXISTS settings (           -- small key/value state that must survive restarts
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
 CREATE TABLE IF NOT EXISTS recorded_alerts (   -- record-only alerts: never traded
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     received_at TEXT NOT NULL,
@@ -58,6 +62,19 @@ class Store:
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
         self.db.commit()
         self.lock = threading.RLock()
+
+    def get_setting(self, key, default=None):
+        with self.lock:
+            row = self.db.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else default
+
+    def set_setting(self, key, value):
+        with self.lock:
+            if value is None:
+                self.db.execute("DELETE FROM settings WHERE key = ?", (key,))
+            else:
+                self.db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, str(value)))
+            self.db.commit()
 
     def log_alert(self, when, payload, book="main"):
         with self.lock:
