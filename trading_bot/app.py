@@ -195,7 +195,7 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
             return jsonify(state="error", error="Use dates like 2026-11-30"), 400
         if day_to < day_from:
             return jsonify(state="error", error="The 'to' date must be on or after the 'from' date"), 400
-        uploads = {k: v for k, v in (("main", p.get("short_csv")), ("long", p.get("long_csv"))) if v} or None
+        uploads = {k: v for k, v in (("main", p.get("short_csv")), ("p2", p.get("p2_csv")), ("long", p.get("long_csv"))) if v} or None
         return jsonify(simulate_day.start_job(engine, store, day_from, day_to, uploads=uploads))
 
     @app.post("/api/simulate/<secret>/stop")

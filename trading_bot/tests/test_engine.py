@@ -1,4 +1,5 @@
 import sys
+import dataclasses
 from datetime import datetime
 from pathlib import Path
 
@@ -2504,3 +2505,59 @@ def test_simulator_replays_scan2_after_its_wait():
             ("2026-12-10T11:00:20+05:30", '{"stocks": "AAA"}', "main")]
     out = sd.parse_alerts(rows)
     assert [b for _, b, _ in out] == ["main", "p2"]
+
+
+def test_simulator_two_scans_with_priority(bot):
+    """Upload scan 1 and scan 2 exports (scan 2 not switched on live): both replay, scan 1 picks first
+    on the same candle, and the result splits by scan."""
+    import time as _t
+    import simulate_day
+    from datetime import datetime as _dt
+
+    class Client:
+        EXCHANGE_NSE, SEGMENT_CASH = "NSE", "CASH"
+        def get_historical_candle_data(self, trading_symbol, start_time, end_time, **k):
+            d = _dt.strptime(end_time[:10], "%Y-%m-%d")
+            start = int(_dt(d.year, d.month, d.day, 9, 15, tzinfo=IST).timestamp())
+            return {"candles": [[start + 60 * i, 1000 * (1 - 0.001 * min(i, 135)), 0, 0, 1000, 1] for i in range(375)]}
+
+    class Data:
+        def ltp(self, s): return None
+        def client(self): return Client()
+    bot.broker.data = Data()
+    bot.app.engine.cfg = dataclasses.replace(bot.app.engine.cfg, total_max_open=1, max_open_trades=1,
+                                             max_prior_move_pct=0, short_max_stretch=0, short_min_nifty_range=0)
+    simulate_day._candles.clear()
+    head = '"Date","Symbol","Marketcapname","Sector"\n'
+    s1 = head + "".join(f'"26-11-2026 {t}","AAA","Largecap","X"\n' for t in ("10:45 am", "11:00 am"))
+    s2 = head + "".join(f'"26-11-2026 {t}","CCC","Largecap","X"\n' for t in ("10:45 am", "11:00 am"))
+    assert [a[0].strftime("%H:%M:%S") for a in simulate_day.parse_chartink_export(s2, "p2", 15)[_dt(2026, 11, 26).date()]] \
+        == ["11:00:39", "11:15:39"]                                   # scan 2 acts 30 s after its alert
+    r = bot.client.post(f"/api/simulate/{SECRET}", json={"from": "2026-11-26", "to": "2026-11-26",
+                                                         "short_csv": s1, "p2_csv": s2}).get_json()
+    for _ in range(600):
+        if r["state"] != "running":
+            break
+        _t.sleep(0.05)
+        r = bot.client.get(f"/api/simulate/{SECRET}").get_json()
+    assert r["state"] == "done", r
+    res = r["result"]
+    taken = [(o["book"], o["symbol"]) for o in res["opportunities"] if o["taken"]]
+    assert taken and taken[0] == ("main", "AAA")                     # scan 1 picks first
+    assert ("p2", "CCC") in [(o["book"], o["symbol"]) for o in res["opportunities"]]
+    assert [x["book"] for x in res["by_scan"]] == ["main", "p2"]
+    assert res["priority_wait"] == 30
+    p2 = next(o for o in res["opportunities"] if o["book"] == "p2")
+    assert not p2["taken"] and p2["reason"]                         # slot was full: scan 2 missed, with a reason
+    assert not bot.app.engine.cfg.p2_enabled                             # live setting untouched
+
+
+def test_simulator_broker_matches_real_broker_calls():
+    """The simulator's broker must accept every argument the engine passes (a mismatch made its stop-losses fail)."""
+    import inspect
+    import simulate_day
+    from broker import GrowwBroker
+    for name in ("market_order", "stop_loss_order"):
+        real = list(inspect.signature(getattr(GrowwBroker, name)).parameters)
+        sim = list(inspect.signature(getattr(simulate_day.SimBroker, name)).parameters)
+        assert sim == real, name
