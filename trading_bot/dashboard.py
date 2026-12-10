@@ -295,6 +295,9 @@ def groww_account(engine, bot_symbols):
     return data
 
 
+BOOK_LABEL = {"main": "Short", "p2": "Short (scan 2)", "long": "Long"}
+
+
 # ---------- performance ----------
 REASONS = (("stop-loss", "Stop-loss"), ("square-off", "3:15 square-off"), ("no signal", "Signal timeout"),
            ("no longer", "Signal stopped"), ("manual", "Manual"), ("loss limit", "Daily loss limit"))
@@ -348,7 +351,7 @@ def stats(rows, days):
         days=len(days), green_days=sum(1 for d in days if d["net"] > 0),
         best_day=max(days, key=lambda d: d["net"]) if days else None,
         worst_day=min(days, key=lambda d: d["net"]) if days else None,
-        by_book={("Long" if k == "long" else "Short"): v for k, v in group(lambda r: r["book"]).items()},
+        by_book={BOOK_LABEL.get(k, "Short"): v for k, v in group(lambda r: r["book"]).items()},
         by_reason=group(lambda r: _reason_group(r["reason"])),
     )
 
@@ -525,6 +528,7 @@ def build(engine, store, cfg):
             timeout_min=cfg.timeout_minutes, alert_interval=cfg.alert_interval_minutes,
             exit_after_missed=getattr(cfg, "exit_after_missed", 1),
             code_version=_version(),
+            priority_wait=getattr(cfg, "priority_wait_seconds", 30),
             max_prior_move_pct=cfg.max_prior_move_pct,
             short_max_stretch=getattr(cfg, "short_max_stretch", 0), long_max_stretch=getattr(cfg, "long_max_stretch", 0),
             short_min_nifty_range=getattr(cfg, "short_min_nifty_range", 0),

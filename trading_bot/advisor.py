@@ -32,7 +32,8 @@ def rules_of(cfg, books):
              initial=getattr(cfg, "total_initial_trades", 0) or 0,
              loss_limit=getattr(cfg, "daily_loss_limit", 0) or 0,
              no_reentry=bool(getattr(cfg, "no_reentry_after_loss", False)),
-             stretch=dict(main=getattr(cfg, "short_max_stretch", 0) or 0, long=getattr(cfg, "long_max_stretch", 0) or 0),
+             stretch=dict(main=getattr(cfg, "short_max_stretch", 0) or 0, p2=getattr(cfg, "short_max_stretch", 0) or 0,
+                         long=getattr(cfg, "long_max_stretch", 0) or 0),
              calm=getattr(cfg, "short_min_nifty_range", 0) or 0,
              run5=getattr(cfg, "long_max_run_5d", 0) or 0,
              red=bool(getattr(cfg, "long_skip_red_candle", False)),
@@ -156,6 +157,8 @@ def _variants(rules):
     sides = rules["sides"]
     word = {"main": "short", "long": "long"}
     for name, s in sides.items():
+        if name not in word:   # scan 2 follows the short side's rules
+            continue
         start_key, end_key = ("ENTRY_START", "ENTRY_END") if name == "main" else ("LONG_ENTRY_START", "LONG_ENTRY_END")
         keep_long = {}
         if name == "main" and "long" in sides:   # the long window follows ENTRY_* unless set: pin it
@@ -257,6 +260,8 @@ def entry_exit_variants(cfg, books):
 
     word = {"main": "short", "long": "long"}
     for name, b in books.items():
+        if name not in word:
+            continue
         field, env = ("confirm_alerts", "CONFIRM_ALERTS") if name == "main" else ("long_confirm_alerts", "LONG_CONFIRM_ALERTS")
         for n in (1, 2, 3):
             if n != b.confirm:
@@ -375,7 +380,7 @@ def _perspectives(taken, everything):
     for o in sorted(taken, key=lambda o: (o["day"], o["entry_at"])):
         n[o["day"]] += 1
         seq[id(o)] = f"trade #{n[o['day']]}" if n[o["day"]] < 4 else "trade #4 or later"
-    side = lambda o: "short" if o["book"] == "main" else "long"
+    side = lambda o: "long" if o["book"] == "long" else "short"
     hour = lambda o: f"{o['entry_time'][:2]}:00 – {int(o['entry_time'][:2]) + 1:02d}:00"
     day = lambda o: WEEKDAYS[datetime.strptime(o["day"], "%Y-%m-%d").weekday()]
     out = []

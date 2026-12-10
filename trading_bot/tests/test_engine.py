@@ -2441,3 +2441,66 @@ def test_one_trades_error_does_not_stop_the_others(monkeypatch):
     b.at("15:16")
     b.tick()
     assert [t["symbol"] for t in b.store.active_trades()] == ["AAA"]   # BBB was still squared off
+
+
+# ---------- two scans: scan 1 (priority 1) on /webhook, scan 2 (priority 2) on /webhook-p2 ----------
+def _p2(b, stocks, prices=None, scan="Scan 2"):
+    prices = prices or ",".join("1000" for _ in stocks.split(","))
+    return b.client.post(f"/webhook-p2/{SECRET}", json={"stocks": stocks, "trigger_prices": prices,
+                                                         "scan_name": scan}).get_json()["result"]
+
+
+def test_scan2_webhook_is_off_unless_enabled(monkeypatch):
+    b = Bot(monkeypatch)
+    assert b.client.post(f"/webhook-p2/{SECRET}", json={"stocks": "AAA"}).status_code == 404
+
+
+def test_scan1_picks_first_and_scan2_only_fills_a_free_slot(monkeypatch):
+    b = Bot(monkeypatch, p2_enabled=True, total_max_open=1, max_open_trades=1, max_prior_move_pct=0,
+            fresh_signal_only=False)
+    b.at("11:00")
+    assert "entered SELL AAA" in b.alert("AAA,BBB", scan="Scan 1")      # scan 1 first (scan 2 waits 30 s live)
+    assert "no entry" in _p2(b, "CCC")                                    # slot taken: scan 2 waits
+    assert [t["symbol"] for t in b.store.active_trades()] == ["AAA"]
+    b.at("11:17")
+    b.tick()                                                              # scan 1 went quiet: AAA times out
+    assert not b.store.active_trades()
+    b.at("11:30")
+    r = _p2(b, "CCC")                                                     # nothing from scan 1: scan 2 trades
+    assert "entered SELL CCC" in r
+    assert b.store.active_trades()[0]["book"] == "p2"
+
+
+def test_open_scan2_trade_is_kept_when_scan1_fires(monkeypatch):
+    b = Bot(monkeypatch, p2_enabled=True, total_max_open=1, max_open_trades=1, max_prior_move_pct=0,
+            fresh_signal_only=False)
+    b.at("11:00")
+    assert "entered SELL CCC" in _p2(b, "CCC")
+    b.at("11:15")
+    r = b.alert("AAA", scan="Scan 1")
+    assert "no entry" in r and [t["symbol"] for t in b.store.active_trades()] == ["CCC"]   # kept, no switch
+
+
+def test_each_trade_exits_only_on_its_own_scan(monkeypatch):
+    b = Bot(monkeypatch, p2_enabled=True, total_max_open=2, max_open_trades=2, max_prior_move_pct=0,
+            fresh_signal_only=False)
+    b.at("11:00")
+    assert "entered SELL AAA" in b.alert("AAA", scan="Scan 1")
+    assert "entered SELL CCC" in _p2(b, "CCC")
+    b.at("11:15")
+    r = b.alert("ZZZ", scan="Scan 1")                       # scan 1 drops AAA: only AAA exits
+    assert "exited AAA" in r and "CCC" not in r
+    assert "CCC" in [t["symbol"] for t in b.store.active_trades()] and "AAA" not in [t["symbol"] for t in b.store.active_trades()]
+    assert "holding CCC" in _p2(b, "CCC")                   # scan 2 still lists CCC
+    b.at("11:30")
+    assert "exited CCC" in _p2(b, "DDD")                    # scan 2 drops it
+    rules = b.client.get(f"/api/dashboard/{SECRET}").get_json()["rules"]["books"]
+    assert rules["p2"]["side"] == "SELL"
+
+
+def test_simulator_replays_scan2_after_its_wait():
+    import simulate_day as sd
+    rows = [("2026-12-10T11:00:05+05:30", '{"stocks": "CCC"}', "p2"),
+            ("2026-12-10T11:00:20+05:30", '{"stocks": "AAA"}', "main")]
+    out = sd.parse_alerts(rows)
+    assert [b for _, b, _ in out] == ["main", "p2"]

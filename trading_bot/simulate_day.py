@@ -518,7 +518,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
     reasons = sorted(({"reason": k, **_sum(v)} for k, v in by_reason.items()), key=lambda x: x["net"])
     return dict(
         day=day.isoformat(),
-        alerts=dict(short=sum(1 for x in alerts if x[1] == "main"), long=sum(1 for x in alerts if x[1] == "long")),
+        alerts=dict(short=sum(1 for x in alerts if x[1] != "long"), long=sum(1 for x in alerts if x[1] == "long")),
         rules=window_text(base),
         current=dict(label="Your rules", **a),
         taken=_sum([o for o in opps if o["taken"]]), missed=_sum(missed), all=_sum(opps),
@@ -536,10 +536,17 @@ def parse_alerts(rows):
     out = []
     for when, payload, book in rows:
         try:
-            out.append((datetime.fromisoformat(when), book or "main", json.loads(payload)))
+            t = datetime.fromisoformat(when)
+            if book == "p2":   # live, a priority-2 alert acts PRIORITY_WAIT_SECONDS after it arrives
+                t += timedelta(seconds=P2_WAIT)
+            out.append((t, book or "main", json.loads(payload)))
         except (ValueError, TypeError):
             pass
+    out.sort(key=lambda a: a[0])
     return out
+
+
+P2_WAIT = 30   # set from the config when a run starts
 
 
 # ---------- several days ----------
@@ -689,6 +696,8 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
             return dict(_job)
         by_day = {}
         cfg, candle = engine.cfg, None
+        global P2_WAIT
+        P2_WAIT = getattr(cfg, "priority_wait_seconds", 30)
         if uploads:
             texts = {b: t for b, t in uploads.items() if t and b in engine.books}
             sizes = {export_candle_minutes(t) for t in texts.values()}

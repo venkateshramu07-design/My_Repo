@@ -78,6 +78,8 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
         alert_id = store.log_alert(engine.now().isoformat(timespec="seconds"), json.dumps(payload), book)
         log.info("Alert [%s] %s: %s", book, payload.get("scan_name"), payload.get("stocks"))
         def run():
+            if book == "p2" and background:   # priority 2: let a scan-1 alert of the same candle pick first
+                time.sleep(getattr(cfg, "priority_wait_seconds", 30))
             result = engine.handle_alert(payload, alert_id, book)
             store.set_alert_result(alert_id, result)
             return result
@@ -89,6 +91,11 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
     @app.post("/webhook/<secret>")
     def webhook(secret):
         return receive(secret, "main")
+
+    @app.post("/webhook-p2/<secret>")
+    def webhook_p2(secret):
+        """Alerts of the second (priority 2) short scan (only when P2_ENABLED=true)."""
+        return receive(secret, "p2")
 
     @app.post("/webhook-long/<secret>")
     def webhook_long(secret):

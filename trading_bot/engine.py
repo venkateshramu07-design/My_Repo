@@ -83,6 +83,11 @@ class Engine:
                                    stop_after_loss=getattr(cfg, "stop_after_loss", False),
                                    initial=getattr(cfg, "initial_trades", 2),
                                    start=cfg.entry_start, end=cfg.entry_end)}
+        if getattr(cfg, "p2_enabled", False):   # second short scan: same rules, picked after scan 1
+            m = self.books["main"]
+            self.books["p2"] = Book("p2", "SELL", m.max_open, m.max_per_day, m.confirm,
+                                    second_only_after_win=m.second_only_after_win, stop_after_loss=m.stop_after_loss,
+                                    initial=m.initial, start=m.start, end=m.end)
         if cfg.long_enabled:
             self.books["long"] = Book("long", "BUY", cfg.long_max_open, cfg.long_max_per_day,
                                       cfg.long_confirm_alerts, cfg.long_second_only_after_win,
