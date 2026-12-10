@@ -24,6 +24,37 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 log = logging.getLogger("app")
 
 
+class EventLogHandler(logging.Handler):
+    """Copies the live bot's warnings and errors into the dashboard's Alerts tab (not the simulator's)."""
+    LOGGERS = ("engine", "broker", "app")
+
+    def __init__(self, store, clock):
+        super().__init__(logging.WARNING)
+        self.store, self.clock = store, clock
+
+    def emit(self, record):
+        if record.name.startswith("engine.sim") or threading.current_thread().name == "simulator":
+            return
+        try:
+            text = record.getMessage().splitlines()[0]
+            if record.exc_info and record.exc_info[1] is not None:
+                text += f": {type(record.exc_info[1]).__name__}: {record.exc_info[1]}"
+            if text.startswith("Could not record alert"):
+                return
+            self.store.add_event(self.clock().isoformat(timespec="seconds"),
+                                 "critical" if record.levelno >= logging.ERROR else "warning", text)
+        except Exception:
+            pass   # never let the alert log break the bot
+
+
+def _attach_event_log(store, clock):
+    for name in EventLogHandler.LOGGERS:
+        lg = logging.getLogger(name)
+        for h in [h for h in lg.handlers if isinstance(h, EventLogHandler)]:
+            lg.removeHandler(h)
+        lg.addHandler(EventLogHandler(store, clock))
+
+
 def create_app(cfg=None, broker=None, store=None, start_timer=True, background=True):
     cfg = cfg or Config.from_env()
     store = store or Store(cfg.db_path)
@@ -31,6 +62,7 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024   # room for uploaded Chartink exports
     app.engine = engine
+    _attach_event_log(store, engine.now)
 
     def check_secret(secret):
         if not hmac.compare_digest(secret, cfg.webhook_secret):
@@ -117,6 +149,13 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
         check_secret(secret)
         closed, failed = engine.panic()
         return jsonify(ok=not failed, closed=closed, failed=failed, halted_at=engine.halted())
+
+    @app.post("/api/alerts-seen/<secret>")
+    def alerts_seen(secret):
+        """The dashboard's Alerts tab was opened: clear the unread count."""
+        check_secret(secret)
+        store.mark_events_seen()
+        return jsonify(ok=True)
 
     @app.post("/api/resume/<secret>")
     def resume(secret):

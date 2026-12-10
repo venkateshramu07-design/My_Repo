@@ -353,6 +353,65 @@ def stats(rows, days):
     )
 
 
+# ---------- Alerts tab: problems right now ----------
+def live_checks(engine, store, cfg, now, last_alert, groww_error, groww):
+    """Things that look wrong at this moment: [{level, title, fix}], most serious first."""
+    out = []
+    add = lambda level, title, fix: out.append(dict(level=level, title=title, fix=fix))
+    active = store.active_trades()
+    if groww_error:
+        add("critical", f"Groww is not answering ({groww_error})",
+            "Orders and stop-loss checks may fail. Watch your positions in the Groww app.")
+    for t in active:
+        if t["id"] in getattr(engine, "_pending_exit", {}):
+            add("critical", f"The bot could not close {t['symbol']} and is retrying",
+                "Close it in the Groww app (Positions → Exit). The bot will notice within a minute.")
+        elif not cfg.dry_run and cfg.stop_loss_pct and not t.get("sl_order_id"):
+            add("critical", f"{t['symbol']} has no stop-loss order in Groww",
+                "The bot keeps trying to place it. If this stays for more than a minute, press PANIC or exit in Groww.")
+    if not cfg.dry_run and groww.get("available"):
+        mine = {t["symbol"] for t in active}
+        for p in groww.get("positions") or []:
+            try:
+                net = int(p.get("net_qty") or 0)
+            except (TypeError, ValueError):
+                net = 0
+            if net and str(p.get("product") or "MIS").upper() == "MIS" and p["symbol"] not in mine:
+                add("critical", f"Groww has an open intraday position in {p['symbol']} ({net:+d}) that the bot is not tracking",
+                    "If you didn't open it yourself, close it in the Groww app. It won't be squared off by the bot.")
+        held = {p["symbol"]: p.get("net_qty") for p in groww.get("positions") or []}
+        for t in active:
+            if t["symbol"] in held and not held[t["symbol"]]:
+                add("warning", f"The bot shows {t['symbol']} open but Groww shows no position",
+                    "Usually closed in the Groww app: the bot records it within about 20 seconds.")
+        for o in groww.get("orders") or []:
+            if o.get("bot") and str(o.get("status") or "").upper() in ("REJECTED", "FAILED"):
+                add("warning", f"Groww {str(o['status']).lower()} the {o.get('type') or ''} {o.get('side') or ''} order for "
+                               f"{o['symbol']} at {o.get('time') or '?'}",
+                    "Open the order in the Groww app to see why (Orders → the order → status).")
+    code, _ = phase(cfg, now)
+    every = cfg.alert_interval_minutes or 15
+    if code in ("entry", "manage") and now.time() >= (datetime.combine(now.date(), cfg.entry_start)
+                                                     + timedelta(minutes=every * 3)).time():
+        last = last_alert.get("main")
+        today = last and last[:10] == now.date().isoformat()
+        if not today:
+            add("warning", "No Chartink alert received today",
+                "Check that the Chartink alert is switched on and uses the bot's webhook URL.")
+        else:
+            gap = (now - datetime.fromisoformat(last)).total_seconds() / 60
+            if gap > every * 3:
+                add("warning", f"No Chartink alert for {gap:.0f} minutes (last at {last[11:16]})",
+                    "Normal if your scan has no stocks right now; otherwise check the Chartink alert is on.")
+    if engine.halted() if hasattr(engine, "halted") else False:
+        add("info", "Panic button is on: no new trades", "Press ▶ RESUME at the top to trade again.")
+    if not cfg.trading_enabled:
+        add("info", "Trading is switched off (TRADING_ENABLED=false)", "Alerts are logged but no trades are placed.")
+    rank = {"critical": 0, "warning": 1, "info": 2}
+    out.sort(key=lambda c: rank[c["level"]])
+    return out
+
+
 # ---------- everything for the page ----------
 def build(engine, store, cfg):
     now = engine.now()
@@ -433,6 +492,11 @@ def build(engine, store, cfg):
     groww_error = groww_health(engine)
     if groww_error:
         feed = "groww-error"
+    groww = groww_account(engine, {t["symbol"] for t in trades_today})
+    try:
+        checks = live_checks(engine, store, cfg, now, last_alert, groww_error, groww)
+    except Exception as e:   # never let the checks break the page
+        checks = [dict(level="warning", title=f"Health checks failed: {e}", fix="")]
 
     return dict(
         now=now.isoformat(timespec="seconds"), phase=code, phase_label=label,
@@ -450,7 +514,8 @@ def build(engine, store, cfg):
         equity=_equity_curve(today, todays, realized + unrealized, now),
         open_trades=open_rows, closed_today=todays, failed_today=failed, events=events,
         history=history[-30:], stats=stats(all_rows, history), alerts=alerts[:40],
-        groww=groww_account(engine, {t["symbol"] for t in trades_today}),
+        groww=groww,
+        issues=dict(now=checks, log=store.events(100), unseen=store.unseen_events()),
         loss_limit=dict(limit=cfg.daily_loss_limit, hit=engine._loss_limit_hit(now) is not None
                         or bool(engine._loss_hit and engine._loss_hit[0] == today)),
         rules=dict(

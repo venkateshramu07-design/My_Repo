@@ -2222,3 +2222,45 @@ def test_rejected_stop_loss_is_replaced(monkeypatch):
     b.tick()                                              # places a new stop
     t = b.store.active_trades()[0]
     assert t["sl_order_id"] and t["sl_order_id"] != old
+
+
+def test_alerts_tab_records_problems_and_clears_unread(monkeypatch):
+    b = Bot(monkeypatch, max_prior_move_pct=0, fresh_signal_only=False)
+    e = b.app.engine
+    e.notify("BOUGHT AAA x1")                                       # normal news: not an alert
+    e.notify("URGENT: could not exit AAA (boom). Retrying")
+    e.notify("URGENT: could not exit AAA (boom). Retrying")         # repeat within 10 min: kept once
+    import logging
+    logging.getLogger("broker").warning("Groww slow for %s", "BBB")
+    logging.getLogger("engine.sim").warning("simulator noise")      # the simulator never shows up
+    j = b.client.get(f"/api/dashboard/{SECRET}").get_json()["issues"]
+    texts = [x["text"] for x in j["log"]]
+    assert texts == ["Groww slow for BBB", "URGENT: could not exit AAA (boom). Retrying"]
+    assert [x["level"] for x in j["log"]] == ["warning", "critical"] and j["unseen"] == 2
+    assert b.client.post(f"/api/alerts-seen/{SECRET}").get_json()["ok"]
+    assert b.client.get(f"/api/dashboard/{SECRET}").get_json()["issues"]["unseen"] == 0
+
+
+def test_alerts_tab_live_checks(monkeypatch):
+    import dashboard as dash
+    b = Bot(monkeypatch, max_prior_move_pct=0, fresh_signal_only=False)
+    b.at("11:00")
+    assert "entered SELL AAA" in b.alert("AAA")
+    e, cfg = b.app.engine, b.app.engine.cfg
+    cfg.dry_run = False
+    b.store.update_trade(b.store.active_trades()[0]["id"], sl_order_id=None)
+    groww = dict(available=True, positions=[dict(symbol="AAA", net_qty=-100, product="MIS"),
+                                            dict(symbol="ZZZ", net_qty=50, product="MIS")],
+                 orders=[dict(symbol="AAA", bot=True, status="REJECTED", type="SL", side="BUY", time="11:00")])
+    now = e.now().replace(hour=12, minute=0)
+    checks = dash.live_checks(e, b.store, cfg, now, {"main": now.replace(hour=11).isoformat()}, None, groww)
+    titles = " | ".join(c["title"] for c in checks)
+    assert "AAA has no stop-loss order in Groww" in titles
+    assert "ZZZ (+50) that the bot is not tracking" in titles
+    assert "rejected the SL BUY order for AAA" in titles
+    assert "No Chartink alert for 60 minutes" in titles
+    assert checks[0]["level"] == "critical"
+    e._pending_exit[b.store.active_trades()[0]["id"]] = "panic button"
+    titles = " | ".join(c["title"] for c in dash.live_checks(e, b.store, cfg, now, {}, "timeout", dict(available=False)))
+    assert "could not close AAA" in titles and "Groww is not answering (timeout)" in titles
+    assert "No Chartink alert received today" in titles

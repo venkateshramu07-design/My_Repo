@@ -758,7 +758,7 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
             if len(by_day) > 1:
                 _ranges.clear()
 
-    threading.Thread(target=work, daemon=True).start()
+    threading.Thread(target=work, daemon=True, name="simulator").start()
     return dict(_job)
 
 

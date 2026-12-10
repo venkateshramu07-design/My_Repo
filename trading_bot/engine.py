@@ -105,10 +105,26 @@ class Engine:
     def now(self):
         return self._clock() if self._clock else now_ist()
 
+    @staticmethod
+    def problem_level(text):
+        """'critical' / 'warning' for messages about something going wrong, None for normal trade news."""
+        t = text.upper()
+        if t.startswith(("URGENT", "PANIC", "ENTRY FAILED")) or "COULD NOT" in t or "NOT ANSWERING" in t:
+            return "critical"
+        if t.startswith(("WARNING", "SKIPPED", "DAILY LOSS")) or "REJECTED" in t or "FAILED" in t:
+            return "warning"
+        return None
+
     def notify(self, text):
         if self.quiet:
             return
         log.info(text)
+        level = self.problem_level(text)
+        if level:
+            try:
+                self.store.add_event(self.now().isoformat(timespec="seconds"), level, text)
+            except Exception as e:
+                self.log.warning("Could not record alert: %s", e)
         if self.cfg.telegram_bot_token and self.cfg.telegram_chat_id:
             try:
                 requests.post(

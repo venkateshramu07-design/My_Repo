@@ -2,6 +2,7 @@
 import os
 import sqlite3
 import threading
+from datetime import datetime, timedelta
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS trades (
@@ -39,6 +40,13 @@ CREATE TABLE IF NOT EXISTS recorded_alerts (   -- record-only alerts: never trad
     tag TEXT,
     payload TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS events (            -- problems for the dashboard's Alerts tab
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    level TEXT NOT NULL,                       -- critical / warning
+    text TEXT NOT NULL,
+    seen INTEGER DEFAULT 0
+);
 """
 
 
@@ -62,6 +70,35 @@ class Store:
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
         self.db.commit()
         self.lock = threading.RLock()
+
+    def add_event(self, at, level, text, dedup_minutes=10):
+        """Record a problem for the Alerts tab. The same text again within `dedup_minutes` is not repeated.
+        Returns the new id, or None if it was a repeat."""
+        text = str(text)[:600]
+        try:
+            cutoff = (datetime.fromisoformat(at) - timedelta(minutes=dedup_minutes)).isoformat(timespec="seconds")
+        except ValueError:
+            cutoff = at
+        with self.lock:
+            if self.db.execute("SELECT 1 FROM events WHERE text = ? AND at >= ? LIMIT 1", (text, cutoff)).fetchone():
+                return None
+            cur = self.db.execute("INSERT INTO events (at, level, text) VALUES (?, ?, ?)", (at, level, text))
+            self.db.commit()
+            return cur.lastrowid
+
+    def events(self, limit=100):
+        with self.lock:
+            rows = self.db.execute("SELECT * FROM events ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def unseen_events(self):
+        with self.lock:
+            return self.db.execute("SELECT COUNT(*) FROM events WHERE seen = 0").fetchone()[0]
+
+    def mark_events_seen(self):
+        with self.lock:
+            self.db.execute("UPDATE events SET seen = 1 WHERE seen = 0")
+            self.db.commit()
 
     def get_setting(self, key, default=None):
         with self.lock:
