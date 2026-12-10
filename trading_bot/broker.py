@@ -348,9 +348,13 @@ class GrowwBroker:
             raise BrokerError(f"No order id in Groww response: {resp}")
         return order_id
 
-    def stop_loss_order(self, symbol, side, qty, trigger, ref):
-        """Intraday stop-loss market (SL-M) order: becomes a market order once price touches trigger."""
+    def stop_loss_order(self, symbol, side, qty, trigger, ref, limit=None):
+        """Intraday stop-loss order. With `limit`: a stop-limit (SL) order that becomes a limit order at `limit` once
+        price touches trigger. NSE rejects an SL order whose limit is more than 3% from the trigger (code 16448), and
+        Groww's SL-M "market protection" price is ~4.5% away, so SL-M orders get rejected; hence the explicit limit."""
         g = self.client()
+        extra = dict(order_type=getattr(g, "ORDER_TYPE_STOP_LOSS", "SL"), price=limit) if limit else \
+            dict(order_type=g.ORDER_TYPE_STOP_LOSS_MARKET)
         resp = g.place_order(
             trading_symbol=symbol,
             quantity=qty,
@@ -358,11 +362,11 @@ class GrowwBroker:
             exchange=self.cfg.exchange,
             segment=g.SEGMENT_CASH,
             product=g.PRODUCT_MIS,
-            order_type=g.ORDER_TYPE_STOP_LOSS_MARKET,
             transaction_type=side,
             trigger_price=trigger,
             order_reference_id=ref,
             timeout=10,
+            **extra,
         )
         order_id = resp.get("groww_order_id")
         if not order_id:
@@ -510,7 +514,7 @@ class PaperBroker:
         log.info("[PAPER] %s %s x%s", side, symbol, qty)
         return oid
 
-    def stop_loss_order(self, symbol, side, qty, trigger, ref):
+    def stop_loss_order(self, symbol, side, qty, trigger, ref, limit=None):
         oid = f"PAPER-SL-{len(self.stops) + 1}"
         self.stops[oid] = {"symbol": symbol, "side": side, "qty": qty, "trigger": trigger, "status": "OPEN"}
         log.info("[PAPER] stop-loss %s %s x%s @ %.2f", side, symbol, qty, trigger)

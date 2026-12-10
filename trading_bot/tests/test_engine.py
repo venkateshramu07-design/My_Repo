@@ -2183,3 +2183,42 @@ def test_exit_after_closing_in_groww_app_does_not_get_stuck(monkeypatch):
     br.positions["AAA"] = 0
     j = b.client.post(f"/api/panic/{SECRET}").get_json()
     assert j["closed"] == ["AAA"] and not b.store.active_trades() and len(br.orders) == 1
+
+
+def test_stop_loss_is_a_stop_limit_order_within_nse_range(monkeypatch):
+    """Groww's SL-M orders were rejected by NSE (16448: limit vs trigger beyond 3%); the stop is a stop-limit
+    order with its limit 2% beyond the trigger."""
+    import broker as broker_mod
+    from broker import GrowwBroker
+    sent = {}
+
+    class G:
+        VALIDITY_DAY, SEGMENT_CASH, PRODUCT_MIS = "DAY", "CASH", "MIS"
+        ORDER_TYPE_STOP_LOSS, ORDER_TYPE_STOP_LOSS_MARKET = "SL", "SL_M"
+
+        def place_order(self, **kw):
+            sent.update(kw)
+            return {"groww_order_id": "X1"}
+    g = GrowwBroker(make_cfg())
+    monkeypatch.setattr(g, "client", lambda: G())
+    assert g.stop_loss_order("CLEANMAX", "BUY", 109, 1281.4, "r", limit=1307.0) == "X1"
+    assert sent["order_type"] == "SL" and sent["price"] == 1307.0 and sent["trigger_price"] == 1281.4
+    b = Bot(monkeypatch)
+    e = b.app.engine
+    lim = e.stop_limit(1281.4, "BUY")
+    assert 1281.4 < lim <= 1281.4 * 1.03 and lim == 1307.0
+    assert e.stop_limit(100.0, "SELL") == 98.0
+
+
+def test_rejected_stop_loss_is_replaced(monkeypatch):
+    b = Bot(monkeypatch, max_prior_move_pct=0, fresh_signal_only=False)
+    b.at("11:00")
+    assert "entered SELL AAA" in b.alert("AAA")
+    br, e = b.app.engine.broker, b.app.engine
+    old = b.store.active_trades()[0]["sl_order_id"]
+    br.stops[old]["status"] = "REJECTED"                  # NSE rejected it
+    e._last_stop_check.clear()
+    b.tick()                                              # notices the rejection
+    b.tick()                                              # places a new stop
+    t = b.store.active_trades()[0]
+    assert t["sl_order_id"] and t["sl_order_id"] != old

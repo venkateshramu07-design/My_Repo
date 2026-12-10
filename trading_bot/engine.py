@@ -530,6 +530,16 @@ class Engine:
             return round(math.ceil(entry * (1 + self.cfg.stop_loss_pct / 100) / step) * step, 2)
         return round(math.floor(entry * (1 - self.cfg.stop_loss_pct / 100) / step) * step, 2)
 
+    SL_LIMIT_PCT = 2.0   # stop-limit price this far beyond the trigger (NSE allows at most 3%)
+
+    def stop_limit(self, trigger, exit_side):
+        """Limit price of the stop-loss order: SL_LIMIT_PCT beyond the trigger, rounded towards the trigger."""
+        step = self.tick_size(trigger)
+        pct = self.SL_LIMIT_PCT / 100
+        if exit_side == "BUY":   # short's stop: buy back at up to trigger + 2%
+            return round(math.floor(round(trigger * (1 + pct) / step, 6)) * step, 2)
+        return round(math.ceil(round(trigger * (1 - pct) / step, 6)) * step, 2)
+
     def place_stop(self, trade):
         """Place the emergency stop-loss for an open trade. Returns True if it is in place."""
         if not self.cfg.stop_loss_pct or trade.get("sl_order_id"):
@@ -537,7 +547,8 @@ class Engine:
         exit_side = "BUY" if trade["side"] == "SELL" else "SELL"
         trigger = (self.breakeven_price if trade.get("be_moved") else self.stop_price)(trade["entry_price"], trade["side"])
         try:
-            oid = self.broker.stop_loss_order(trade["symbol"], exit_side, trade["qty"], trigger, uuid.uuid4().hex[:12])
+            oid = self.broker.stop_loss_order(trade["symbol"], exit_side, trade["qty"], trigger, uuid.uuid4().hex[:12],
+                                              limit=self.stop_limit(trigger, exit_side))
         except Exception as e:
             self.log.exception("Stop-loss order failed for %s", trade["symbol"])
             if trade["id"] not in self._warned_stop_fail:
@@ -612,6 +623,14 @@ class Engine:
             why = "break-even stop" if trade.get("be_moved") else f"{self.cfg.stop_loss_pct:g}% stop-loss"
             self._close(trade, why, avg or trade["sl_price"])
             return True
+        if status in DEAD:   # rejected (or cancelled outside the bot): the trade has no stop; place a new one
+            self.log.warning("Stop-loss order of %s is %s: placing a new one", trade["symbol"], status)
+            if trade["id"] not in self._warned_stop_fail:
+                self._warned_stop_fail.add(trade["id"])
+                self.notify(f"WARNING: Groww shows the stop-loss of {trade['symbol']} as {status}. "
+                            f"Placing a new one; the signal exit still works.")
+            self.store.update_trade(trade["id"], sl_order_id=None)
+            trade["sl_order_id"] = None
         return False
 
     def _breakeven(self, trade):
@@ -635,6 +654,7 @@ class Engine:
         if trade.get("sl_order_id"):
             if self._stop_hit(trade):
                 return True
+        if trade.get("sl_order_id"):   # (a rejected stop was just cleared: nothing to cancel)
             try:
                 status = self._cancel_stop(trade["sl_order_id"])
             except Exception as e:  # couldn't cancel: keep the old stop, try again later
