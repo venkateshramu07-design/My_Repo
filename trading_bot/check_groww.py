@@ -115,7 +115,7 @@ def main():
               ("" if all(results) else " Only live prices are blocked."))
     else:
         print("Something the bot needs for live trading is blocked: don't set DRY_RUN=false yet.")
-    print("Note: the API can't be fully proven without a real order; the first live trade (₹1,000) is that test.")
+    print("To test real orders end to end (1 share), run: .venv/bin/python order_flow_check.py (market hours)")
     return 0
 
 
