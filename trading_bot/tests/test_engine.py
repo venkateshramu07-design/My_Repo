@@ -2321,3 +2321,19 @@ def test_reset_dashboard_backs_up_and_clears(tmp_path):
     s2 = S(db)
     assert not s2.trades_on("2026-12-10") and not s2.events() and s2.get_setting("halted_at")
     assert S(backup).trades_on("2026-12-10")
+
+
+def test_exit_avg_skips_groww_empty_position_record(monkeypatch):
+    from broker import GrowwBroker
+
+    class G:
+        SEGMENT_CASH = "CASH"
+
+        def get_position_for_trading_symbol(self, **kw):   # what Groww really sent for SBIN on 10 Dec
+            return {"positions": [
+                dict(product="MIS", quantity=0, credit_quantity=0, credit_price=0.0, debit_quantity=0, debit_price=0.0),
+                dict(product="MIS", quantity=0, credit_quantity=1, credit_price=1135.7, debit_quantity=1, debit_price=1135.4)]}
+    g = GrowwBroker(make_cfg())
+    monkeypatch.setattr(g, "client", lambda: G())
+    assert g.exit_avg("SBIN", "SELL") == 1135.7 and g.exit_avg("SBIN", "BUY") == 1135.4
+    assert g.net_position("SBIN") == 0

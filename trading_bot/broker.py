@@ -416,10 +416,11 @@ class GrowwBroker:
             if str(p.get("product", "MIS")).upper() not in INTRADAY:
                 continue
             v = p.get("credit_price") if side == "SELL" else p.get("debit_price")
-            try:
-                return float(v) if v and float(v) > 0 else None
+            try:   # Groww can list an empty record (all zeros) next to the real one: skip it
+                if v and float(v) > 0:
+                    return float(v)
             except (TypeError, ValueError):
-                return None
+                continue
         return None
 
     def net_position(self, symbol):
