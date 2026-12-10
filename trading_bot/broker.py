@@ -10,6 +10,7 @@ IST = ZoneInfo("Asia/Kolkata")
 
 FILLED = {"EXECUTED", "COMPLETED"}
 DEAD = {"REJECTED", "FAILED", "CANCELLED"}
+INTRADAY = {"MIS", "INTRADAY", "I"}
 
 
 def now_ist():
@@ -412,7 +413,7 @@ class GrowwBroker:
         g = self.client()
         resp = g.get_position_for_trading_symbol(trading_symbol=symbol, segment=g.SEGMENT_CASH, timeout=5)
         for p in (resp.get("positions") if isinstance(resp, dict) else None) or []:
-            if str(p.get("product", "MIS")).upper() != "MIS":
+            if str(p.get("product", "MIS")).upper() not in INTRADAY:
                 continue
             v = p.get("credit_price") if side == "SELL" else p.get("debit_price")
             try:
@@ -428,14 +429,19 @@ class GrowwBroker:
         positions = resp.get("positions") if isinstance(resp, dict) else None
         if positions is None:
             return None
-        total = 0
+        total, counted = 0, 0
         for p in positions:
-            if str(p.get("product", "MIS")).upper() != "MIS":
+            if str(p.get("product", "MIS")).upper() not in INTRADAY:
                 continue
             q = p.get("quantity", p.get("net_quantity"))
             if q is None:
                 return None
             total += int(q)
+            counted += 1
+        if positions and not counted:   # Groww named the product differently: don't guess "flat"
+            log.warning("Groww position for %s has an unknown product %s", symbol,
+                        [p.get("product") for p in positions])
+            return None
         return total
 
 

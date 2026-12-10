@@ -65,6 +65,15 @@ def run(cfg, broker, symbol, now=None, wait=time.sleep):
             step("   Stop-loss ACCEPTED by NSE (not rejected)", status not in DEAD and status not in FILLED, f"status {status}")
         net = broker.net_position(symbol)
         step("3. Groww shows the short position", net == -1, f"net {net}")
+        if hasattr(broker, "client"):   # what Groww reports, to check the bot reads the right fields
+            try:
+                g = broker.client()
+                raw = g.get_position_for_trading_symbol(trading_symbol=symbol, segment=g.SEGMENT_CASH, timeout=5)
+                for p in (raw or {}).get("positions") or []:
+                    print("        Groww position: " + ", ".join(f"{k}={p.get(k)}" for k in
+                          ("product", "quantity", "credit_quantity", "credit_price", "debit_quantity", "debit_price")))
+            except Exception as e:
+                print(f"        (couldn't read the raw position: {e})")
         closed = eng.exit(trade, "order-flow check")
         step("4. Exit: stop-loss cancelled, bought back at market", bool(closed))
         if sl:
@@ -73,6 +82,8 @@ def run(cfg, broker, symbol, now=None, wait=time.sleep):
         net = broker.net_position(symbol)
         step("5. Groww shows the position closed", net == 0, f"net {net}")
         t = store.get_trade(trade["id"])
+        avg = broker.exit_avg(symbol, "SELL") if hasattr(broker, "exit_avg") else None
+        print(f"        Groww's average buy price for {symbol} today: {avg}")
         step("   Exit fill price read from Groww", bool(t.get("exit_price")), f"{t.get('exit_price')}")
         if t.get("entry_price") and t.get("exit_price"):
             print(f"\n  Price result on 1 share: Rs {t['entry_price'] - t['exit_price']:+.2f} (before a few rupees of charges)")
