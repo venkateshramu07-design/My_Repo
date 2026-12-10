@@ -2143,3 +2143,43 @@ def test_exit_retry_does_not_cancel_an_already_cancelled_stop(monkeypatch):
     br.cancel = lambda o: (_ for _ in ()).throw(RuntimeError("order not cancellable"))
     assert b.client.post(f"/api/panic/{SECRET}").get_json()["closed"] == ["AAA"]
     assert br.net_position("AAA") == 0
+
+
+def test_trade_closed_in_groww_app_is_noticed(monkeypatch):
+    """Live: a trade closed by hand in the Groww app stops showing as open, even if its stop-loss can't be
+    cancelled (Groww: "Cancellation not allowed")."""
+    b = Bot(monkeypatch, max_prior_move_pct=0, max_open_trades=3, max_trades_per_day=9, fresh_signal_only=False)
+    b.at("11:00")
+    assert "entered SELL AAA" in b.alert("AAA")
+    e, br = b.app.engine, b.app.engine.broker
+    br.ltp = lambda s: 990.0
+    br.cancel = lambda o: (_ for _ in ()).throw(RuntimeError("Cancellation not allowed"))
+    br.order_state = lambda o: ("OPEN", 0, 0.0)          # the stop looks live and can't be cancelled
+    e.CANCEL_WAIT_SECONDS = 0
+    e.cfg.dry_run = False
+    b.tick()                                               # within a minute of entry: not checked yet
+    assert b.store.active_trades()
+    b.at("11:02")
+    b.tick()
+    assert b.store.active_trades()                         # Groww still shows the position: keep it
+    br.positions["AAA"] = 0                                # you exit it in the Groww app
+    b.at("11:03")
+    e._last_pos_check.clear()
+    b.tick()
+    assert not b.store.active_trades()
+    t = b.store.trades_on("2026-11-27")[0]
+    assert t["exit_reason"] == "closed in Groww app" and t["exit_price"] == 990.0
+    assert len(br.orders) == 1                             # no buy-back order was sent
+
+
+def test_exit_after_closing_in_groww_app_does_not_get_stuck(monkeypatch):
+    b = Bot(monkeypatch, max_prior_move_pct=0, max_open_trades=3, max_trades_per_day=9, fresh_signal_only=False)
+    b.at("11:00")
+    assert "entered SELL AAA" in b.alert("AAA")
+    br = b.app.engine.broker
+    br.cancel = lambda o: (_ for _ in ()).throw(RuntimeError("Cancellation not allowed"))
+    br.order_state = lambda o: ("OPEN", 0, 0.0)
+    b.app.engine.CANCEL_WAIT_SECONDS = 0
+    br.positions["AAA"] = 0
+    j = b.client.post(f"/api/panic/{SECRET}").get_json()
+    assert j["closed"] == ["AAA"] and not b.store.active_trades() and len(br.orders) == 1

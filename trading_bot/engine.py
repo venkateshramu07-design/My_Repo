@@ -71,6 +71,7 @@ class Engine:
         self._groww_warned = False
         self._loss_hit = None  # (day, P&L) once today's loss limit was hit
         self._day_won = None   # (day, P&L) once today's day profit target was reached
+        self._last_pos_check = {}   # trade id -> monotonic seconds of the last Groww position check
         self._last_stop_check = {}  # trade id -> monotonic seconds of the last stop-loss check
         if hasattr(broker, "restore"):  # paper mode: rebuild pretend orders after a restart
             broker.restore(store.active_trades())
@@ -695,6 +696,25 @@ class Engine:
                 return status
             time.sleep(0.5)
 
+    def _flat_in_groww(self, trade):
+        """True if Groww shows no position left in this trade's direction (e.g. it was closed in the Groww app)."""
+        net = self.broker.net_position(trade["symbol"])
+        if net is None:
+            return False
+        return not ((trade["side"] == "SELL" and net < 0) or (trade["side"] == "BUY" and net > 0))
+
+    def _closed_in_groww(self, trade):
+        try:
+            price = self.broker.ltp(trade["symbol"])
+        except Exception:
+            price = None
+        price = price or self.last_alert_price(trade.get("book") or "main", trade["symbol"])
+        self._pending_exit.pop(trade["id"], None)
+        self._close(trade, "closed in Groww app", price)
+        return True
+
+    POSITION_CHECK_SECONDS = 20
+
     def exit(self, trade, reason, prices=None):
         symbol, side = trade["symbol"], trade["side"]
         exit_side = "BUY" if side == "SELL" else "SELL"
@@ -703,6 +723,15 @@ class Engine:
                 # Cancel the stop-loss first, so the position is never bought back twice.
                 if self._stop_hit(trade):
                     return True
+            if self._flat_in_groww(trade):
+                # closed by hand in the Groww app: nothing to buy back, just tidy up the stop-loss and record it
+                if trade.get("sl_order_id"):
+                    try:
+                        self._cancel_stop(trade["sl_order_id"])
+                    except Exception as e:
+                        self.log.warning("Stop-loss of %s (closed in Groww): %s", symbol, e)
+                return self._closed_in_groww(trade)
+            if trade.get("sl_order_id"):
                 status = self._cancel_stop(trade["sl_order_id"])
                 if status in FILLED:  # it filled just before the cancel
                     return self._stop_hit(trade)
@@ -899,6 +928,16 @@ class Engine:
                 self.log.warning("Could not check stop-loss for %s: %s", active["symbol"], e)
         elif not active.get("sl_order_id"):
             self.place_stop(active)  # retry if placing it failed at entry
+        if not self.cfg.dry_run and active.get("entry_time") and time.monotonic() - self._last_pos_check.get(active["id"], float("-inf")) >= self.POSITION_CHECK_SECONDS \
+                and now - datetime.fromisoformat(active["entry_time"]) >= timedelta(seconds=60):
+            # a trade closed by hand in the Groww app: stop showing it as open (Groww needs a moment after entry)
+            self._last_pos_check[active["id"]] = time.monotonic()
+            try:
+                if self._flat_in_groww(active):
+                    self.exit(active, "closed in Groww app")
+                    return
+            except Exception as e:
+                self.log.warning("Could not check the Groww position of %s: %s", active["symbol"], e)
         if active["id"] in self._pending_exit:  # an earlier exit failed: keep trying
             self.exit(active, self._pending_exit[active["id"]])
             return
