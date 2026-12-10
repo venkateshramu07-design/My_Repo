@@ -39,7 +39,7 @@ class SimBroker(PaperBroker):
         self.positions[symbol] = self.positions.get(symbol, 0) + (qty if side == "BUY" else -qty)
         return oid
 
-    def stop_loss_order(self, symbol, side, qty, trigger, ref):
+    def stop_loss_order(self, symbol, side, qty, trigger, ref, limit=None):
         oid = f"PAPER-SL-{len(self.stops) + 1}"
         self.stops[oid] = {"symbol": symbol, "side": side, "qty": qty, "trigger": trigger, "status": "OPEN"}
         return oid

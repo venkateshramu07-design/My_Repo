@@ -2441,3 +2441,14 @@ def test_one_trades_error_does_not_stop_the_others(monkeypatch):
     b.at("15:16")
     b.tick()
     assert [t["symbol"] for t in b.store.active_trades()] == ["AAA"]   # BBB was still squared off
+
+
+def test_simulator_broker_matches_real_broker_calls():
+    """The simulator's broker must accept every argument the engine passes (a mismatch made its stop-losses fail)."""
+    import inspect
+    import simulate_day
+    from broker import GrowwBroker
+    for name in ("market_order", "stop_loss_order"):
+        real = list(inspect.signature(getattr(GrowwBroker, name)).parameters)
+        sim = list(inspect.signature(getattr(simulate_day.SimBroker, name)).parameters)
+        assert sim == real, name
