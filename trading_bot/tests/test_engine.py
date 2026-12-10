@@ -2599,5 +2599,11 @@ def test_smi_study_runs(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(sys, "argv", ["x", "2026-12-10"])
     assert smi_study.main() == 0
     out = capsys.readouterr().out
-    assert "SMI STUDY 2026-12-10: 12 short signals" in out and "15-min SMI %K" in out
-    assert (tmp_path / "data" / "smi_study_2026-12-10.csv").exists()
+    saved = tmp_path / "smi_study_2026-12-10.txt"                    # next to the database
+    assert saved.exists() and "15-min SMI %K" in saved.read_text() and "EVERY SIGNAL (CSV)" in saved.read_text()
+    assert "Download SMI study" in out and "15-min SMI %K" not in out   # the terminal stays short
+    b = Bot(monkeypatch, db_path=str(db))
+    r = b.client.get(f"/smi-study/{SECRET}")
+    assert r.status_code == 200 and "SMI STUDY" in r.get_data(as_text=True)
+    assert "attachment" in r.headers["Content-Disposition"]
+    assert b.client.get("/smi-study/wrong").status_code == 404

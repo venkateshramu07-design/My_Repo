@@ -375,6 +375,7 @@
         <label>From<input type="date" id="simFrom"></label>
         <label>To<input type="date" id="simTo"></label>
         <button class="btn" id="simRun" type="button">▶ Run simulation</button>
+        <a class="btn" id="smiDl" style="text-decoration:none;background:var(--surface-2,transparent);color:inherit;border:1px solid var(--line,#ccc)">⬇ Download SMI study</a>
         <div class="presets" id="simPresets">
           <button type="button" data-r="today">Today</button><button type="button" data-r="yday">Last trading day</button>
           <button type="button" data-r="5">Last 5 days</button><button type="button" data-r="10">Last 10 days</button>
@@ -873,6 +874,7 @@
 
   // ---------- simulator ----------
   const SIM = location.pathname.replace("/dashboard/", "/api/simulate/");
+  if ($("smiDl")) $("smiDl").href = location.pathname.replace("/dashboard/", "/smi-study/");
   let simFilter = "all";
   // signal source: live alerts, or uploaded Chartink exports (replayed with Groww prices on the server)
   const csvText = {S: "", P: "", L: ""}; let csvDays = [];

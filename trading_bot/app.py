@@ -4,6 +4,7 @@ Run with ONE worker (the one-trade rule and the timers live in this process):
     gunicorn -w 1 --threads 8 -b 0.0.0.0:8000 'app:create_app()'
 """
 import hmac
+import os
 from datetime import datetime
 import json
 import logging
@@ -128,6 +129,24 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
                 lines.append(f"{received_at},{tag},{scan},{sym},{'' if price is None else price}")
         return Response("\n".join(lines) + "\n", mimetype="text/csv",
                         headers={"Content-Disposition": f"attachment; filename=recorded_{day}.csv"})
+
+    @app.get("/smi-study/<secret>")
+    def smi_study_download(secret):
+        """The latest report written by smi_study.py (or ?day=YYYY-MM-DD), as a download."""
+        import glob
+        check_secret(secret)
+        folder = os.path.dirname(os.path.abspath(cfg.db_path))
+        day = request.args.get("day") or ""
+        files = sorted(glob.glob(os.path.join(folder, f"smi_study_{day}*.txt")), key=os.path.getmtime)
+        if not files:
+            return Response("No SMI study yet. In Termius run:  .venv/bin/python smi_study.py\n",
+                            mimetype="text/plain; charset=utf-8", status=404)
+        path = files[-1]
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        return Response(text, mimetype="text/plain; charset=utf-8",
+                        headers={"Content-Disposition": f"attachment; filename={os.path.basename(path)}",
+                                 "Cache-Control": "no-store"})
 
     @app.get("/status/<secret>")
     def status(secret):

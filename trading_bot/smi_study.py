@@ -6,7 +6,8 @@
 Read-only: replays the day's logged alerts like the Simulator (every signal, each traded on its own with your
 exit rules), then for each signal computes SMI %K(10,3,3) and %D(10,3,3,10) on 15 / 30 / 45 / 60 minute candles
 as they stood when the alert arrived (the 30/45/60-minute candle still forming, like Chartink's [0]), and groups
-the signals' profit/loss by those readings. Writes the per-signal table to data/smi_study_<day>.csv too.
+the signals' profit/loss by those readings. Saves the report (plus a per-signal table) to data/smi_study_<day>.txt; download it from the dashboard
+(Simulator tab > Download SMI study).
 
 SMI here is the usual Stochastic Momentum Index (Blau): over the last 10 candles,
   K = 100 * EMA3(EMA3(close - midpoint of high/low)) / (0.5 * EMA3(EMA3(high - low))),  D = EMA10(K).
@@ -166,6 +167,11 @@ def best_rules(rows, min_n):
     return top
 
 
+def report_path(cfg, day):
+    """Where the report is saved: next to the bot's database (data/), so the dashboard can serve it."""
+    return os.path.join(os.path.dirname(os.path.abspath(cfg.db_path)), f"smi_study_{day}.txt")
+
+
 def main():
     day = datetime.strptime(sys.argv[1], "%Y-%m-%d").date() if len(sys.argv) > 1 else now_ist().date()
     base = Config.from_env()
@@ -200,15 +206,9 @@ def main():
     if not rows:
         print("No SMI readings (no candle history from Groww).")
         return 1
-    os.makedirs("data", exist_ok=True)
-    path = f"data/smi_study_{day}.csv"
-    with open(path, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(rows[0]))
-        w.writeheader()
-        w.writerows(rows)
-
     morning = [r for r in rows if r["time"] <= "12:00"]
-    P = print
+    report = []
+    P = report.append
     P("\n" + "=" * 64)
     P(f"SMI STUDY {day}: {len(rows)} short signals with SMI readings"
       + (f" ({len(skipped)} skipped: too little history)" if skipped else ""))
@@ -238,7 +238,17 @@ def main():
         for x in best_rules(sel, max(5, len(sel) // 5)):
             P(x)
     P("\nCAUTION: one day is a small sample. Run this on several days before changing the scan.")
-    P(f"Per-signal table: {path}")
+    import io
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=list(rows[0]))
+    w.writeheader()
+    w.writerows(rows)
+    path = report_path(base, day)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write("\n".join(report) + "\n\n" + "=" * 64 + "\nEVERY SIGNAL (CSV)\n" + buf.getvalue())
+    print("\n" + report[2].strip() if len(report) > 2 else "")
+    print("\nDONE. Report saved. Get it on your phone: Dashboard > Simulator tab > 'Download SMI study'.")
     return 0
 
 
