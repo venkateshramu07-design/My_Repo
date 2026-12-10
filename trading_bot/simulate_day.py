@@ -39,7 +39,7 @@ class SimBroker(PaperBroker):
         self.positions[symbol] = self.positions.get(symbol, 0) + (qty if side == "BUY" else -qty)
         return oid
 
-    def stop_loss_order(self, symbol, side, qty, trigger, ref, limit=None):
+    def stop_loss_order(self, symbol, side, qty, trigger, ref):
         oid = f"PAPER-SL-{len(self.stops) + 1}"
         self.stops[oid] = {"symbol": symbol, "side": side, "qty": qty, "trigger": trigger, "status": "OPEN"}
         return oid
@@ -518,7 +518,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
     reasons = sorted(({"reason": k, **_sum(v)} for k, v in by_reason.items()), key=lambda x: x["net"])
     return dict(
         day=day.isoformat(),
-        alerts=dict(short=sum(1 for x in alerts if x[1] != "long"), long=sum(1 for x in alerts if x[1] == "long")),
+        alerts=dict(short=sum(1 for x in alerts if x[1] == "main"), long=sum(1 for x in alerts if x[1] == "long")),
         rules=window_text(base),
         current=dict(label="Your rules", **a),
         taken=_sum([o for o in opps if o["taken"]]), missed=_sum(missed), all=_sum(opps),
@@ -536,17 +536,10 @@ def parse_alerts(rows):
     out = []
     for when, payload, book in rows:
         try:
-            t = datetime.fromisoformat(when)
-            if book == "p2":   # live, a priority-2 alert acts PRIORITY_WAIT_SECONDS after it arrives
-                t += timedelta(seconds=P2_WAIT)
-            out.append((t, book or "main", json.loads(payload)))
+            out.append((datetime.fromisoformat(when), book or "main", json.loads(payload)))
         except (ValueError, TypeError):
             pass
-    out.sort(key=lambda a: a[0])
     return out
-
-
-P2_WAIT = 30   # set from the config when a run starts
 
 
 # ---------- several days ----------
@@ -588,13 +581,6 @@ def simulate_range(base, alerts_by_day, client, progress=None, tests=None):
                           cum_taken=round(cum["taken"], 2), cum_missed=round(cum["missed"], 2), cum_all=round(cum["all"], 2)))
     missed = [o for o in opps if not o["taken"]]
     single = per[0] if len(per) == 1 else None
-    by_scan = []
-    for b in ("main", "p2", "long"):
-        mine = [o for o in opps if o.get("book") == b]
-        if mine:
-            by_scan.append(dict(book=b, alerts=sum(1 for d in decisions if d.get("book") == b),
-                                taken=_sum([o for o in mine if o["taken"]]),
-                                missed=_sum([o for o in mine if not o["taken"]]), all=_sum(mine)))
     return dict(
         day_from=days[0].isoformat(), day_to=days[-1].isoformat(), days=len(days), daily=daily,
         rules=per[-1]["rules"], margin_per_trade=base.margin_per_trade,
@@ -603,7 +589,7 @@ def simulate_range(base, alerts_by_day, client, progress=None, tests=None):
         missed_winners=round(sum(o["net"] for o in missed if (o["net"] or 0) > 0), 2),
         missed_losers=round(sum(o["net"] for o in missed if o["net"] is not None and o["net"] <= 0), 2),
         reasons=sorted(({"reason": k, **v} for k, v in reasons.items()), key=lambda x: x["net"]),
-        opportunities=opps, decisions=decisions, by_scan=by_scan,
+        opportunities=opps, decisions=decisions,
         curves=single["curves"] if single else None,   # intraday curves only for a single day
         price_data={k: sum(r.get("price_data", {}).get(k, 0) for r in per) for k in (1, 5, 15, 0)},
         price_method={k: sum(r.get("price_method", {}).get(k, 0) for r in per) for k in ("new", "old")},
@@ -662,10 +648,8 @@ def parse_chartink_export(text, book, candle=None):
     out = defaultdict(list)
     for t, syms in sorted(slots.items()):
         when = (t + timedelta(minutes=candle, seconds=9)).replace(tzinfo=IST)
-        if book == "p2":   # live, a priority-2 alert acts PRIORITY_WAIT_SECONDS after it arrives
-            when += timedelta(seconds=P2_WAIT)
-        name = {"long": "Chartink export (long)", "p2": "Chartink export (scan 2)"}.get(book, "Chartink export")
-        out[when.date()].append((when, book, {"stocks": ",".join(syms), "trigger_prices": "", "scan_name": name}))
+        out[when.date()].append((when, book, {"stocks": ",".join(syms), "trigger_prices": "",
+                                              "scan_name": "Chartink export (long)" if book == "long" else "Chartink export"}))
     return out
 
 
@@ -705,12 +689,8 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
             return dict(_job)
         by_day = {}
         cfg, candle = engine.cfg, None
-        global P2_WAIT
-        P2_WAIT = getattr(cfg, "priority_wait_seconds", 30)
         if uploads:
-            texts = {b: t for b, t in uploads.items() if t and (b in engine.books or b == "p2")}
-            if "p2" in texts and not getattr(cfg, "p2_enabled", False):
-                cfg = dataclasses.replace(cfg, p2_enabled=True)   # test scan 2 before switching it on live
+            texts = {b: t for b, t in uploads.items() if t and b in engine.books}
             sizes = {export_candle_minutes(t) for t in texts.values()}
             if len(sizes) > 1:
                 _job.clear()
@@ -718,7 +698,7 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
                             + " and ".join(f"{c}-min" for c in sorted(sizes)) + "). Upload scans with the same candle.")
                 return dict(_job)
             candle = sizes.pop() if sizes else 15
-            cfg = config_for_candle(cfg, candle)
+            cfg = config_for_candle(engine.cfg, candle)
             merged = defaultdict(list)
             for book, text in texts.items():
                 for day, alerts in parse_chartink_export(text, book, candle).items():
@@ -742,9 +722,6 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
             _job.clear()
             _job.update(state="error", error=f"That's {len(by_day)} trading days; pick {MAX_RANGE_DAYS} or fewer.")
             return dict(_job)
-        books = engine.books
-        if getattr(cfg, "p2_enabled", False) and "p2" not in books:
-            books = Engine(cfg, PaperBroker(cfg), Store(":memory:"), quiet=True).books
         _job.clear()
         _job.update(state="running", progress="Starting…",
                     params=dict(day_from=day_from.isoformat(), day_to=day_to.isoformat(),
@@ -755,7 +732,7 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
             _stop.clear()
             import advisor
             try:
-                tests = advisor.entry_exit_variants(cfg, books) if len(by_day) >= 5 else None
+                tests = advisor.entry_exit_variants(cfg, engine.books) if len(by_day) >= 5 else None
             except Exception:
                 tests = None
             res = simulate_range(cfg, by_day, g.client(), progress=lambda msg: _job.update(progress=msg), tests=tests)
@@ -764,10 +741,9 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
                                 if candle != engine.cfg.alert_interval_minutes else "")
                              if uploads else "live alerts logged by the bot")
             res["candle_minutes"] = candle or engine.cfg.alert_interval_minutes
-            res["priority_wait"] = P2_WAIT
             try:
                 import advisor
-                res["advice"] = advisor.advise(cfg, books, res["opportunities"], res.get("tests"))
+                res["advice"] = advisor.advise(cfg, engine.books, res["opportunities"], res.get("tests"))
             except Exception as e:   # suggestions are extra: never lose the run over them
                 res["advice"] = dict(ready=False, why=f"Suggestions failed: {type(e).__name__}: {str(e)[:200]}")
             res["code_version"] = code_version()

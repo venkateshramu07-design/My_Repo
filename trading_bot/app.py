@@ -4,7 +4,6 @@ Run with ONE worker (the one-trade rule and the timers live in this process):
     gunicorn -w 1 --threads 8 -b 0.0.0.0:8000 'app:create_app()'
 """
 import hmac
-import os
 from datetime import datetime
 import json
 import logging
@@ -79,8 +78,6 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
         alert_id = store.log_alert(engine.now().isoformat(timespec="seconds"), json.dumps(payload), book)
         log.info("Alert [%s] %s: %s", book, payload.get("scan_name"), payload.get("stocks"))
         def run():
-            if book == "p2" and background:   # priority 2: let a scan-1 alert of the same candle pick first
-                time.sleep(getattr(cfg, "priority_wait_seconds", 30))
             result = engine.handle_alert(payload, alert_id, book)
             store.set_alert_result(alert_id, result)
             return result
@@ -92,11 +89,6 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
     @app.post("/webhook/<secret>")
     def webhook(secret):
         return receive(secret, "main")
-
-    @app.post("/webhook-p2/<secret>")
-    def webhook_p2(secret):
-        """Alerts of the second (priority 2) short scan (only when P2_ENABLED=true)."""
-        return receive(secret, "p2")
 
     @app.post("/webhook-long/<secret>")
     def webhook_long(secret):
@@ -129,24 +121,6 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
                 lines.append(f"{received_at},{tag},{scan},{sym},{'' if price is None else price}")
         return Response("\n".join(lines) + "\n", mimetype="text/csv",
                         headers={"Content-Disposition": f"attachment; filename=recorded_{day}.csv"})
-
-    @app.get("/smi-study/<secret>")
-    def smi_study_download(secret):
-        """The latest report written by smi_study.py (or ?day=YYYY-MM-DD), as a download."""
-        import glob
-        check_secret(secret)
-        folder = os.path.dirname(os.path.abspath(cfg.db_path))
-        day = request.args.get("day") or ""
-        files = sorted(glob.glob(os.path.join(folder, f"smi_study_{day}*.txt")), key=os.path.getmtime)
-        if not files:
-            return Response("No SMI study yet. In Termius run:  .venv/bin/python smi_study.py\n",
-                            mimetype="text/plain; charset=utf-8", status=404)
-        path = files[-1]
-        with open(path, encoding="utf-8") as f:
-            text = f.read()
-        return Response(text, mimetype="text/plain; charset=utf-8",
-                        headers={"Content-Disposition": f"attachment; filename={os.path.basename(path)}",
-                                 "Cache-Control": "no-store"})
 
     @app.get("/status/<secret>")
     def status(secret):
@@ -214,7 +188,7 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
             return jsonify(state="error", error="Use dates like 2026-11-30"), 400
         if day_to < day_from:
             return jsonify(state="error", error="The 'to' date must be on or after the 'from' date"), 400
-        uploads = {k: v for k, v in (("main", p.get("short_csv")), ("p2", p.get("p2_csv")), ("long", p.get("long_csv"))) if v} or None
+        uploads = {k: v for k, v in (("main", p.get("short_csv")), ("long", p.get("long_csv"))) if v} or None
         return jsonify(simulate_day.start_job(engine, store, day_from, day_to, uploads=uploads))
 
     @app.post("/api/simulate/<secret>/stop")

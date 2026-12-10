@@ -73,8 +73,6 @@ class Config:
     alert_interval_minutes: float = 15   # how often Chartink sends the alert
     decision_start: object = None        # alerts before this time are ignored for fresh / in-a-row checks
     long_pick_by_volume: bool = True
-    p2_enabled: bool = False           # a second (priority 2) short scan on /webhook-p2/<secret>
-    priority_wait_seconds: float = 30  # a priority-2 alert waits this long, so priority 1 picks first
     # "keep going until a loss": the first INITIAL_TRADES of the day are taken freely; after that one more at a
     # time (only when nothing is open), and none at all once a trade of that side has closed at a loss today.
     stop_after_loss: bool = False
@@ -178,8 +176,6 @@ class Config:
         cfg.long_stop_after_loss = _bool("LONG_STOP_AFTER_LOSS", False)
         cfg.long_initial_trades = int(os.getenv("LONG_INITIAL_TRADES", "1"))
         cfg.long_pick_by_volume = _bool("LONG_PICK_BY_VOLUME", True)
-        cfg.p2_enabled = _bool("P2_ENABLED", False)
-        cfg.priority_wait_seconds = float(os.getenv("PRIORITY_WAIT_SECONDS", "30") or 30)
         cfg.margin_from_groww = _bool("MARGIN_FROM_GROWW", False)
         cfg.paper_capital = float(os.getenv("PAPER_CAPITAL", "0") or 0)
         cfg.total_max_open = int(os.getenv("TOTAL_MAX_OPEN", "0") or 0)
