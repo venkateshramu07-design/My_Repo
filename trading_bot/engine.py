@@ -635,8 +635,7 @@ class Engine:
             if self._stop_hit(trade):
                 return True
             try:
-                self.broker.cancel(trade["sl_order_id"])
-                status, _, _ = self.broker.order_state(trade["sl_order_id"])
+                status = self._cancel_stop(trade["sl_order_id"])
             except Exception as e:  # couldn't cancel: keep the old stop, try again later
                 self.log.warning("Break-even: could not cancel the stop of %s: %s", trade["symbol"], e)
                 self.store.update_trade(trade["id"], be_moved=0)
@@ -676,6 +675,26 @@ class Engine:
             return bool(self.exit(trade, f"{pct:g}% profit target"))
         return False
 
+    CANCEL_WAIT_SECONDS = 8
+
+    def _cancel_stop(self, oid):
+        """Cancel a stop-loss order and wait until Groww confirms it is gone (or filled). Returns its final status.
+        Groww first answers "CANCELLATION_REQUESTED", so the status is polled for a few seconds. An order that is
+        already cancelled/rejected is not cancelled again (Groww refuses that, which used to block every retry)."""
+        status, _, _ = self.broker.order_state(oid)
+        if status in FILLED or status in DEAD:
+            return status
+        try:
+            self.broker.cancel(oid)
+        except Exception as e:   # e.g. it was cancelled or filled a moment ago: the status below decides
+            self.log.warning("Cancel of stop-loss %s: %s", oid, e)
+        deadline = time.monotonic() + self.CANCEL_WAIT_SECONDS
+        while True:
+            status, _, _ = self.broker.order_state(oid)
+            if status in FILLED or status in DEAD or time.monotonic() >= deadline:
+                return status
+            time.sleep(0.5)
+
     def exit(self, trade, reason, prices=None):
         symbol, side = trade["symbol"], trade["side"]
         exit_side = "BUY" if side == "SELL" else "SELL"
@@ -684,8 +703,7 @@ class Engine:
                 # Cancel the stop-loss first, so the position is never bought back twice.
                 if self._stop_hit(trade):
                     return True
-                self.broker.cancel(trade["sl_order_id"])
-                status, _, _ = self.broker.order_state(trade["sl_order_id"])
+                status = self._cancel_stop(trade["sl_order_id"])
                 if status in FILLED:  # it filled just before the cancel
                     return self._stop_hit(trade)
                 if status not in DEAD:

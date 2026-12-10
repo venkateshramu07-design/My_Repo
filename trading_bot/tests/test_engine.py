@@ -2103,3 +2103,43 @@ def test_panic_survives_a_restart(tmp_path):
 
 def test_panic_needs_the_secret(bot):
     assert bot.client.post("/api/panic/wrong-secret-xxxxxxxx").status_code in (401, 403, 404)
+
+
+def test_panic_waits_for_groww_cancellation_requested(monkeypatch):
+    """Groww answers a stop-loss cancel with CANCELLATION_REQUESTED first, and refuses to cancel an order that is
+    already cancelled. The exit must wait for CANCELLED instead of failing (and failing again on every retry)."""
+    b = Bot(monkeypatch, max_prior_move_pct=0, max_open_trades=3, max_trades_per_day=9, fresh_signal_only=False)
+    b.at("11:00")
+    assert "entered SELL AAA" in b.alert("AAA")
+    br, e = b.app.engine.broker, b.app.engine
+    e.CANCEL_WAIT_SECONDS = 2
+    monkeypatch.setattr("engine.time.sleep", lambda s: None)
+    oid = b.store.active_trades()[0]["sl_order_id"]
+    real_state, real_cancel, seen = br.order_state, br.cancel, []
+
+    def order_state(o):
+        if o == oid and br.stops[o]["status"] == "CANCELLED" and len(seen) < 2:
+            seen.append(1)
+            return "CANCELLATION_REQUESTED", 0, 0.0
+        return real_state(o)
+
+    def cancel(o):
+        if br.stops[o]["status"] != "OPEN":
+            raise RuntimeError("order not cancellable")
+        real_cancel(o)
+    br.order_state, br.cancel = order_state, cancel
+    j = b.client.post(f"/api/panic/{SECRET}").get_json()
+    assert j["ok"] and j["closed"] == ["AAA"] and not b.store.active_trades()
+    assert br.net_position("AAA") == 0
+
+
+def test_exit_retry_does_not_cancel_an_already_cancelled_stop(monkeypatch):
+    b = Bot(monkeypatch, max_prior_move_pct=0, max_open_trades=3, max_trades_per_day=9, fresh_signal_only=False)
+    b.at("11:00")
+    assert "entered SELL AAA" in b.alert("AAA")
+    br = b.app.engine.broker
+    t = b.store.active_trades()[0]
+    br.stops[t["sl_order_id"]]["status"] = "CANCELLED"     # cancelled by an earlier, failed attempt
+    br.cancel = lambda o: (_ for _ in ()).throw(RuntimeError("order not cancellable"))
+    assert b.client.post(f"/api/panic/{SECRET}").get_json()["closed"] == ["AAA"]
+    assert br.net_position("AAA") == 0
