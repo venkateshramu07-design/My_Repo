@@ -2231,12 +2231,13 @@ def test_alerts_tab_records_problems_and_clears_unread(monkeypatch):
     e.notify("URGENT: could not exit AAA (boom). Retrying")
     e.notify("URGENT: could not exit AAA (boom). Retrying")         # repeat within 10 min: kept once
     import logging
-    logging.getLogger("broker").warning("Groww slow for %s", "BBB")
-    logging.getLogger("engine.sim").warning("simulator noise")      # the simulator never shows up
+    logging.getLogger("broker").error("Groww broke for %s", "BBB")
+    logging.getLogger("broker").warning("only a warning")             # warnings come through notify() only
+    logging.getLogger("engine.sim").error("simulator noise")        # the simulator never shows up      # the simulator never shows up
     j = b.client.get(f"/api/dashboard/{SECRET}").get_json()["issues"]
     texts = [x["text"] for x in j["log"]]
-    assert texts == ["Groww slow for BBB", "URGENT: could not exit AAA (boom). Retrying"]
-    assert [x["level"] for x in j["log"]] == ["warning", "critical"] and j["unseen"] == 2
+    assert texts == ["Groww broke for BBB", "URGENT: could not exit AAA (boom). Retrying"]
+    assert [x["level"] for x in j["log"]] == ["critical", "critical"] and j["unseen"] == 2
     assert b.client.post(f"/api/alerts-seen/{SECRET}").get_json()["ok"]
     assert b.client.get(f"/api/dashboard/{SECRET}").get_json()["issues"]["unseen"] == 0
 
@@ -2337,3 +2338,106 @@ def test_exit_avg_skips_groww_empty_position_record(monkeypatch):
     monkeypatch.setattr(g, "client", lambda: G())
     assert g.exit_avg("SBIN", "SELL") == 1135.7 and g.exit_avg("SBIN", "BUY") == 1135.4
     assert g.net_position("SBIN") == 0
+
+
+# ---------- live-money safety: Groww answering slowly or not at all ----------
+def _live_bot(monkeypatch):
+    b = Bot(monkeypatch, max_prior_move_pct=0, fresh_signal_only=False, max_open_trades=2, max_trades_per_day=9)
+    b.app.engine.CANCEL_WAIT_SECONDS = 0
+    monkeypatch.setattr("engine.time.sleep", lambda s: None)
+    return b
+
+
+def test_entry_confirmed_late_is_still_tracked_with_a_stop(monkeypatch):
+    b = _live_bot(monkeypatch)
+    br = b.app.engine.broker
+    br.wait_for_fill = lambda oid: (_ for _ in ()).throw(RuntimeError("not filled within 15s"))  # Groww slow
+    b.at("11:00")
+    r = b.alert("AAA")
+    t = b.store.active_trades()
+    assert "entered SELL AAA" in r and t and t[0]["qty"] == 100 and t[0]["sl_order_id"]   # managed, with a stop
+
+
+def test_entry_call_timed_out_but_position_exists_is_tracked(monkeypatch):
+    b = _live_bot(monkeypatch)
+    br = b.app.engine.broker
+    real = br.market_order
+
+    def timeout(*a):
+        real(*a)                                   # Groww placed it...
+        raise RuntimeError("read timeout")         # ...but the answer never arrived
+    br.market_order = timeout
+    b.at("11:00")
+    assert "entered SELL AAA" in b.alert("AAA")
+    assert b.store.active_trades()[0]["qty"] == 100 and br.net_position("AAA") == -100
+
+
+def test_entry_that_really_failed_is_recorded_and_its_order_cancelled(monkeypatch):
+    b = _live_bot(monkeypatch)
+    br = b.app.engine.broker
+    cancelled = []
+    br.wait_for_fill = lambda oid: (_ for _ in ()).throw(RuntimeError("not filled within 15s"))
+    br.order_state = lambda oid: ("OPEN", 0, 0.0)
+    br.cancel = lambda oid: cancelled.append(oid)
+    br.market_order = lambda *a: "ORD-1"           # never fills, no position
+    b.at("11:00")
+    assert "entry failed" in b.alert("AAA")
+    assert not b.store.active_trades() and cancelled == ["ORD-1"]
+
+
+def test_exit_never_sends_a_second_order_while_the_first_may_fill(monkeypatch):
+    b = _live_bot(monkeypatch)
+    b.at("11:00")
+    assert "entered SELL AAA" in b.alert("AAA")
+    br, e = b.app.engine.broker, b.app.engine
+    t = b.store.active_trades()[0]
+    state = {"ORD-X": "OPEN"}
+    real_state = br.order_state
+    br.order_state = lambda oid: (state[oid], 100, 990.0) if oid in state else real_state(oid)
+    br.market_order = lambda *a: "ORD-X"
+    br.wait_for_fill = lambda oid: (_ for _ in ()).throw(RuntimeError("not filled within 15s"))
+    sent = []
+    real_mo = br.market_order
+    br.market_order = lambda *a: sent.append(a) or real_mo(*a)
+    assert not e.exit(t, "signal no longer true")          # exit order sent, not confirmed
+    assert not e.exit(b.store.get_trade(t["id"]), "signal no longer true")   # retry: waits, no new order
+    assert len(sent) == 1
+    state["ORD-X"] = "EXECUTED"
+    assert e.exit(b.store.get_trade(t["id"]), "signal no longer true")
+    c = b.store.get_trade(t["id"])
+    assert c["status"] == "CLOSED" and c["exit_price"] == 990.0 and len(sent) == 1
+
+
+def test_exit_never_sends_a_blind_order_when_the_position_is_unreadable(monkeypatch):
+    b = _live_bot(monkeypatch)
+    b.at("11:00")
+    assert "entered SELL AAA" in b.alert("AAA")
+    br, e = b.app.engine.broker, b.app.engine
+    br.net_position = lambda s: None
+    before = len(br.orders)
+    assert not e.exit(b.store.active_trades()[0], "panic button")
+    assert len(br.orders) == before and b.store.active_trades()      # nothing sent, retried later
+
+
+def test_no_reentry_into_a_stock_you_closed_yourself(monkeypatch):
+    b = _live_bot(monkeypatch)
+    b.at("11:00")
+    assert "entered SELL AAA" in b.alert("AAA")
+    t = b.store.active_trades()[0]
+    b.store.update_trade(t["id"], status="CLOSED", exit_price=995, exit_reason="closed in Groww app")
+    b.at("11:15")
+    r = b.alert("AAA")
+    assert "you closed it yourself" in r and not b.store.active_trades()
+
+
+def test_one_trades_error_does_not_stop_the_others(monkeypatch):
+    b = _live_bot(monkeypatch)
+    b.at("11:00")
+    r = b.alert("AAA,BBB")
+    assert "entered SELL AAA" in r and "entered SELL BBB" in r
+    e = b.app.engine
+    real = e._tick_one
+    e._tick_one = lambda t: (_ for _ in ()).throw(RuntimeError("boom")) if t["symbol"] == "AAA" else real(t)
+    b.at("15:16")
+    b.tick()
+    assert [t["symbol"] for t in b.store.active_trades()] == ["AAA"]   # BBB was still squared off

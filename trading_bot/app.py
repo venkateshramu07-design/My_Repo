@@ -29,7 +29,7 @@ class EventLogHandler(logging.Handler):
     LOGGERS = ("engine", "broker", "app")
 
     def __init__(self, store, clock):
-        super().__init__(logging.WARNING)
+        super().__init__(logging.ERROR)   # warnings worth your attention are sent through notify() already
         self.store, self.clock = store, clock
 
     def emit(self, record):
@@ -42,7 +42,7 @@ class EventLogHandler(logging.Handler):
             if text.startswith("Could not record alert"):
                 return
             self.store.add_event(self.clock().isoformat(timespec="seconds"),
-                                 "critical" if record.levelno >= logging.ERROR else "warning", text)
+                                 "critical", text)
         except Exception:
             pass   # never let the alert log break the bot
 

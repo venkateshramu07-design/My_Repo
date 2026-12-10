@@ -68,6 +68,8 @@ class Engine:
         self._warned_exit_fail = set()
         self._warned_stop_fail = set()
         self._pending_exit = {}  # trade id -> reason, for exits that failed and must be retried
+        self._exit_orders = {}   # trade id -> exit order id sent to Groww but not yet confirmed filled
+        self._last_stop_try = {}  # trade id -> monotonic seconds of the last attempt to place a stop-loss
         self._groww_warned = False
         self._loss_hit = None  # (day, P&L) once today's loss limit was hit
         self._day_won = None   # (day, P&L) once today's day profit target was reached
@@ -259,6 +261,14 @@ class Engine:
                     candidates = [(s, p) for s, p in candidates if s not in hit]
                     if not candidates:
                         return done("no entry: every signal is a stock that hit its profit target earlier today")
+            manual = {t["symbol"] for t in self.store.trades_on(now.date().isoformat())
+                      if t["status"] == "CLOSED" and t.get("exit_reason") in ("closed in Groww app", "panic button")}
+            again = [s for s, _ in candidates if s in manual]
+            if again:   # you closed it yourself today: the bot won't open it again
+                results.append(f"skipped {', '.join(again)}: you closed it yourself earlier today")
+                candidates = [(s, p) for s, p in candidates if s not in manual]
+                if not candidates:
+                    return done("no entry: every signal is a stock you closed yourself earlier today")
             if getattr(self.cfg, "no_reentry_after_loss", False):
                 lost = {t["symbol"] for t in self.store.trades_on(now.date().isoformat())
                         if t["status"] == "CLOSED" and not self._won(t)}
@@ -543,8 +553,8 @@ class Engine:
     def stop_price(self, entry, side):
         step = self.tick_size(entry)
         if side == "SELL":  # short: stop above entry, rounded up
-            return round(math.ceil(entry * (1 + self.cfg.stop_loss_pct / 100) / step) * step, 2)
-        return round(math.floor(entry * (1 - self.cfg.stop_loss_pct / 100) / step) * step, 2)
+            return round(math.ceil(round(entry * (1 + self.cfg.stop_loss_pct / 100) / step, 6)) * step, 2)
+        return round(math.floor(round(entry * (1 - self.cfg.stop_loss_pct / 100) / step, 6)) * step, 2)
 
     SL_LIMIT_PCT = 2.0   # stop-limit price this far beyond the trigger (NSE allows at most 3%)
 
@@ -601,18 +611,64 @@ class Engine:
             where = "your paper account" if self.cfg.dry_run and getattr(self.cfg, "paper_capital", 0) else "Groww"
             self.notify(f"SKIPPED {symbol}: not enough margin in {where} (needs ~₹{need:,.0f}, free ₹{free:,.0f})")
             return f"no entry: not enough margin for {symbol} (needs ~₹{need:,.0f}, free ₹{free:,.0f})"
+        order_id = None
         try:
             order_id = self.broker.market_order(symbol, side, qty, uuid.uuid4().hex[:12])
             filled, avg = self.broker.wait_for_fill(order_id)
+            filled = filled or qty   # Groww didn't say how many: the whole order
         except Exception as e:
-            self.store.add_trade(
-                day=now.date().isoformat(), symbol=symbol, side=side, qty=qty, scan_name=scan,
-                entry_time=now.isoformat(timespec="seconds"), last_signal_at=now.isoformat(timespec="seconds"),
-                status="FAILED", note=str(e)[:500], book=B.name,
-            )
-            self.notify(f"Entry FAILED for {symbol}: {e}")
-            return f"entry failed: {e}"
-        entry = avg or price
+            late = self._late_entry(symbol, side, order_id, qty)
+            if late:   # Groww answered slowly but the order DID fill: track it like any trade (with a stop-loss)
+                filled, avg = late
+                self.notify(f"WARNING: Groww was slow to confirm the {symbol} entry ({e}); the order filled "
+                            f"(x{filled}), so the bot is managing it with a stop-loss.")
+            else:
+                return self._entry_failed(symbol, side, qty, scan, now, B, e)
+        return self._record_entry(symbol, side, filled, avg or price, scan, now, B, note, stretch, nifty_range,
+                                  run5, signal_candle, per_share, how)
+
+    def _late_entry(self, symbol, side, order_id, qty):
+        """After an entry error: (filled qty, avg price) if the order filled anyway, else None. An order still
+        waiting is cancelled, so it can't fill later without a stop-loss."""
+        status = ""
+        if order_id:
+            try:
+                status, done, avg = self.broker.order_state(order_id)
+                if status in FILLED:
+                    return done or qty, avg or None
+                if status and status not in DEAD:
+                    self.broker.cancel(order_id)
+                    time.sleep(1)
+                    status, done, avg = self.broker.order_state(order_id)
+                    if status in FILLED:
+                        return done or qty, avg or None
+            except Exception as e:
+                self.log.warning("Could not check the %s entry order: %s", symbol, e)
+        try:   # the order id may be unknown (e.g. the place-order call timed out): ask for the position
+            net = self.broker.net_position(symbol)
+        except Exception:
+            net = None
+        if net and ((side == "SELL" and net < 0) or (side == "BUY" and net > 0)):
+            avg = None
+            if hasattr(self.broker, "exit_avg"):
+                try:
+                    avg = self.broker.exit_avg(symbol, "BUY" if side == "SELL" else "SELL")  # = the entry side's avg
+                except Exception:
+                    avg = None
+            return abs(net), avg
+        return None
+
+    def _entry_failed(self, symbol, side, qty, scan, now, B, e):
+        self.store.add_trade(
+            day=now.date().isoformat(), symbol=symbol, side=side, qty=qty, scan_name=scan,
+            entry_time=now.isoformat(timespec="seconds"), last_signal_at=now.isoformat(timespec="seconds"),
+            status="FAILED", note=str(e)[:500], book=B.name,
+        )
+        self.notify(f"Entry FAILED for {symbol}: {e}")
+        return f"entry failed: {e}"
+
+    def _record_entry(self, symbol, side, filled, entry, scan, now, B, note, stretch, nifty_range, run5,
+                      signal_candle, per_share, how):
         nifty_day, nifty_open = self.nifty_now()
         trade_id = self.store.add_trade(
             day=now.date().isoformat(), symbol=symbol, side=side, qty=filled, scan_name=scan,
@@ -763,6 +819,17 @@ class Engine:
         symbol, side = trade["symbol"], trade["side"]
         exit_side = "BUY" if side == "SELL" else "SELL"
         try:
+            sent = self._exit_orders.get(trade["id"])
+            if sent:   # an exit order from an earlier attempt: never send a second one while it may still fill
+                status, _, avg = self.broker.order_state(sent)
+                if status in FILLED:
+                    self._exit_orders.pop(trade["id"], None)
+                    self._pending_exit.pop(trade["id"], None)
+                    self._close(trade, reason, avg or self._price_now(trade, prices))
+                    return True
+                if status not in DEAD:
+                    raise RuntimeError(f"exit order {sent} still {status or 'pending'} at Groww")
+                self._exit_orders.pop(trade["id"], None)   # rejected/cancelled: try again below
             if trade.get("sl_order_id"):
                 # Cancel the stop-loss first, so the position is never bought back twice.
                 if self._stop_hit(trade):
@@ -782,16 +849,18 @@ class Engine:
                 if status not in DEAD:
                     raise RuntimeError(f"stop-loss order still {status or 'pending'} after cancel")
             net = self.broker.net_position(symbol)
-            if net is None:  # couldn't read it: close what the bot opened
-                qty = trade["qty"]
-            elif (side == "SELL" and net < 0) or (side == "BUY" and net > 0):
+            if net is None:  # couldn't read it: don't guess (a blind order could open a new position); retry
+                raise RuntimeError("couldn't read the Groww position")
+            if (side == "SELL" and net < 0) or (side == "BUY" and net > 0):
                 qty = min(abs(net), trade["qty"])  # never flip into a new position
             else:
                 qty = 0  # already flat (e.g. closed by hand in the app)
             avg = None
             if qty:
                 order_id = self.broker.market_order(symbol, exit_side, qty, uuid.uuid4().hex[:12])
+                self._exit_orders[trade["id"]] = order_id
                 _, avg = self.broker.wait_for_fill(order_id)
+                self._exit_orders.pop(trade["id"], None)
         except Exception as e:
             self.log.exception("Exit failed for %s", symbol)
             self._pending_exit[trade["id"]] = reason
@@ -799,16 +868,20 @@ class Engine:
                 self._warned_exit_fail.add(trade["id"])
                 self.notify(f"URGENT: could not exit {symbol} ({e}). Retrying; close it in the Groww app if needed.")
             return False
-        price = avg or (prices or {}).get(symbol)
-        if not price:  # paper mode / unknown fill: record Groww's live price so P&L can be shown
+        self._pending_exit.pop(trade["id"], None)
+        self._close(trade, reason, avg or self._price_now(trade, prices))
+        return True
+
+    def _price_now(self, trade, prices=None):
+        """Price to record when Groww gave no fill price: the alert's, Groww's live price, or the last Chartink price."""
+        symbol = trade["symbol"]
+        price = (prices or {}).get(symbol)
+        if not price:
             try:
                 price = self.broker.ltp(symbol)
             except Exception:
                 price = None
-        if not price:  # no live price either: the stock's latest Chartink price
-            price = self.last_alert_price(trade.get("book") or "main", symbol)
-        self._close(trade, reason, price)
-        return True
+        return price or self.last_alert_price(trade.get("book") or "main", symbol)
 
     def _close(self, trade, reason, exit_price):
         symbol, side = trade["symbol"], trade["side"]
@@ -938,7 +1011,10 @@ class Engine:
         with self.lock:
             self._watch_groww()
             for active in self.store.active_trades():
-                self._tick_one(active)
+                try:   # one trade's error must never stop the checks of the others
+                    self._tick_one(active)
+                except Exception:
+                    self.log.exception("Check of %s failed", active["symbol"])
             if self.store.active_trades():
                 self.check_loss_limit()
             if self.store.active_trades():
@@ -970,8 +1046,10 @@ class Engine:
                     return
             except Exception as e:
                 self.log.warning("Could not check stop-loss for %s: %s", active["symbol"], e)
-        elif not active.get("sl_order_id"):
-            self.place_stop(active)  # retry if placing it failed at entry
+        elif not active.get("sl_order_id") and \
+                time.monotonic() - self._last_stop_try.get(active["id"], float("-inf")) >= 15:
+            self._last_stop_try[active["id"]] = time.monotonic()
+            self.place_stop(active)  # retry if placing it failed at entry (or Groww rejected it)
         if not self.cfg.dry_run and active.get("entry_time") and time.monotonic() - self._last_pos_check.get(active["id"], float("-inf")) >= self.POSITION_CHECK_SECONDS \
                 and now - datetime.fromisoformat(active["entry_time"]) >= timedelta(seconds=60):
             # a trade closed by hand in the Groww app: stop showing it as open (Groww needs a moment after entry)
