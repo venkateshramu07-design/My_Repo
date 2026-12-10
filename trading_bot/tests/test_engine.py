@@ -2264,3 +2264,33 @@ def test_alerts_tab_live_checks(monkeypatch):
     titles = " | ".join(c["title"] for c in dash.live_checks(e, b.store, cfg, now, {}, "timeout", dict(available=False)))
     assert "could not close AAA" in titles and "Groww is not answering (timeout)" in titles
     assert "No Chartink alert received today" in titles
+
+
+def test_closed_in_groww_uses_grows_exit_price(monkeypatch):
+    b = Bot(monkeypatch, max_prior_move_pct=0, fresh_signal_only=False)
+    b.at("11:00")
+    assert "entered SELL AAA" in b.alert("AAA")
+    br, e = b.app.engine.broker, b.app.engine
+    br.exit_avg = lambda s, side: 1004.5 if (s, side) == ("AAA", "SELL") else None
+    br.ltp = lambda s: 1020.0
+    br.positions["AAA"] = 0
+    e.cfg.dry_run = False
+    b.at("11:05")
+    b.tick()
+    t = b.store.trades_on("2026-11-27")[0]
+    assert t["status"] == "CLOSED" and t["exit_price"] == 1004.5 and t["exit_reason"] == "closed in Groww app"
+
+
+def test_fix_trade_script(monkeypatch, tmp_path):
+    import fix_trade
+    from store import Store as S
+    db = str(tmp_path / "t.db")
+    s = S(db)
+    tid = s.add_trade(day="2026-12-10", symbol="CLEANMAX", side="SELL", qty=109, scan_name="x", entry_time="2026-12-10T09:30:00+05:30",
+                      entry_price=1256.18, last_signal_at="2026-12-10T09:30:00+05:30", status="OPEN", book="main")
+    s.update_trade(tid, status="CLOSED", exit_price=1267.9, exit_reason="no signal for 16 min")
+    monkeypatch.setattr(fix_trade.Config, "from_env", staticmethod(lambda: make_cfg(db_path=db)))
+    monkeypatch.setattr(fix_trade, "now_ist", lambda: datetime(2026, 12, 10, 14, 0, tzinfo=IST))
+    assert fix_trade.main(["fix_trade.py", "cleanmax", "1250"]) == 0
+    t = S(db).trades_on("2026-12-10")[0]
+    assert t["exit_price"] == 1250 and t["exit_reason"] == "closed in Groww app"

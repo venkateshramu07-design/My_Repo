@@ -740,10 +740,18 @@ class Engine:
         return not ((trade["side"] == "SELL" and net < 0) or (trade["side"] == "BUY" and net > 0))
 
     def _closed_in_groww(self, trade):
-        try:
-            price = self.broker.ltp(trade["symbol"])
-        except Exception:
-            price = None
+        """Record a trade you closed in the Groww app, at the price Groww filled it (live price if Groww won't say)."""
+        price = None
+        if hasattr(self.broker, "exit_avg"):
+            try:
+                price = self.broker.exit_avg(trade["symbol"], trade["side"])
+            except Exception as e:
+                self.log.warning("Could not read the Groww exit price of %s: %s", trade["symbol"], e)
+        if not price:
+            try:
+                price = self.broker.ltp(trade["symbol"])
+            except Exception:
+                price = None
         price = price or self.last_alert_price(trade.get("book") or "main", trade["symbol"])
         self._pending_exit.pop(trade["id"], None)
         self._close(trade, "closed in Groww app", price)

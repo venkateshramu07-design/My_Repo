@@ -406,6 +406,21 @@ class GrowwBroker:
             time.sleep(1)
         raise BrokerError(f"Order {order_id} not filled within {seconds}s (last status: {last})")
 
+    def exit_avg(self, symbol, side):
+        """Average price at which today's intraday position in `symbol` was closed in Groww: the average buy price for a
+        short (side SELL), the average sell price for a long. None if Groww doesn't say."""
+        g = self.client()
+        resp = g.get_position_for_trading_symbol(trading_symbol=symbol, segment=g.SEGMENT_CASH, timeout=5)
+        for p in (resp.get("positions") if isinstance(resp, dict) else None) or []:
+            if str(p.get("product", "MIS")).upper() != "MIS":
+                continue
+            v = p.get("credit_price") if side == "SELL" else p.get("debit_price")
+            try:
+                return float(v) if v and float(v) > 0 else None
+            except (TypeError, ValueError):
+                return None
+        return None
+
     def net_position(self, symbol):
         """Net intraday quantity (+long / -short), or None if it can't be read."""
         g = self.client()
