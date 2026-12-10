@@ -2294,3 +2294,30 @@ def test_fix_trade_script(monkeypatch, tmp_path):
     assert fix_trade.main(["fix_trade.py", "cleanmax", "1250"]) == 0
     t = S(db).trades_on("2026-12-10")[0]
     assert t["exit_price"] == 1250 and t["exit_reason"] == "closed in Groww app"
+
+
+def test_order_flow_check_runs_the_bots_own_order_path():
+    import order_flow_check as ofc
+    cfg = make_cfg(margin_per_trade=27500)
+    br = PaperBroker(cfg)
+    br.ltp = lambda s: 800.0
+    ofc.results.clear()
+    assert ofc.run(cfg, br, "SBIN", datetime(2026, 11, 27, 11, 0, tzinfo=IST), wait=lambda s: None)
+    sides = [(o["side"], o["qty"]) for o in br.orders]
+    assert sides == [("SELL", 1), ("BUY", 1)] and br.net_position("SBIN") == 0
+    assert all(s["status"] == "CANCELLED" for s in br.stops.values())
+
+
+def test_reset_dashboard_backs_up_and_clears(tmp_path):
+    import reset_dashboard
+    from store import Store as S
+    db = str(tmp_path / "data" / "trades.db")
+    s = S(db)
+    s.add_trade(day="2026-12-10", symbol="A", side="SELL", qty=1, scan_name="x", entry_time="2026-12-10T09:30:00+05:30",
+                last_signal_at="2026-12-10T09:30:00+05:30", status="OPEN", book="main")
+    s.add_event("2026-12-10T09:30:00+05:30", "warning", "x")
+    s.set_setting("halted_at", "2026-12-10T10:00:00+05:30")
+    backup = reset_dashboard.reset(db)
+    s2 = S(db)
+    assert not s2.trades_on("2026-12-10") and not s2.events() and s2.get_setting("halted_at")
+    assert S(backup).trades_on("2026-12-10")
