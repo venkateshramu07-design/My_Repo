@@ -2561,3 +2561,43 @@ def test_simulator_broker_matches_real_broker_calls():
         real = list(inspect.signature(getattr(GrowwBroker, name)).parameters)
         sim = list(inspect.signature(getattr(simulate_day.SimBroker, name)).parameters)
         assert sim == real, name
+
+
+def test_smi_study_runs(monkeypatch, tmp_path, capsys):
+    """smi_study: SMI is deeply negative in a steady fall, and the report runs end to end on fake data."""
+    import smi_study
+    from datetime import datetime as _dt, timedelta as _td
+    bars = [(100 - i, 100.5 - i, 99 - i, 99.2 - i) for i in range(60)]
+    k, d = smi_study.smi(bars)
+    assert k[-1] < -60 and d[-1] < -40
+
+    class C:
+        EXCHANGE_NSE, SEGMENT_CASH = "NSE", "CASH"
+        def get_historical_candle_data(self, trading_symbol, start_time, end_time, interval_in_minutes, **kw):
+            a = _dt.strptime(start_time, "%Y-%m-%d %H:%M:%S").replace(tzinfo=IST)
+            b = _dt.strptime(end_time, "%Y-%m-%d %H:%M:%S").replace(tzinfo=IST)
+            out, t, px = [], a, 500.0
+            while t <= b:
+                if t.weekday() < 5 and (9, 15) <= (t.hour, t.minute) < (15, 30):
+                    px *= 0.999 if trading_symbol == "AAA" else 1.0005
+                    out.append([int(t.timestamp()), px, px * 1.002, px * 0.997, px * 0.999, 1000])
+                t += _td(minutes=15)
+            return {"candles": out}
+
+    class GB:
+        def __init__(self, cfg): pass
+        def client(self): return C()
+    opps = [dict(side="SELL", symbol=s, net=n, taken=False, exit_reason="x", entry_time=t,
+                 entry_at=f"2026-12-10T{t}:08+05:30") for s, n, t in
+            [("AAA", 300, "10:00"), ("BBB", -200, "10:15"), ("AAA", 100, "11:00"), ("BBB", -50, "14:00")] * 3]
+    monkeypatch.setattr(smi_study.simulate_day, "simulate", lambda *a, **k: {"opportunities": opps})
+    monkeypatch.setattr(smi_study, "GrowwBroker", GB)
+    db = tmp_path / "t.db"
+    s = Store(str(db)); s.log_alert("2026-12-10T10:00:08+05:30", '{"stocks": "AAA"}', "main")
+    monkeypatch.setattr(smi_study.Config, "from_env", classmethod(lambda cls: make_cfg(db_path=str(db))))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["x", "2026-12-10"])
+    assert smi_study.main() == 0
+    out = capsys.readouterr().out
+    assert "SMI STUDY 2026-12-10: 12 short signals" in out and "15-min SMI %K" in out
+    assert (tmp_path / "data" / "smi_study_2026-12-10.csv").exists()
