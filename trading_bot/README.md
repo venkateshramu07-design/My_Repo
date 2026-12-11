@@ -103,15 +103,6 @@ Then run `sudo systemctl enable --now tradebot`. Logs: `journalctl -u tradebot -
 | `MAX_TRADES_PER_DAY` | 4 | Trades per day in total |
 | `SECOND_ONLY_AFTER_WIN` | false | Short side: a further short today only if the previous one closed in profit |
 | `STOP_LOSS_PCT` | 2 | Emergency stop-loss % against the entry price (0 = off) |
-| `BREAKEVEN_AFTER_PCT` | 0 | Once a trade is this % in profit, move its stop-loss to entry + `BREAKEVEN_LOCK_PCT` (0 = off) |
-| `BREAKEVEN_LOCK_PCT` | 0.05 | How far past entry the break-even stop sits (covers charges) |
-| `PROFIT_TARGET_PCT` | 0 | Close a trade once it is this % in profit; no second trade that day in a stock that hit its target (0 = off) |
-| `DAY_PROFIT_TARGET` | 0 | ₹: once today's P&L (booked + open) reaches this, close everything and stop for the day (0 = off) |
-| `EXIT_ON_SIGNAL` | true | false = hold a trade until its target, stop-loss or square-off, even after its stock leaves the alert |
-| `SHORT_MAX_STRETCH` / `LONG_MAX_STRETCH` | 0 | Skip a signal already moved more than this many normal daily ranges your way today (0 = off) |
-| `SHORT_MIN_NIFTY_RANGE` | 0 | No new shorts while Nifty's 10-day average daily range (%) is below this (0 = off) |
-| `LONG_MAX_RUN_5D` | 0 | No long in a stock up this % or more over the last 5 trading days (0 = off) |
-| `LONG_SKIP_RED_CANDLE` | false | No long when the 15-minute candle that triggered the alert closed below its open |
 | `SQUARE_OFF_TIME` | 15:15 | Forced exit |
 | `DAILY_LOSS_LIMIT` | 12% of `MARGIN_PER_TRADE` | ₹ loss for the day (booked + open, after charges) at which the bot closes everything and stops until tomorrow; 0 = off |
 | `ALERT_INTERVAL_MINUTES` | 15 | How often the Chartink alerts run. A fresh signal = not in the alert one interval earlier; the long side's alerts in a row are this far apart |

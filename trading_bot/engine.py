@@ -72,7 +72,6 @@ class Engine:
         self._last_stop_try = {}  # trade id -> monotonic seconds of the last attempt to place a stop-loss
         self._groww_warned = False
         self._loss_hit = None  # (day, P&L) once today's loss limit was hit
-        self._day_won = None   # (day, P&L) once today's day profit target was reached
         self._last_pos_check = {}   # trade id -> monotonic seconds of the last Groww position check
         self._last_stop_check = {}  # trade id -> monotonic seconds of the last stop-loss check
         if hasattr(broker, "restore"):  # paper mode: rebuild pretend orders after a restart
@@ -207,9 +206,6 @@ class Engine:
             # 1) Manage the open trades: hold while the stock is still in the alert, else exit.
             need = max(1, getattr(self.cfg, "exit_after_missed", 1))
             for trade in mine:
-                if not getattr(self.cfg, "exit_on_signal", True):
-                    results.append(f"holding {trade['symbol']}: until target, stop-loss or square-off")
-                    continue
                 if trade["symbol"] in symbols:
                     self.store.update_trade(trade["id"], last_signal_at=now.isoformat(timespec="seconds"), missed=0)
                     results.append(f"holding {trade['symbol']}: signal still true")
@@ -252,15 +248,6 @@ class Engine:
                     if B.confirm > 1:
                         return done(f"no entry: no stock has been a fresh signal for {B.confirm} alerts in a row yet")
                     return done("no entry: no fresh signal (all stocks were already in the previous alert)")
-            if getattr(self.cfg, "profit_target_pct", 0):
-                hit = {t["symbol"] for t in self.store.trades_on(now.date().isoformat())
-                       if t["status"] == "CLOSED" and "profit target" in (t.get("exit_reason") or "")}
-                again = [s for s, _ in candidates if s in hit]
-                if again:
-                    results.append(f"skipped {', '.join(again)}: took its profit target earlier today")
-                    candidates = [(s, p) for s, p in candidates if s not in hit]
-                    if not candidates:
-                        return done("no entry: every signal is a stock that hit its profit target earlier today")
             manual = {t["symbol"] for t in self.store.trades_on(now.date().isoformat())
                       if t["status"] == "CLOSED" and t.get("exit_reason") in ("closed in Groww app", "panic button")}
             again = [s for s, _ in candidates if s in manual]
@@ -283,15 +270,7 @@ class Engine:
                 candidates = sorted(candidates, key=lambda c: -(surge[c[0]] or 0))  # biggest first (stable)
                 results.append("picked by volume surge: " + ", ".join(
                     f"{s} {surge[s]:.1f}x" if surge[s] is not None else f"{s} ?" for s, _ in candidates))
-            calm = None
-            if B.side == "SELL":
-                floor = getattr(self.cfg, "short_min_nifty_range", 0)
-                calm = self.nifty_range() if floor or getattr(self.cfg, "stretch_scores", True) else None
-                if floor and calm is None:
-                    self.log.warning("No Nifty daily range (calm-market gate): shorting anyway")
-                if floor and calm is not None and calm < floor:
-                    return done(f"no entry: calm market (Nifty's 10-day average daily range {calm:.2f}% is below "
-                                f"{floor:g}%), no shorts today")
+            calm = self.nifty_range() if B.side == "SELL" else None   # recorded with the trade, for analysis
             skipped = []
             entered = 0
             for n, (symbol, price) in enumerate(candidates):  # first eligible stocks, in order
@@ -303,20 +282,10 @@ class Engine:
                 if self._entry_blocked(now, B):  # daily limit reached after an entry
                     results.append(f"skipped {', '.join(rest)}: {self._entry_blocked(now, B)}")
                     break
-                most = getattr(self.cfg, "short_max_stretch" if B.side == "SELL" else "long_max_stretch", 0)
-                st = self.stretch(symbol, B.side, price) if most or getattr(self.cfg, "stretch_scores", True) else None
+                st = self.stretch(symbol, B.side, price)    # recorded with the trade, for analysis
                 run5 = self.run5(symbol) if B.side == "BUY" else None
-                run_limit = getattr(self.cfg, "long_max_run_5d", 0) if B.side == "BUY" else 0
-                if run_limit and run5 is not None and run5 >= run_limit:
-                    skipped.append(f"{symbol} (already up {run5:.1f}% in 5 days, limit {run_limit:g}%)")
-                    continue
                 candle = self.signal_candle(symbol, now) if B.side == "BUY" else None
-                if B.side == "BUY" and getattr(self.cfg, "long_skip_red_candle", False) and candle is not None and candle < 0:
-                    skipped.append(f"{symbol} (red signal candle {candle:+.2f}%)")
-                    continue
-                if most and st is None:
-                    self.log.warning("No stretch for %s (no daily range): trading it anyway", symbol)
-                reason = self._already_moved(symbol, B.side, st)
+                reason = self._already_moved(symbol, B.side)
                 if reason:
                     skipped.append(f"{symbol} ({reason})")
                     continue
@@ -397,9 +366,6 @@ class Engine:
         hit = self._loss_limit_hit(now)
         if hit is not None:
             return f"daily loss limit hit (today ₹{hit:,.0f}, limit −₹{self.cfg.daily_loss_limit:,.0f})"
-        won = self._day_target_hit(now)
-        if won is not None:
-            return f"day profit target reached (today ₹{won:,.0f}, target ₹{self.cfg.day_profit_target:,.0f})"
         taken = self.store.count_trades(day, B.name)
         if taken >= B.max_per_day:
             return f"already took {B.max_per_day} trade(s) today"
@@ -483,7 +449,7 @@ class Engine:
             return None
         return round(d["range"], 2) if d and d.get("range") else None
 
-    def _already_moved(self, symbol, side=None, stretch=None):
+    def _already_moved(self, symbol, side=None):
         """Reason to skip if the stock already moved too far our way today, else None."""
         side = side or self.cfg.side
         limit = self.cfg.max_prior_move_pct
@@ -500,9 +466,6 @@ class Engine:
                 if moved > limit:
                     word = "fallen" if side == "SELL" else "risen"
                     return f"already {word} {abs(change):.1f}% today"
-        most = getattr(self.cfg, "short_max_stretch" if side == "SELL" else "long_max_stretch", 0)
-        if most and stretch is not None and stretch > most:
-            return f"stretched {stretch:.2f}x its normal daily range, limit {most:g}x"
         return None
 
     def quantity(self, price):
@@ -541,15 +504,6 @@ class Engine:
         """A step that is valid on NSE for this price (multiples of the exchange tick)."""
         return 0.1 if price < 5000 else 0.5 if price < 10000 else 1.0 if price < 20000 else 5.0
 
-    def breakeven_price(self, entry, side):
-        """The moved stop: entry + BREAKEVEN_LOCK_PCT in the trade's favour, rounded to a valid tick (so it locks at
-        least that much)."""
-        step = self.tick_size(entry)
-        lock = getattr(self.cfg, "breakeven_lock_pct", 0) / 100
-        if side == "SELL":  # short: stop below entry
-            return round(math.floor(round(entry * (1 - lock) / step, 6)) * step, 2)
-        return round(math.ceil(round(entry * (1 + lock) / step, 6)) * step, 2)
-
     def stop_price(self, entry, side):
         step = self.tick_size(entry)
         if side == "SELL":  # short: stop above entry, rounded up
@@ -571,7 +525,7 @@ class Engine:
         if not self.cfg.stop_loss_pct or trade.get("sl_order_id"):
             return True
         exit_side = "BUY" if trade["side"] == "SELL" else "SELL"
-        trigger = (self.breakeven_price if trade.get("be_moved") else self.stop_price)(trade["entry_price"], trade["side"])
+        trigger = self.stop_price(trade["entry_price"], trade["side"])
         try:
             oid = self.broker.stop_loss_order(trade["symbol"], exit_side, trade["qty"], trigger, uuid.uuid4().hex[:12],
                                               limit=self.stop_limit(trigger, exit_side))
@@ -692,7 +646,7 @@ class Engine:
         """If the stop-loss order has filled, record the exit and return True."""
         status, _, avg = self.broker.order_state(trade["sl_order_id"])
         if status in FILLED:
-            why = "break-even stop" if trade.get("be_moved") else f"{self.cfg.stop_loss_pct:g}% stop-loss"
+            why = f"{self.cfg.stop_loss_pct:g}% stop-loss"
             self._close(trade, why, avg or trade["sl_price"])
             return True
         if status in DEAD:   # rejected (or cancelled outside the bot): the trade has no stop; place a new one
@@ -703,69 +657,6 @@ class Engine:
                             f"Placing a new one; the signal exit still works.")
             self.store.update_trade(trade["id"], sl_order_id=None)
             trade["sl_order_id"] = None
-        return False
-
-    def _breakeven(self, trade):
-        """Once a trade is BREAKEVEN_AFTER_PCT in profit, move its stop-loss to entry + BREAKEVEN_LOCK_PCT.
-        Returns True if the trade was closed here."""
-        after = getattr(self.cfg, "breakeven_after_pct", 0)
-        if not after or trade.get("be_moved") or not trade.get("entry_price") or not self.cfg.stop_loss_pct:
-            return False
-        try:
-            px = self.broker.ltp(trade["symbol"])
-        except Exception:
-            px = None
-        if not px:
-            return False
-        sign = -1 if trade["side"] == "SELL" else 1
-        if sign * (px / trade["entry_price"] - 1) * 100 < after:
-            return False
-        new = self.breakeven_price(trade["entry_price"], trade["side"])
-        self.store.update_trade(trade["id"], be_moved=1)
-        trade["be_moved"] = 1
-        if trade.get("sl_order_id"):
-            if self._stop_hit(trade):
-                return True
-        if trade.get("sl_order_id"):   # (a rejected stop was just cleared: nothing to cancel)
-            try:
-                status = self._cancel_stop(trade["sl_order_id"])
-            except Exception as e:  # couldn't cancel: keep the old stop, try again later
-                self.log.warning("Break-even: could not cancel the stop of %s: %s", trade["symbol"], e)
-                self.store.update_trade(trade["id"], be_moved=0)
-                trade["be_moved"] = 0
-                return False
-            if status in FILLED:
-                return self._stop_hit(trade)
-            if status not in DEAD:   # old stop still live: undo, retry later (never two stops at once)
-                self.store.update_trade(trade["id"], be_moved=0)
-                trade["be_moved"] = 0
-                return False
-            self.store.update_trade(trade["id"], sl_order_id=None)
-            trade["sl_order_id"] = None
-        self.place_stop(trade)   # at the break-even price (retried every tick if it fails)
-        self.log.info("Break-even stop for %s moved to %.2f", trade["symbol"], new)
-        self.notify(f"{trade['symbol']}: {after:g}% in profit, stop-loss moved to {new:.2f} (break-even)"
-                    + (" [PAPER]" if self.cfg.dry_run else ""))
-        return False
-
-    def target_price(self, entry, side):
-        pct = getattr(self.cfg, "profit_target_pct", 0) / 100
-        return entry * (1 - pct) if side == "SELL" else entry * (1 + pct)
-
-    def _target_hit(self, trade):
-        """Close the trade once its live price reaches PROFIT_TARGET_PCT in profit. Returns True if it closed."""
-        pct = getattr(self.cfg, "profit_target_pct", 0)
-        if not pct or not trade.get("entry_price"):
-            return False
-        try:
-            px = self.broker.ltp(trade["symbol"])
-        except Exception:
-            px = None
-        if not px:
-            return False
-        target = self.target_price(trade["entry_price"], trade["side"])
-        if (px <= target) if trade["side"] == "SELL" else (px >= target):
-            return bool(self.exit(trade, f"{pct:g}% profit target"))
         return False
 
     CANCEL_WAIT_SECONDS = 8
@@ -928,20 +819,6 @@ class Engine:
         booked = self.day_pnl(now, live=False)
         return booked if booked <= -limit else None
 
-    def _day_target_hit(self, now):
-        """Today's P&L if the day profit target was reached today, else None. Survives restarts."""
-        target = getattr(self.cfg, "day_profit_target", 0)
-        if not target:
-            return None
-        day = now.date().isoformat()
-        if self._day_won and self._day_won[0] == day:
-            return self._day_won[1]
-        booked = self.day_pnl(now, live=False)
-        if booked >= target or any(t.get("exit_reason") == "day profit target" for t in self.store.trades_on(day)):
-            self._day_won = (day, booked)
-            return booked
-        return None
-
     def halted(self):
         """When the panic button was pressed (ISO time), else None. Stays until Resume, also across restarts."""
         return self.store.get_setting("halted_at")
@@ -971,24 +848,6 @@ class Engine:
             self.notify("Trading resumed from the dashboard." + (" [PAPER]" if self.cfg.dry_run else ""))
         return bool(was)
 
-    def check_day_target(self):
-        """Close everything and stop for the day once today's P&L (booked + open) reaches DAY_PROFIT_TARGET."""
-        target = getattr(self.cfg, "day_profit_target", 0)
-        now = self.now()
-        if not target or (self._day_won and self._day_won[0] == now.date().isoformat()):
-            return False
-        pnl = self.day_pnl(now)
-        if pnl < target:
-            return False
-        self._day_won = (now.date().isoformat(), pnl)
-        open_trades = self.store.active_trades()
-        self.notify(f"DAY PROFIT TARGET reached: today ₹{pnl:,.0f} (target ₹{target:,.0f}). "
-                    f"Closing {len(open_trades)} open trade(s); no new trades today."
-                    + (" [PAPER]" if self.cfg.dry_run else ""))
-        for t in open_trades:
-            self.exit(t, "day profit target")
-        return True
-
     def check_loss_limit(self):
         """Close everything and stop for the day once today's P&L (booked + open) reaches −DAILY_LOSS_LIMIT."""
         limit = self.cfg.daily_loss_limit
@@ -1017,8 +876,6 @@ class Engine:
                     self.log.exception("Check of %s failed", active["symbol"])
             if self.store.active_trades():
                 self.check_loss_limit()
-            if self.store.active_trades():
-                self.check_day_target()
 
     GROWW_DOWN_WARN_SECONDS = 120
 
@@ -1063,14 +920,8 @@ class Engine:
         if active["id"] in self._pending_exit:  # an earlier exit failed: keep trying
             self.exit(active, self._pending_exit[active["id"]])
             return
-        if self._breakeven(active):
-            return
-        if self._target_hit(active):
-            return
         if now.time() >= self.cfg.square_off_time or active["day"] != now.date().isoformat():
             self.exit(active, f"{self.cfg.square_off_time:%H:%M} square-off")
-            return
-        if not getattr(self.cfg, "exit_on_signal", True):
             return
         last = datetime.fromisoformat(active["last_signal_at"])
         timeout = self.cfg.timeout_minutes

@@ -1739,17 +1739,6 @@ class _StretchData:
     def daily_stats(self, s, day): return dict(prev_close=self.prev[s], range=2.0) if s in self.prev else None
 
 
-def test_stretch_limit_skips_a_short_that_already_fell_too_far(monkeypatch):
-    b = Bot(monkeypatch, max_open_trades=2, short_max_stretch=0.6, max_prior_move_pct=0)
-    b.broker.data = _StretchData()
-    b.at("11:00")
-    r = b.alert("FAR,NEAR", "100,100")
-    assert "entered SELL NEAR" in r and "skipped FAR (stretched 1.50x its normal daily range, limit 0.6x)" in r
-    t = b.store.active_trade()
-    assert t["symbol"] == "NEAR" and t["stretch"] == 0.25
-    import simulate_day
-    assert simulate_day.miss_reason(r, "2026-11-27T11:00:09+05:30", b.app.engine.cfg, "FAR") == "Stretched: already moved too far today"
-    assert simulate_day.miss_reason(r, "2026-11-27T11:00:09+05:30", b.app.engine.cfg, "NEAR") != "Stretched: already moved too far today"
 
 
 def test_stretch_off_by_default_still_records_it(monkeypatch):
@@ -1761,10 +1750,6 @@ def test_stretch_off_by_default_still_records_it(monkeypatch):
     assert {t["symbol"]: t["stretch"] for t in b.store.active_trades()} == {"FAR": 1.5, "NEAR": 0.25}
 
 
-def test_stretch_without_data_trades_anyway(monkeypatch):
-    b = Bot(monkeypatch, short_max_stretch=0.6, max_prior_move_pct=0)
-    b.at("11:00")
-    assert "entered SELL AAA" in b.alert("AAA", "100")
 
 
 def test_daily_range_from_groww_candles():
@@ -1776,22 +1761,6 @@ def test_daily_range_from_groww_candles():
     assert daily_range_from({"candles": rows[:3]}, _date(2026, 11, 27)) is None
 
 
-def test_advisor_suggests_a_stretch_limit_when_stretched_shorts_lose():
-    import advisor
-    from engine import Book
-    opps = []
-    for i in range(1, 26):
-        day = f"2026-11-{i + 1:02d}"
-        for n, (sym, st, net) in enumerate((("FAR", 1.4, -600), ("NEAR", 0.3, 500))):   # Chartink lists FAR first
-            opps.append(dict(day=day, id=n + 1, book="main", side="SELL", symbol=sym, entry_time="10:30", entry_price=300,
-                             stretch=st, entry_at=f"{day}T10:30:09+05:30", exit_at=f"{day}T11:30:00+05:30", net=net,
-                             gross=net + 60, charges=60, held_min=60, exit_reason="signal no longer true",
-                             taken=sym == "FAR"))
-    cfg = make_cfg(entry_start=t("10:00"), entry_end=t("12:00"))
-    a = advisor.advise(cfg, {"main": Book("main", "SELL", 1, 6, 1, start=t("10:00"), end=t("12:00"))}, opps)
-    top = a["suggestions"][0]
-    assert top["settings"]["SHORT_MAX_STRETCH"] in ("0.5", "0.6", "0.8", "1") and top["delta"] == 25 * 1100
-    assert any(p["title"].startswith("Stretch at entry, shorts") for p in a["perspectives"])
 
 
 def test_simulator_gets_yesterday_when_the_day_is_at_the_older_service_limit(monkeypatch):
@@ -1825,54 +1794,14 @@ class _CalmData(_StretchData):
         return super().daily_stats(s, day)
 
 
-def test_calm_market_gate_blocks_shorts_on_a_calm_day(monkeypatch):
-    b = Bot(monkeypatch, short_min_nifty_range=1.0, max_prior_move_pct=0)
-    b.broker.data = _CalmData(0.72)
-    b.at("11:00")
-    r = b.alert("NEAR", "100")
-    assert "calm market" in r and "0.72%" in r and not b.store.active_trades()
-    import simulate_day
-    assert simulate_day.miss_reason(r, "2026-11-27T11:00:09+05:30", b.app.engine.cfg, "NEAR") == "Calm market: no shorts today"
 
 
-def test_calm_market_gate_lets_shorts_through_on_a_lively_day_and_records_it(monkeypatch):
-    b = Bot(monkeypatch, short_min_nifty_range=1.0, max_prior_move_pct=0)
-    b.broker.data = _CalmData(1.35)
-    b.at("11:00")
-    assert "entered SELL NEAR" in b.alert("NEAR", "100")
-    assert b.store.active_trade()["nifty_range"] == 1.35
 
 
-def test_calm_market_gate_without_nifty_data_shorts_anyway(monkeypatch):
-    b = Bot(monkeypatch, short_min_nifty_range=1.0, max_prior_move_pct=0)
-    b.broker.data = _CalmData(None)
-    b.at("11:00")
-    assert "entered SELL NEAR" in b.alert("NEAR", "100")
 
 
-def test_calm_market_gate_rejects_negative():
-    import pytest as _pt
-    with _pt.raises(ValueError):
-        make_cfg(short_min_nifty_range=-1).validate()
 
 
-def test_advisor_suggests_the_calm_market_gate_when_calm_days_lose():
-    import advisor
-    from engine import Book
-    opps = []
-    for i in range(1, 26):
-        day = f"2026-11-{i + 1:02d}"
-        calm = i % 2 == 0
-        opps.append(dict(day=day, id=1, book="main", side="SELL", symbol="AAA", entry_time="10:30", entry_price=300,
-                         nifty_range=0.7 if calm else 1.3, entry_at=f"{day}T10:30:09+05:30",
-                         exit_at=f"{day}T11:30:00+05:30", net=-400 if calm else 500, gross=0, charges=60, held_min=60,
-                         exit_reason="signal no longer true", taken=True))
-    cfg = make_cfg(entry_start=t("10:00"), entry_end=t("12:00"))
-    a = advisor.advise(cfg, {"main": Book("main", "SELL", 1, 6, 1, start=t("10:00"), end=t("12:00"))}, opps)
-    top = a["suggestions"][0]
-    assert top["settings"] == {"SHORT_MIN_NIFTY_RANGE": "0.8"} or top["settings"]["SHORT_MIN_NIFTY_RANGE"] in ("0.8", "0.9", "1")
-    assert top["delta"] == 12 * 400
-    assert any(p["title"].startswith("Nifty's 10-day daily range, shorts") for p in a["perspectives"])
 
 
 class _NiftyData(_StretchData):
@@ -1916,15 +1845,6 @@ class _RunData(_StretchData):
         return dict(prev_close=100.0, range=2.0, run5=self.run[s]) if s in self.run else None
 
 
-def test_long_5_day_run_limit_skips_a_stock_that_already_ran(monkeypatch):
-    b = Bot(monkeypatch, long_enabled=True, long_max_open=2, long_confirm_alerts=1, long_max_run_5d=10, max_prior_move_pct=0,
-            long_entry_start=t("10:00"), long_entry_end=t("14:00"))
-    b.broker.data = _RunData()
-    r = _long_alert(b, "11:00", "HOT,CALM")
-    assert "entered BUY CALM" in r and "skipped HOT (already up 12.0% in 5 days, limit 10%)" in r
-    assert b.store.active_trade()["run5"] == 3.0
-    import simulate_day
-    assert simulate_day.miss_reason(r, "2026-11-27T11:00:09+05:30", b.app.engine.cfg, "HOT") == "Already ran up too much in 5 days"
 
 
 def test_long_5_day_run_off_records_it(monkeypatch):
@@ -1942,24 +1862,6 @@ class _MovingData(_StretchData):
     def daily_stats(self, s, day, days=14): return None
 
 
-def test_breakeven_moves_the_stop_once_in_profit_and_exits_there(monkeypatch):
-    b = Bot(monkeypatch, breakeven_after_pct=1.0, breakeven_lock_pct=0.05, max_prior_move_pct=0, stop_loss_pct=2)
-    d = _MovingData(); b.broker.data = d
-    b.at("11:00")
-    assert "entered SELL AAA" in b.alert("AAA", "100")
-    tr = b.store.active_trade()
-    assert tr["sl_price"] == 102.0 and not tr["be_moved"]
-    d.px = 99.5; b.app.engine._last_stop_check.clear(); b.app.engine.tick()
-    assert b.store.active_trade()["sl_price"] == 102.0          # only 0.5% up: unchanged
-    d.px = 98.9; b.app.engine._last_stop_check.clear(); b.app.engine.tick()
-    tr = b.store.active_trade()
-    assert tr["be_moved"] == 1 and tr["sl_price"] == 99.9        # short: stop now just below entry
-    assert b.broker.stops[tr["sl_order_id"]]["trigger"] == 99.9
-    old = [k for k, v in b.broker.stops.items() if v.get("status") == "CANCELLED"]
-    assert len(old) == 1                                         # the 2% stop was cancelled, never two at once
-    d.px = 100.0; b.app.engine._last_stop_check.clear(); b.app.engine.tick()
-    t2 = b.store.trades_on(b.app.engine.now().date().isoformat())[0]
-    assert t2["status"] == "CLOSED" and t2["exit_reason"] == "break-even stop"
 
 
 def test_breakeven_off_by_default(monkeypatch):
@@ -1971,10 +1873,6 @@ def test_breakeven_off_by_default(monkeypatch):
     assert b.store.active_trade()["sl_price"] == 102.0
 
 
-def test_breakeven_lock_must_be_below_trigger():
-    import pytest as _pt
-    with _pt.raises(ValueError):
-        make_cfg(breakeven_after_pct=0.5, breakeven_lock_pct=0.5).validate()
 
 
 class _CandleData(_StretchData):
@@ -1986,15 +1884,6 @@ class _CandleData(_StretchData):
         return [(start, o, max(o, c), min(o, c), c, 1000)]
 
 
-def test_long_skips_a_red_signal_candle(monkeypatch):
-    b = Bot(monkeypatch, long_enabled=True, long_max_open=2, long_max_per_day=2, long_confirm_alerts=1,
-            long_skip_red_candle=True, max_prior_move_pct=0, long_entry_start=t("10:00"), long_entry_end=t("14:00"))
-    b.broker.data = _CandleData()
-    r = _long_alert(b, "11:00", "RED,GREEN")
-    assert "entered BUY GREEN" in r and "skipped RED (red signal candle -0.50%)" in r
-    assert b.store.active_trade()["signal_candle"] == 0.6
-    import simulate_day
-    assert simulate_day.miss_reason(r, "2026-11-27T11:00:09+05:30", b.app.engine.cfg, "RED") == "Long: red signal candle"
 
 
 def test_red_candle_rule_off_by_default(monkeypatch):
@@ -2005,25 +1894,6 @@ def test_red_candle_rule_off_by_default(monkeypatch):
     assert "entered BUY RED" in r
 
 
-def test_profit_target_exits_and_holds_through_signal_loss(monkeypatch):
-    b = Bot(monkeypatch, profit_target_pct=0.5, exit_on_signal=False, max_prior_move_pct=0, stop_loss_pct=1,
-            fresh_signal_only=False)
-    d = _MovingData(); b.broker.data = d
-    b.at("11:00")
-    assert "entered SELL AAA" in b.alert("AAA", "100")
-    assert b.store.active_trade()["sl_price"] == 101.0
-    b.at("11:15")
-    r = b.alert("BBB", "50")                                     # AAA left the alert: still held
-    assert "holding AAA: until target" in r
-    b.at("11:40"); d.px = 99.7; b.app.engine.tick()
-    aaa = [x for x in b.store.active_trades() if x["symbol"] == "AAA"]
-    assert aaa                                                   # 0.3%: no target yet, no signal timeout
-    d.px = 99.5; b.app.engine.tick()
-    t2 = [x for x in b.store.trades_on(b.app.engine.now().date().isoformat()) if x["symbol"] == "AAA"][0]
-    assert t2["status"] == "CLOSED" and t2["exit_reason"] == "0.5% profit target"
-    b.at("11:45")
-    r = b.alert("AAA", "99")
-    assert "took its profit target earlier today" in r and "entered SELL AAA" not in r
 
 
 def test_target_mode_off_by_default(monkeypatch):
@@ -2035,35 +1905,8 @@ def test_target_mode_off_by_default(monkeypatch):
     assert b.store.active_trade()["status"] == "OPEN"
 
 
-def test_no_signal_exit_needs_a_target_or_stop():
-    import pytest as _pt
-    with _pt.raises(ValueError):
-        make_cfg(exit_on_signal=False, stop_loss_pct=0, profit_target_pct=0).validate()
-    with _pt.raises(ValueError):
-        make_cfg(profit_target_pct=-1).validate()
 
 
-def test_day_profit_target_closes_all_and_stops_for_the_day(monkeypatch):
-    b = Bot(monkeypatch, day_profit_target=500, max_prior_move_pct=0, stop_loss_pct=2, fresh_signal_only=False,
-            max_open_trades=2, max_trades_per_day=5)
-    d = _MovingData(); b.broker.data = d
-    b.at("11:00")
-    r = b.alert("AAA", "100")
-    assert "entered SELL AAA" in r
-    qty = b.store.active_trade()["qty"]
-    d.px = 99.9; b.app.engine.tick()
-    assert b.store.active_trades()                                # small profit: keep going
-    d.px = 100 - 600 / qty; b.app.engine.tick()                   # ~₹600 open profit before charges
-    if b.app.engine.day_pnl() < 500:
-        d.px = 100 - 800 / qty; b.app.engine.tick()
-    assert not b.store.active_trades()
-    t2 = b.store.trades_on(b.app.engine.now().date().isoformat())[0]
-    assert t2["exit_reason"] == "day profit target"
-    b.at("11:15")
-    r = b.alert("BBB", "50")
-    assert "day profit target reached" in r and "entered" not in r
-    b.app.engine._day_won = None                                  # a restart still remembers it
-    assert "day profit target reached" in b.alert("CCC", "50")
 
 
 def test_day_profit_target_off_by_default(monkeypatch):
@@ -2452,3 +2295,32 @@ def test_simulator_broker_matches_real_broker_calls():
         real = list(inspect.signature(getattr(GrowwBroker, name)).parameters)
         sim = list(inspect.signature(getattr(simulate_day.SimBroker, name)).parameters)
         assert sim == real, name
+
+
+def test_calm_day_shorts_are_taken_and_nifty_range_recorded(monkeypatch):
+    """The calm-market gate is gone: shorts trade on a calm day too, and Nifty's range is still recorded."""
+    b = Bot(monkeypatch, max_prior_move_pct=0)
+    b.broker.data = _CalmData(0.72)
+    b.at("11:00")
+    assert "entered SELL NEAR" in b.alert("NEAR", "100")
+    assert b.store.active_trade()["nifty_range"] == 0.72
+
+
+def test_removed_rules_are_gone_and_exit_on_signal_always_on(monkeypatch):
+    """Stretch, calm gate, long run/red-candle, break-even, profit targets and the exit-on-signal switch are removed:
+    a trade in profit keeps its 2% stop and only closes when its stock leaves the alert."""
+    import dataclasses as dc
+    fields = {f.name for f in dc.fields(Config)}
+    for gone in ("short_max_stretch", "long_max_stretch", "short_min_nifty_range", "long_max_run_5d",
+                 "long_skip_red_candle", "breakeven_after_pct", "breakeven_lock_pct", "profit_target_pct",
+                 "exit_on_signal", "day_profit_target", "stretch_scores"):
+        assert gone not in fields, gone
+    b = Bot(monkeypatch, max_prior_move_pct=0, stop_loss_pct=2)
+    d = _MovingData(); b.broker.data = d
+    b.at("11:00")
+    assert "entered SELL AAA" in b.alert("AAA", "100")
+    d.px = 97.0; b.app.engine._last_stop_check.clear(); b.app.engine.tick()   # 3% in profit
+    tr = b.store.active_trade()
+    assert tr and tr["sl_price"] == 102.0 and b.broker.stops[tr["sl_order_id"]]["trigger"] == 102.0
+    b.at("11:15")
+    assert "exited AAA" in b.alert("BBB", "100")                             # leaves the alert: exits

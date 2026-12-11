@@ -379,7 +379,6 @@ def summarize(result, cfg):
 
 
 REASONS = [  # (text in the bot's decision, reason shown to you) — checked in this order
-    ("calm market", "Calm market: no shorts today"),
     ("daily loss limit", "Daily loss limit hit"),
     ("did not close in profit", "2nd trade only after a profit"),
     ("trade lost today", "Stopped after a losing trade"),
@@ -411,8 +410,7 @@ def miss_reason(decision, entry_at, cfg, symbol=None):
                 return "Stock lost earlier today"
         if "every signal is a stock that lost" in text:
             return "Stock lost earlier today"
-    if symbol and ("normal daily range" in text or "already fallen" in text or "already risen" in text
-                   or "in 5 days" in text or "red signal candle" in text):
+    if symbol and ("already fallen" in text or "already risen" in text):
         for part in text.split(";"):
             for piece in part.split("), "):
                 if piece.strip().startswith("no entry: skipped "):
@@ -420,12 +418,6 @@ def miss_reason(decision, entry_at, cfg, symbol=None):
                 elif piece.strip().startswith("skipped "):
                     piece = piece.strip()[len("skipped "):]
                 if piece.strip().split(" ")[0] == symbol.lower():
-                    if "normal daily range" in piece:
-                        return "Stretched: already moved too far today"
-                    if "in 5 days" in piece:
-                        return "Already ran up too much in 5 days"
-                    if "red signal candle" in piece:
-                        return "Long: red signal candle"
                     if "already fallen" in piece or "already risen" in piece:
                         return "Already moved more than MAX_PRIOR_MOVE_PCT"
     m = re.search(r"outside (?:long )?entry window (\d\d:\d\d)-(\d\d:\d\d)", text)
@@ -459,7 +451,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
     """Your rules vs every signal of the day: which signals you took, which you missed and why, and what the
     missed ones would have made. Returns a dict for the dashboard."""
     quiet = dict(dry_run=True, trading_enabled=True, telegram_bot_token="", telegram_chat_id="", db_path=":memory:")
-    current = dataclasses.replace(base, **quiet, stretch_scores=True)   # your rules, incl. the 'already moved' limits
+    current = dataclasses.replace(base, **quiet)   # your rules, incl. the 'already moved' limit
     # shadow: every signal all day, each traded on its own with the same entry and exit rules
     shadow = dataclasses.replace(base, **quiet, entry_start=time(9, 15), entry_end=time(15, 1), max_open_trades=999,
                                  max_trades_per_day=999, long_max_open=999, long_max_per_day=999,
@@ -468,11 +460,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
                                  long_entry_start=None, long_entry_end=None,
                                  long_second_only_after_win=False, second_only_after_win=False, daily_loss_limit=0,
                                  stop_after_loss=False, long_stop_after_loss=False,   # every signal, even after a loss
-                                 max_prior_move_pct=0, short_max_stretch=0, long_max_stretch=0,  # even stretched ones,
-                                 short_min_nifty_range=0,                              # and shorts on calm days,
-                                 long_max_run_5d=0,                                    # and longs that already ran up,
-                                 long_skip_red_candle=False,                           # and longs on a red candle,
-                                 stretch_scores=True,                                  # with each one's stretch recorded
+                                 max_prior_move_pct=0,                                 # even ones that already moved,
                                  paper_capital=0)                                 # and no capital limit
     clock = [datetime.combine(day, time(9, 15), tzinfo=IST)]
     prices = HistoryPrices(client, day.isoformat(), clock, progress)

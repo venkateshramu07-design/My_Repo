@@ -32,10 +32,6 @@ def rules_of(cfg, books):
              initial=getattr(cfg, "total_initial_trades", 0) or 0,
              loss_limit=getattr(cfg, "daily_loss_limit", 0) or 0,
              no_reentry=bool(getattr(cfg, "no_reentry_after_loss", False)),
-             stretch=dict(main=getattr(cfg, "short_max_stretch", 0) or 0, long=getattr(cfg, "long_max_stretch", 0) or 0),
-             calm=getattr(cfg, "short_min_nifty_range", 0) or 0,
-             run5=getattr(cfg, "long_max_run_5d", 0) or 0,
-             red=bool(getattr(cfg, "long_skip_red_candle", False)),
              sides={})
     for name, b in books.items():
         r["sides"][name] = dict(start=b.start or cfg.entry_start, end=b.end or cfg.entry_end, open=b.max_open,
@@ -72,17 +68,6 @@ def replay(opps, rules):
                 continue    # daily loss limit hit (open trades it would close early are not re-priced here)
             if rules.get("no_reentry") and o["symbol"] in lost_syms:
                 continue
-            most = (rules.get("stretch") or {}).get(o["book"], 0)
-            if most and o.get("stretch") is not None and o["stretch"] > most:
-                continue
-            run = rules.get("run5", 0)
-            if run and o.get("side") == "BUY" and o.get("run5") is not None and o["run5"] >= run:
-                continue    # long in a stock that already ran up in the last 5 days
-            if rules.get("red") and o.get("side") == "BUY" and o.get("signal_candle") is not None and o["signal_candle"] < 0:
-                continue    # long on a red signal candle
-            calm = rules.get("calm", 0)
-            if calm and o.get("side") == "SELL" and o.get("nifty_range") is not None and o["nifty_range"] < calm:
-                continue    # calm market: no shorts that day
             if any(x["symbol"] == o["symbol"] for x in open_):
                 continue
             mine = [x for x in open_ if x["book"] == o["book"]]
@@ -176,43 +161,6 @@ def _variants(rules):
               f"{word[name]} window starts at {_hm(st)} instead of {_hm(s['start'])}",
               {start_key: _hm(st), **keep_long},
               lambda r, n=name, st=st: r["sides"][n].update(start=st))
-    for name in sides:
-        now_s = (rules.get("stretch") or {}).get(name, 0)
-        env = "SHORT_MAX_STRETCH" if name == "main" else "LONG_MAX_STRETCH"
-        for c in (0, 0.5, 0.6, 0.8, 1.0):
-            if c == now_s:
-                continue
-            v(f"{word[name].capitalize()}: no stretch limit" if not c else f"{word[name].capitalize()}: skip stretch above {c:g}x",
-              f"{word[name]}s: take them however far the stock already moved today" if not c else
-              f"{word[name]}s: skip a stock that already moved more than {c:g}x its normal daily range today"
-              + (f" (now {now_s:g}x)" if now_s else " (now no limit)"),
-              {env: f"{c:g}"}, lambda r, n=name, c=c: r.setdefault("stretch", {}).update({n: c}))
-    if sides:
-        now_c = rules.get("calm", 0)
-        for c in (0, 0.8, 0.9, 1.0):
-            if c == now_c:
-                continue
-            v("Shorts on calm days too" if not c else f"No shorts when Nifty's range is under {c:g}%",
-              "short on every day, calm or not" if not c else
-              f"no shorts on days when Nifty's average daily range of the last 10 days is under {c:g}%"
-              + (f" (now {now_c:g}%)" if now_c else " (now shorts every day)"),
-              {"SHORT_MIN_NIFTY_RANGE": f"{c:g}"}, lambda r, c=c: r.update(calm=c))
-    if "long" in sides:
-        now_r = rules.get("run5", 0)
-        for c in (0, 8, 10, 12):
-            if c == now_r:
-                continue
-            v("Longs: no 5-day run limit" if not c else f"Longs: skip stocks up {c:g}%+ in 5 days",
-              "longs: take them however much the stock rose in the last 5 days" if not c else
-              f"longs: skip a stock that already rose {c:g}% or more over the last 5 trading days"
-              + (f" (now {now_r:g}%)" if now_r else " (now no limit)"),
-              {"LONG_MAX_RUN_5D": f"{c:g}"}, lambda r, c=c: r.update(run5=c))
-    if "long" in sides:
-        red = rules.get("red", False)
-        v("Longs: also on a red signal candle" if red else "Longs: skip a red signal candle",
-          "longs: enter whatever the signal candle did" if red else
-          "longs: skip a stock whose 15-minute signal candle closed below its open",
-          {"LONG_SKIP_RED_CANDLE": "false" if red else "true"}, lambda r, f=red: r.update(red=not f))
     flag = rules.get("no_reentry", False)
     v("Allow a second trade in a stock that lost" if flag else "No second trade in a stock that lost today",
       "allow trading a stock again after it lost today" if flag else "skip a stock for the rest of the day once its trade lost",
@@ -276,32 +224,6 @@ def entry_exit_variants(cfg, books):
                               "don't close a trade just because no alert came (it still closes when an alert leaves the stock out)")):
         if t != timeout:
             v(f"timeout={t:g}", title, change, {"SIGNAL_TIMEOUT_MINUTES": f"{t:g}" if t else "off"}, signal_timeout_minutes=t)
-    now_be = getattr(cfg, "breakeven_after_pct", 0) or 0
-    for p in (0, 0.75, 1, 1.5):
-        if p != now_be:
-            v(f"be={p:g}", "No break-even stop" if not p else f"Break-even stop after +{p:g}%",
-              "keep the stop-loss where it is" if not p else
-              f"once a trade is {p:g}% in profit, move its stop-loss to entry (+{getattr(cfg, 'breakeven_lock_pct', 0.05):g}%)"
-              + (f" (now after +{now_be:g}%)" if now_be else " (now off)"),
-              {"BREAKEVEN_AFTER_PCT": f"{p:g}"}, breakeven_after_pct=p)
-    now_tg = getattr(cfg, "profit_target_pct", 0) or 0
-    on_sig = getattr(cfg, "exit_on_signal", True)
-    for tg, sl in ((0.5, 1.0), (0.75, 2.0), (1.0, 3.0)):
-        if (tg, sl) != (now_tg, cfg.stop_loss_pct) or on_sig:
-            v(f"target={tg:g}/{sl:g}", f"Profit target {tg:g}%, stop {sl:g}%",
-              f"close at +{tg:g}% or -{sl:g}% (or the square-off), not when the stock leaves the alert",
-              {"PROFIT_TARGET_PCT": f"{tg:g}", "STOP_LOSS_PCT": f"{sl:g}", "EXIT_ON_SIGNAL": "false"},
-              profit_target_pct=tg, stop_loss_pct=sl, exit_on_signal=False)
-    if now_tg or not on_sig:
-        v("target=0", "Exit on signal (no profit target)", "close when the stock leaves the alert, no profit target",
-          {"PROFIT_TARGET_PCT": "0", "EXIT_ON_SIGNAL": "true"}, profit_target_pct=0, exit_on_signal=True)
-    now_dt = getattr(cfg, "day_profit_target", 0) or 0
-    for amt in (0, 500, 1000, 2000):
-        if amt != now_dt:
-            v(f"daytarget={amt}", "No day profit target" if not amt else f"Day profit target ₹{amt:,}",
-              "keep trading after a good start" if not amt else
-              f"once today is ₹{amt:,} up (booked + open), close everything and stop for the day",
-              {"DAY_PROFIT_TARGET": str(amt)}, day_profit_target=amt)
     now_missed = getattr(cfg, "exit_after_missed", 1)
     for n in (1, 2, 3):
         if n != now_missed:
@@ -451,13 +373,12 @@ def _more_angles(taken, everything=None):
         if t:
             out.append(dict(title=f"Stretch at entry, {word} (every signal)", rows=t,
                             note=(note(t, "stretch") + " Stretch = how far the stock already moved your way today, in "
-                                  "normal daily ranges. If the high rows lose, a stretch limit can skip them.").strip()))
+                                  "normal daily ranges.").strip()))
     t = _bucket_table([o for o in everything or [] if o.get("side") == "BUY"], _run5_band,
                       ["down over 5 days", "up 0–5%", "up 5–10%", "up 10%+"])
     if t:
         out.append(dict(title="Stock's last 5 days, longs (every signal)", rows=t,
-                        note=(note(t, "5-day run") + " Longs in stocks that already ran up 10%+ in 5 days tend to fail. "
-                              "LONG_MAX_RUN_5D skips them.").strip()))
+                        note=(note(t, "5-day run") + " How far the stock rose over the last 5 trading days.").strip()))
     t = _bucket_table([o for o in everything or [] if o.get("side") == "BUY"], _nifty_open_band,
                       ["Nifty falling (-0.2% or more)", "Nifty flat", "Nifty rising (0.2% or more)"])
     if t:
@@ -468,8 +389,7 @@ def _more_angles(taken, everything=None):
                       ["under 0.8%", "0.8% – 1%", "1% – 1.2%", "over 1.2%"])
     if t:
         out.append(dict(title="Nifty's 10-day daily range, shorts (every signal)", rows=t,
-                        note=(note(t, "market range") + " A low range = a calm market where stocks barely move. If "
-                              "the low rows lose, the calm-market gate can switch shorts off on those days.").strip()))
+                        note=(note(t, "market range") + " A low range = a calm market where stocks barely move.").strip()))
     for title, key, order, what in (
             ("Same stock again the same day (your trades)", lambda o: rep.get(id(o)),
              ["first time that day", "again, after it won", "again, after it lost"], "re-entry"),
@@ -695,12 +615,7 @@ def advise(cfg, books, opps, tests=None):
              "STOP_LOSS_PCT": "Stop-loss %", "SIGNAL_TIMEOUT_MINUTES": "Missing-alert timeout",
              "FRESH_SIGNAL_ONLY": "Fresh signals only", "SQUARE_OFF_TIME": "Square-off time",
              "EXIT_AFTER_MISSED_ALERTS": "Exit after missed alerts",
-             "NO_REENTRY_AFTER_LOSS": "Second trade in a stock that lost",
-             "SHORT_MAX_STRETCH": "Short: stretch limit", "LONG_MAX_STRETCH": "Long: stretch limit",
-             "SHORT_MIN_NIFTY_RANGE": "Short: calm-market gate", "LONG_MAX_RUN_5D": "Long: 5-day run limit",
-             "BREAKEVEN_AFTER_PCT": "Break-even stop", "LONG_SKIP_RED_CANDLE": "Long: red signal candle",
-             "PROFIT_TARGET_PCT": "Profit target", "EXIT_ON_SIGNAL": "Exit on signal",
-             "DAY_PROFIT_TARGET": "Day profit target"}
+             "NO_REENTRY_AFTER_LOSS": "Second trade in a stock that lost"}
     suggested = {names.get(k, k) for g in good for k in g["settings"]}
     for group, deltas in keep.items():
         if names.get(group, group) not in suggested and deltas and max(deltas) < need:

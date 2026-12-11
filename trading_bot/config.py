@@ -89,30 +89,6 @@ class Config:
     # a trade closes once its stock has been missing from this many alerts in a row (1 = the first alert without it)
     exit_after_missed: int = 1
     no_reentry_after_loss: bool = False   # no second trade today in a stock whose trade today lost (either side)
-    # stretch = how far the stock already moved our way today (from yesterday's close), in units of its normal daily
-    # range (average high-low of the last 14 days). Skip a signal above this; 0 = off
-    short_max_stretch: float = 0.0
-    long_max_stretch: float = 0.0
-    # calm-market gate for shorts: no new short while Nifty's average daily range (high-low, last 10 days, in %) is
-    # below this. Calm markets barely move, so shorts don't earn their charges. 0 = off
-    short_min_nifty_range: float = 0.0
-    # no long in a stock that already rose this much (%) over the last 5 trading days (up to yesterday's close). 0 = off
-    long_max_run_5d: float = 0.0
-    # no long when the 15-minute candle that triggered the alert closed below its open (a red signal candle)
-    long_skip_red_candle: bool = False
-    # break-even stop: once a trade is this % in profit, its stop-loss moves to entry + BREAKEVEN_LOCK_PCT. 0 = off
-    breakeven_after_pct: float = 0.0
-    breakeven_lock_pct: float = 0.05
-    # profit target: close a trade as soon as it is this % in profit. 0 = off. A stock that hit its target is not
-    # traded again that day
-    profit_target_pct: float = 0.0
-    # close a trade when its stock drops out of the alert. false = hold until the profit target, the stop-loss or
-    # the square-off (target mode)
-    exit_on_signal: bool = True
-    # day profit target (₹): once today's P&L (booked + open, after charges) reaches this, close every open trade and
-    # take no new trades today, so a good morning can't turn into a losing day. 0 = off
-    day_profit_target: float = 0.0
-    stretch_scores: bool = True   # work out each entry's stretch even when not filtering (shown, and tested by the Simulator)
     total_max_open: int = 0       # long + short open at the same time; 0 = only the per-side limits
     total_max_per_day: int = 0    # long + short trades a day; 0 = only the per-side limits
     # "keep going until a loss" for long + short together: the first TOTAL_INITIAL_TRADES of the day freely, then
@@ -160,16 +136,6 @@ class Config:
         cfg.alert_interval_minutes = float(os.getenv("ALERT_INTERVAL_MINUTES", "15"))
         cfg.exit_after_missed = int(os.getenv("EXIT_AFTER_MISSED_ALERTS", "1") or 1)
         cfg.no_reentry_after_loss = _bool("NO_REENTRY_AFTER_LOSS", False)
-        cfg.short_max_stretch = float(os.getenv("SHORT_MAX_STRETCH", "0") or 0)
-        cfg.long_max_stretch = float(os.getenv("LONG_MAX_STRETCH", "0") or 0)
-        cfg.short_min_nifty_range = float(os.getenv("SHORT_MIN_NIFTY_RANGE", "0") or 0)
-        cfg.long_max_run_5d = float(os.getenv("LONG_MAX_RUN_5D", "0") or 0)
-        cfg.long_skip_red_candle = _bool("LONG_SKIP_RED_CANDLE", False)
-        cfg.breakeven_after_pct = float(os.getenv("BREAKEVEN_AFTER_PCT", "0") or 0)
-        cfg.breakeven_lock_pct = float(os.getenv("BREAKEVEN_LOCK_PCT", "0.05") or 0)
-        cfg.profit_target_pct = float(os.getenv("PROFIT_TARGET_PCT", "0") or 0)
-        cfg.exit_on_signal = _bool("EXIT_ON_SIGNAL", True)
-        cfg.day_profit_target = float(os.getenv("DAY_PROFIT_TARGET", "0") or 0)
         cfg.second_only_after_win = _bool("SECOND_ONLY_AFTER_WIN", False)
         cfg.stop_after_loss = _bool("STOP_AFTER_LOSS", False)
         cfg.initial_trades = int(os.getenv("INITIAL_TRADES", "2"))
@@ -234,22 +200,6 @@ class Config:
             raise ValueError("CONFIRM_ALERTS must be at least 1")
         if self.total_initial_trades < 0:
             raise ValueError("TOTAL_INITIAL_TRADES can't be negative (0 = no one-at-a-time step)")
-        if self.short_max_stretch < 0 or self.long_max_stretch < 0:
-            raise ValueError("SHORT_MAX_STRETCH and LONG_MAX_STRETCH can't be negative (0 = off)")
-        if self.short_min_nifty_range < 0:
-            raise ValueError("SHORT_MIN_NIFTY_RANGE can't be negative (0 = off)")
-        if self.long_max_run_5d < 0:
-            raise ValueError("LONG_MAX_RUN_5D can't be negative (0 = off)")
-        if self.breakeven_after_pct < 0 or self.breakeven_lock_pct < 0:
-            raise ValueError("BREAKEVEN_AFTER_PCT and BREAKEVEN_LOCK_PCT can't be negative (0 = off)")
-        if self.breakeven_after_pct and self.breakeven_lock_pct >= self.breakeven_after_pct:
-            raise ValueError("BREAKEVEN_LOCK_PCT must be below BREAKEVEN_AFTER_PCT")
-        if self.day_profit_target < 0:
-            raise ValueError("DAY_PROFIT_TARGET can't be negative (0 = off)")
-        if self.profit_target_pct < 0:
-            raise ValueError("PROFIT_TARGET_PCT can't be negative (0 = off)")
-        if not self.exit_on_signal and not (self.profit_target_pct or self.stop_loss_pct):
-            raise ValueError("EXIT_ON_SIGNAL=false needs a PROFIT_TARGET_PCT or a STOP_LOSS_PCT")
         if self.exit_after_missed < 1:
             raise ValueError("EXIT_AFTER_MISSED_ALERTS must be at least 1")
         if self.alert_interval_minutes < 1:

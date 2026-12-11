@@ -705,33 +705,7 @@
       (r.total_max_open || r.total_max_per_day || r.total_stop_after_loss ? `<dt>Long + short together</dt><dd>${[r.total_max_open ? `max ${r.total_max_open} open at a time` : "", r.total_max_per_day ? `max ${r.total_max_per_day} trades a day` : "", r.total_stop_after_loss ? (r.total_initial ? `first ${r.total_initial} trades freely, then one at a time, each only after the open one closes in profit; ` : "") + ((r.total_losses_allowed || 1) > 1 ? `no more trades once ${r.total_losses_allowed} trades have closed at a loss` : "no more trades once any trade closes at a loss") : ""].filter(Boolean).join(" · ")}</dd>` : "") +
       `<dt>Exit</dt><dd>${(r.exit_after_missed || 1) > 1 ? `When the stock is missing from ${r.exit_after_missed} alerts in a row` : "When Chartink stops sending the stock"} · ${r.timeout_min ? r.timeout_min + "-min signal timeout" : "no signal timeout"} · ${r.stop_loss_pct}% stop-loss · all closed at ${esc(r.square_off)}</dd>
       <dt>Daily loss limit</dt><dd>${D.loss_limit && D.loss_limit.limit ? `Stop for the day at −${inr(D.loss_limit.limit)} (booked + open, after charges): close everything, no new trades` : "Off"}</dd>
-      <dt>Stretch filter</dt><dd>${r.short_max_stretch || r.long_max_stretch
-          ? `Short: ${r.short_max_stretch ? `skip if already moved more than <b>${r.short_max_stretch}×</b> its normal daily range today` : "off"} · Long: ${r.long_max_stretch ? `skip above <b>${r.long_max_stretch}×</b>` : "off"}`
-          : "Off (stretch is shown for each trade, not used)"}${r.max_prior_move_pct ? ` · skip a stock already ${r.max_prior_move_pct}%+ your way today` : ""}
-        <div class="muted" style="font-size:11.5px;margin-top:2px">Stretch = how far the stock already moved your way today (from yesterday's close) ÷ its normal daily range (average high–low of the last 14 days). 1× = it already moved a full normal day.</div></dd>
-      <dt>Long: 5-day run limit</dt><dd>${r.long_max_run_5d
-          ? `No long in a stock that already rose <b>${r.long_max_run_5d}%</b> or more over the last 5 trading days`
-          : "Off"}
-        <div class="muted" style="font-size:11.5px;margin-top:2px">A stock that already ran up hard this week has little left; those longs lost in every month tested.</div></dd>
-      <dt>Long: red signal candle</dt><dd>${r.long_skip_red_candle
-          ? "No long when the 15-minute candle that triggered the alert closed below its open"
-          : "Off"}</dd>
-      <dt>Break-even stop</dt><dd>${r.breakeven_after_pct
-          ? `Once a trade is <b>${r.breakeven_after_pct}%</b> in profit, its stop-loss moves to entry +${r.breakeven_lock_pct}% (a winner can't turn into a real loss)`
-          : "Off (the stop-loss stays where it was placed)"}</dd>
-      <dt>Profit target</dt><dd>${r.profit_target_pct
-          ? `Close a trade as soon as it is <b>${r.profit_target_pct}%</b> in profit; a stock that hit its target is not traded again that day`
-          : "Off"}</dd>
-      <dt>Exit on signal</dt><dd>${r.exit_on_signal === false
-          ? "Off: a trade is held until its profit target, its stop-loss or the square-off, even if the stock leaves the alert"
-          : "On: a trade closes when its stock leaves the alert"}</dd>
-      <dt>Day profit target</dt><dd>${r.day_profit_target
-          ? `Once today is <b>₹${Number(r.day_profit_target).toLocaleString("en-IN")}</b> up (booked + open, after charges), close every trade and stop for the day`
-          : "Off"}</dd>
-      <dt>Calm-market gate</dt><dd>${r.short_min_nifty_range
-          ? `No new shorts on a day when Nifty's average daily range of the last 10 days is under <b>${r.short_min_nifty_range}%</b>`
-          : "Off (shorts every day)"}
-        <div class="muted" style="font-size:11.5px;margin-top:2px">In a calm market stocks barely move, so a short rarely earns more than its charges. Nifty's 10-day range moves closely with India VIX (about 1% ≈ VIX 13). Longs are not affected.</div></dd>
+      ${r.max_prior_move_pct ? `<dt>Already moved</dt><dd>Skip a stock already ${r.max_prior_move_pct}%+ your way today</dd>` : ""}
       <dt>Chartink alerts</dt><dd>every ${r.alert_interval || 15} minutes${r.decision_start ? ` · only alerts from ${esc(r.decision_start)} count for fresh / in-a-row checks` : ""}</dd>
       ${r.code_version ? `<dt>Bot version</dt><dd class="mono">${esc(r.code_version)}</dd>` : ""}
       <dt>Size</dt><dd>${inr(D.margin_per_trade)} margin per trade × ${D.margin_from_groww ? "each stock's own Groww intraday leverage" : D.leverage}</dd>`;

@@ -98,15 +98,15 @@ def main():
         if not d:
             raise RuntimeError("no daily candles returned")
         return f"{SYMBOL}: yesterday's close ₹{d['prev_close']:,.2f}, normal daily range {d['range']:.2f}%"
-    check("11. Daily candles (stretch filter)", "Stretch can't be worked out: SHORT_MAX_STRETCH would let every signal through.", daily)
+    check("11. Daily candles (stretch, recorded per trade)", "Each trade's stretch won't be recorded (trading is not affected).", daily)
 
     def nifty_range():
         d = broker.daily_stats("NIFTY", now_ist().date(), 10)
         if not d:
             raise RuntimeError("no Nifty daily candles returned")
-        return f"Nifty: average daily range of the last 10 days {d['range']:.2f}% (gate is on below SHORT_MIN_NIFTY_RANGE)"
-    check("12. Nifty daily candles (calm-market gate)",
-          "The calm-market gate can't be worked out: SHORT_MIN_NIFTY_RANGE would let shorts through every day.", nifty_range)
+        return f"Nifty: average daily range of the last 10 days {d['range']:.2f}%"
+    check("12. Nifty daily candles (recorded per trade)",
+          "Nifty's range won't be recorded with each trade (trading is not affected).", nifty_range)
 
     ok = sum(results)
     print(f"\n{ok} of {len(results)} checks passed.")
