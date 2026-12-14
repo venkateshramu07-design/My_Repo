@@ -703,7 +703,7 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
         by_day, rejects_by_day = {}, {}
         cfg, candle = engine.cfg, None
         if uploads:
-            texts = {b: t for b, t in uploads.items() if t and b in engine.books}
+            texts = {b: t for b, t in uploads.items() if t and b in ("main", "long")}
             sizes = {export_candle_minutes(t) for t in texts.values()}
             if len(sizes) > 1:
                 _job.clear()
@@ -727,6 +727,13 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
                     if a:
                         by_day[day] = a
                         rejects_by_day[day] = real_rejects(store, d)
+        # the long side can be tested here even while it is off for live trading (LONG_ENABLED=false): the
+        # simulator's own config turns it on, the bot's real config is never changed
+        books = engine.books
+        long_test = "long" not in engine.books and any(a[1] == "long" for v in by_day.values() for a in v)
+        if long_test:
+            cfg = dataclasses.replace(cfg, long_enabled=True)
+            books = Engine(cfg, SimBroker(cfg), Store(":memory:"), quiet=True).books
         if not by_day:
             _job.clear()
             where = "in the uploaded files" if uploads else "logged by the bot"
@@ -746,7 +753,7 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
             _stop.clear()
             import advisor
             try:
-                tests = advisor.entry_exit_variants(cfg, engine.books) if len(by_day) >= 5 else None
+                tests = advisor.entry_exit_variants(cfg, books) if len(by_day) >= 5 else None
             except Exception:
                 tests = None
             res = simulate_range(cfg, by_day, g.client(), progress=lambda msg: _job.update(progress=msg), tests=tests,
@@ -758,10 +765,13 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
             res["candle_minutes"] = candle or engine.cfg.alert_interval_minutes
             try:
                 import advisor
-                res["advice"] = advisor.advise(cfg, engine.books, res["opportunities"], res.get("tests"))
+                res["advice"] = advisor.advise(cfg, books, res["opportunities"], res.get("tests"))
             except Exception as e:   # suggestions are extra: never lose the run over them
                 res["advice"] = dict(ready=False, why=f"Suggestions failed: {type(e).__name__}: {str(e)[:200]}")
             res["code_version"] = code_version()
+            if long_test:
+                res["long_test"] = True
+                res["source"] += " · long side tested in the simulator only (it stays off for live trading)"
             _job.update(state="done", result=res, finished=now_ist().strftime("%H:%M:%S"))
         except Stopped:
             _job.update(state="error", error="Simulation stopped.")

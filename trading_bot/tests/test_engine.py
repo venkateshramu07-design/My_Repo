@@ -2638,3 +2638,41 @@ def test_simulator_reason_for_profit_target():
     cfg = make_cfg()
     assert sd.miss_reason("no entry: day profit target reached (booked ₹6,962, target ₹5,000): no new trades today",
                           "2026-11-27T11:50:00+05:30", cfg, "APOLLO") == "Day profit target reached"
+
+
+def test_simulator_tests_long_side_while_long_is_off_live(bot):
+    """LONG_ENABLED=false live: an uploaded long export is still replayed (long book on in the simulator only), and
+    the bot's own config and books stay without the long side."""
+    import time as _t
+    import simulate_day
+    from datetime import datetime as _dt
+
+    class Client:
+        EXCHANGE_NSE, SEGMENT_CASH = "NSE", "CASH"
+        def get_historical_candle_data(self, trading_symbol, start_time, end_time, **k):
+            d = _dt.strptime(end_time[:10], "%Y-%m-%d")
+            start = int(_dt(d.year, d.month, d.day, 9, 15, tzinfo=IST).timestamp())
+            return {"candles": [[start + 60 * i, 1000 * (1 + 0.0001 * min(i, 135)), 0, 0, 1000, 1] for i in range(375)]}
+
+    class Data:
+        def ltp(self, s): return None
+        def client(self): return Client()
+    assert "long" not in bot.app.engine.books and not bot.app.engine.cfg.long_enabled
+    bot.broker.data = Data()
+    simulate_day._candles.clear()
+    csv_txt = '"Date","Symbol","Marketcapname","Sector"\n' + "".join(
+        f'"26-11-2026 {t}","LLL","Largecap","X"\n' for t in ("11:00 am", "11:15 am", "11:30 am", "11:45 am", "12:00 pm"))
+    r = bot.client.post(f"/api/simulate/{SECRET}", json={"from": "2026-11-20", "to": "2026-11-30", "long_csv": csv_txt}).get_json()
+    for _ in range(600):
+        if r["state"] != "running":
+            break
+        _t.sleep(0.05)
+        r = bot.client.get(f"/api/simulate/{SECRET}").get_json()
+    assert r["state"] == "done", r
+    res = r["result"]
+    assert res["long_test"] and "stays off for live trading" in res["source"]
+    longs = [o for o in res["opportunities"] if o["book"] == "long"]
+    assert longs and longs[0]["side"] == "BUY" and any(o["taken"] for o in longs), (longs[0]["reason"], [d["result"] for d in res["decisions"]])
+    assert "long" not in bot.app.engine.books and not bot.app.engine.cfg.long_enabled     # live: still off
+    bot.client.post(f"/webhook-long/{SECRET}", json={"stocks": "LLL", "trigger_prices": "1000"})
+    assert bot.store.active_trades() == [] and bot.broker.orders == []                    # no live long trade
