@@ -9,6 +9,7 @@ import watchdog  # noqa: E402
 def setup(tmp_path, monkeypatch, health, trades=()):
     monkeypatch.setattr(watchdog, "STATE", tmp_path / "state.json")
     monkeypatch.setattr(watchdog, "check", lambda url=None: health[0])
+    monkeypatch.setattr(watchdog, "server_problems", lambda: [])
     db = tmp_path / "t.db"
     con = sqlite3.connect(db)
     con.execute("CREATE TABLE trades (symbol, side, qty, entry_price, status)")
@@ -73,3 +74,26 @@ def test_heartbeat_endpoint(monkeypatch):
     import time
     b.app.engine.last_loop = time.monotonic() - 10
     assert 9 <= b.client.get("/heartbeat").get_json()["loop_age"] <= 12
+
+
+def test_server_health_warns_every_6_hours(tmp_path, monkeypatch):
+    env, sent, sender = setup(tmp_path, monkeypatch, [None])
+    probs = ["disk 91% full (0.8 GB free): the bot may fail to save trades"]
+    monkeypatch.setattr(watchdog, "server_problems", lambda: probs)
+    watchdog.run(0, env=env, sender=sender)
+    assert len(sent) == 1 and "disk 91% full" in sent[0]
+    watchdog.run(3600, env=env, sender=sender)
+    assert len(sent) == 1
+    watchdog.run(6 * 3600, env=env, sender=sender)
+    assert len(sent) == 2
+
+
+def test_server_problems_reads_disk_and_memory(tmp_path, monkeypatch):
+    mem = tmp_path / "meminfo"
+    mem.write_text("MemTotal:  1000000 kB\nMemFree: 10 kB\nMemAvailable:  50000 kB\n")
+    monkeypatch.setattr(watchdog, "DISK_WARN_PCT", 0)
+    out = watchdog.server_problems(str(tmp_path), str(mem))
+    assert any(o.startswith("disk") for o in out) and "memory almost full (only 5% free)" in out
+    mem.write_text("MemTotal:  1000000 kB\nMemAvailable:  500000 kB\n")
+    monkeypatch.setattr(watchdog, "DISK_WARN_PCT", 101)
+    assert watchdog.server_problems(str(tmp_path), str(mem)) == []

@@ -165,3 +165,13 @@ With `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` set, the bot messages every entry
 day's P&L so far, after charges), sends a day summary at 15:20 on weekdays (open and closed trades, wins/losses,
 day P&L), and answers `/status` (or `status`, `/pnl`) in your chat with the same report at any time. Only your own
 chat gets answers. `STATUS_TIMES=10:05,11:05,12:05` also sends that report at those times on weekdays.
+
+## Monitoring messages (Telegram, weekdays)
+
+- **Morning check** 10 minutes before `ENTRY_START` (or `READY_TIME`): LIVE/PAPER, panic button, Groww login and free
+  margin vs `MARGIN_PER_TRADE × TOTAL_MAX_OPEN`. "✅ Ready to trade" or "WARNING: not ready" with the reasons.
+- **Unknown positions** (live, every 2 min, 09:15–15:30): an open intraday Groww position that isn't a bot trade.
+- **Loss warning** once a day when the day's P&L reaches 70% of `DAILY_LOSS_LIMIT`.
+- **No Chartink alert** by 30 minutes into the entry window.
+- **Weekly summary** Fridays at 15:25.
+- **Server health** (from `watchdog.py`): disk 85% full or memory nearly used up, at most every 6 hours.

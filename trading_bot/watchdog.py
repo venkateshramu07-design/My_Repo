@@ -10,10 +10,12 @@ Each run checks the bot's /heartbeat on this server:
     STUCK_SECONDS    -> the bot is STUCK
 After FAILS_BEFORE_ALERT bad checks in a row (so a normal restart never alerts) it sends a Telegram message that
 lists the open trades straight from the database, repeats it every REPEAT_MINUTES while the problem lasts, and
-sends "back" once it is fine again. Only the Python standard library: it works even if the bot's packages broke.
+sends "back" once it is fine again. It also warns (at most every 6 hours) when the server's disk is 85% full or
+its memory is nearly used up. Only the Python standard library: it works even if the bot's packages broke.
 """
 import json
 import os
+import shutil
 import sqlite3
 import time
 import urllib.parse
@@ -92,6 +94,44 @@ def send(env, text):
         return False
 
 
+DISK_WARN_PCT = 85
+MEMORY_WARN_PCT = 10        # warn when less than this % of memory is available
+SERVER_REPEAT_HOURS = 6
+
+
+def server_problems(root="/", meminfo="/proc/meminfo"):
+    """Disk nearly full or memory nearly used up on this server: a list of messages."""
+    out = []
+    try:
+        du = shutil.disk_usage(root)
+        used = du.used * 100 / du.total
+        if used >= DISK_WARN_PCT:
+            out.append(f"disk {used:.0f}% full ({du.free / 2**30:.1f} GB free): the bot may fail to save trades")
+    except OSError:
+        pass
+    try:
+        info = {}
+        for line in Path(meminfo).read_text().splitlines():
+            k, v = line.split(":", 1)
+            info[k] = int(v.split()[0])
+        avail = info["MemAvailable"] * 100 / info["MemTotal"]
+        if avail < MEMORY_WARN_PCT:
+            out.append(f"memory almost full (only {avail:.0f}% free)")
+    except (OSError, KeyError, ValueError, ZeroDivisionError):
+        pass
+    return out
+
+
+def check_server(state, env, now, sender, problems=None):
+    problems = server_problems() if problems is None else problems
+    last = state.get("server_alerted_at")
+    if problems and (last is None or now - last >= SERVER_REPEAT_HOURS * 3600):
+        if sender(env, "WARNING: server health: " + "; ".join(problems) + "."):
+            state["server_alerted_at"] = now
+    elif not problems:
+        state["server_alerted_at"] = None
+
+
 def load_state():
     try:
         return json.loads(STATE.read_text())
@@ -108,11 +148,13 @@ def run(now=None, url=URL, env=None, sender=send):
     now = now if now is not None else time.time()
     env = env if env is not None else read_env()
     state = load_state()
+    check_server(state, env, now, sender)
     problem = check(url)
     if problem is None:
         if state.get("alerted_at"):
             sender(env, "✅ Tradebot is back and working.\n" + describe_trades(env))
-        save_state({"fails": 0, "alerted_at": None})
+        state.update(fails=0, alerted_at=None)
+        save_state(state)
         return "ok"
     state["fails"] = state.get("fails", 0) + 1
     due = state["fails"] >= FAILS_BEFORE_ALERT and (

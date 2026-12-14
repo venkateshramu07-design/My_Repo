@@ -154,6 +154,7 @@ class Config:
         cfg.long_entry_end = _time("LONG_ENTRY_END", "00:00") if os.getenv("LONG_ENTRY_END", "").strip() else None
         cfg.status_times = tuple(time(int(h), int(m)) for h, m in
                                  (x.strip().split(":") for x in os.getenv("STATUS_TIMES", "").split(",") if x.strip()))
+        cfg.ready_time = _time("READY_TIME", "00:00") if os.getenv("READY_TIME", "").strip() else None
         cfg.decision_start = _time("DECISION_START", "00:00") if os.getenv("DECISION_START", "").strip() else None
         if cfg.signal_timeout_minutes is None:   # not set: one alert interval + 1 minute
             cfg.signal_timeout_minutes = cfg.alert_interval_minutes + 1

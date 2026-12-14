@@ -899,6 +899,171 @@ class Engine:
 
     SUMMARY_DELAY_MINUTES = 5
 
+    # ---------- monitoring: morning check, unknown positions, loss warning, no alerts, weekly summary ----------
+    def _once(self, key, now):
+        """True the first time today for this key (stored, so a restart doesn't repeat a message)."""
+        day = now.date().isoformat()
+        if self.store.get_setting(key) == day:
+            return False
+        self.store.set_setting(key, day)
+        return True
+
+    @staticmethod
+    def _due(now, at, late_minutes=30):
+        due = datetime.combine(now.date(), at)
+        clock = now.replace(tzinfo=None)
+        return now.weekday() < 5 and due <= clock < due + timedelta(minutes=late_minutes)
+
+    def ready_time(self):
+        at = getattr(self.cfg, "ready_time", None)
+        if at:
+            return at
+        return (datetime.combine(datetime(2000, 1, 3), self.cfg.entry_start) - timedelta(minutes=10)).time()
+
+    def readiness_text(self, now=None):
+        """The morning check: (all good?, message)."""
+        now = now or self.now()
+        problems, good = [], []
+        good.append("PAPER (no real orders)" if self.cfg.dry_run else "LIVE")
+        if not self.cfg.trading_enabled:
+            problems.append("trading is disabled (TRADING_ENABLED=false)")
+        if self.halted():
+            problems.append("the panic button is ON: press ▶ RESUME on the dashboard")
+        else:
+            good.append("panic OFF")
+        if not self.cfg.dry_run:
+            try:
+                free = self.broker.available_margin()
+            except Exception as e:
+                free = None
+                problems.append(f"Groww login/margin check failed ({str(e)[:80]})")
+            slots = getattr(self.cfg, "total_max_open", 0) or 1
+            need = self.cfg.margin_per_trade * slots
+            if free is not None:
+                if free < need:
+                    problems.append(f"only ₹{free:,.0f} free margin in Groww (need ₹{need:,.0f} for {slots} "
+                                    f"trade(s) of ₹{self.cfg.margin_per_trade:,.0f})")
+                else:
+                    good.append(f"Groww OK, ₹{free:,.0f} free margin (need ₹{need:,.0f})")
+        good.append(f"window {self.cfg.entry_start:%H:%M}–{self.cfg.entry_end:%H:%M}")
+        if self.cfg.daily_loss_limit:
+            good.append(f"loss limit ₹{self.cfg.daily_loss_limit:,.0f}")
+        if problems:
+            return False, "WARNING: not ready to trade today:\n• " + "\n• ".join(problems) + "\n(" + " · ".join(good) + ")"
+        return True, "✅ Ready to trade: " + " · ".join(good)
+
+    def check_readiness(self):
+        now = self.now()
+        if not self._due(now, self.ready_time()) or not self._once("ready_sent", now):
+            return False
+        self.notify(self.readiness_text(now)[1])
+        return True
+
+    LOSS_WARN_SHARE = 0.7
+
+    def check_loss_warning(self, pnl, now):
+        limit = self.cfg.daily_loss_limit
+        if not limit or pnl > -self.LOSS_WARN_SHARE * limit or not self._once("loss_warned", now):
+            return False
+        self.notify(f"WARNING: day P&L ₹{pnl:,.0f} is {-pnl / limit:.0%} of the ₹{limit:,.0f} daily loss limit. "
+                    f"At −₹{limit:,.0f} the bot closes everything and stops for today.")
+        return True
+
+    NO_ALERT_MINUTES = 30
+
+    def check_no_alerts(self):
+        """No Chartink alert at all by 30 minutes into the entry window: the Chartink alert may be off or expired."""
+        now = self.now()
+        at = (datetime.combine(now.date(), self.cfg.entry_start) + timedelta(minutes=self.NO_ALERT_MINUTES)).time()
+        if not self.cfg.trading_enabled or not self._due(now, at, late_minutes=60):
+            return False
+        if self.store.alerts_on(now.date().isoformat()) or not self._once("no_alert_warned", now):
+            return False
+        self.notify(f"WARNING: no Chartink alert received today by {at:%H:%M}. It can be a quiet market, but check "
+                    f"that the Chartink alert is ON (not expired) and its webhook link is right.")
+        return True
+
+    POSITION_CHECK_EVERY = 120
+
+    def check_unknown_positions(self):
+        """Live: an open intraday position in Groww that isn't one of the bot's open trades (no signal exit, no 15:15
+        close, no loss limit for it). Seen twice in a row before alerting, so a just-closed trade doesn't count."""
+        if self.cfg.dry_run or not hasattr(self.broker, "positions_today"):
+            return []
+        now = self.now()
+        if now.weekday() >= 5 or not (datetime(2000, 1, 1, 9, 15).time() <= now.time().replace(tzinfo=None)
+                                      <= datetime(2000, 1, 1, 15, 30).time()):
+            return []
+        if time.monotonic() - getattr(self, "_last_unknown_check", float("-inf")) < self.POSITION_CHECK_EVERY:
+            return []
+        self._last_unknown_check = time.monotonic()
+        from broker import INTRADAY
+        try:
+            positions = self.broker.positions_today()
+        except Exception as e:
+            self.log.warning("Could not read Groww positions: %s", e)
+            return []
+        mine = {t["symbol"] for t in self.store.active_trades()}
+        seen = {}
+        for p in positions:
+            sym = p.get("trading_symbol") or ""
+            q = int(p.get("quantity") or 0)
+            if q and sym and sym not in mine and str(p.get("product", "MIS")).upper() in INTRADAY:
+                seen[sym] = q
+        before, self._unknown_seen = getattr(self, "_unknown_seen", {}), seen
+        alerted = []
+        for sym, q in seen.items():
+            if sym in before and self._once(f"unknown_pos_{sym}", now):
+                self.notify(f"WARNING: Groww has an open intraday position the bot isn't managing: {sym} "
+                            f"{'SHORT' if q < 0 else 'LONG'} x{abs(q)}. No signal exit or 15:15 close for it: "
+                            f"close it in the Groww app if it isn't yours.")
+                alerted.append(sym)
+        return alerted
+
+    WEEKLY_DAY, WEEKLY_TIME = 4, "15:25"   # Friday
+
+    def weekly_text(self, now=None):
+        from dashboard import charges
+        now = now or self.now()
+        monday = now.date() - timedelta(days=now.weekday())
+        days, lines = [], []
+        wins = count = 0
+        for i in range(5):
+            d = (monday + timedelta(days=i)).isoformat()
+            net = 0.0
+            n = 0
+            for t in self.store.trades_on(d):
+                if t["status"] != "CLOSED" or not (t.get("exit_price") and t.get("entry_price")):
+                    continue
+                sign = -1 if t["side"] == "SELL" else 1
+                v = sign * (t["exit_price"] - t["entry_price"]) * t["qty"] - charges(t["side"], t["entry_price"], t["exit_price"], t["qty"])
+                net += v
+                n += 1
+                wins += v > 0
+            count += n
+            if n:
+                days.append((d, net, n))
+                lines.append(f"• {datetime.fromisoformat(d):%a %d %b}: ₹{net:,.0f} ({n} trades)")
+        total = sum(x[1] for x in days)
+        head = f"📅 Week of {monday:%d %b}" + (" [PAPER]" if self.cfg.dry_run else "")
+        if not count:
+            return head + "\nNo trades this week."
+        best, worst = max(days, key=lambda x: x[1]), min(days, key=lambda x: x[1])
+        return "\n".join([head, ""] + lines + [
+            "", f"Week P&L: ₹{total:,.0f} after charges",
+            f"Trades: {count}, won {wins} ({wins * 100 // count}%)",
+            f"Best day: {datetime.fromisoformat(best[0]):%a} ₹{best[1]:,.0f} · Worst day: "
+            f"{datetime.fromisoformat(worst[0]):%a} ₹{worst[1]:,.0f}"])
+
+    def check_weekly_summary(self):
+        now = self.now()
+        at = datetime.strptime(self.WEEKLY_TIME, "%H:%M").time()
+        if now.weekday() != self.WEEKLY_DAY or not self._due(now, at, late_minutes=8 * 60) or \
+                not self._once("weekly_sent", now):
+            return False
+        self.notify(self.weekly_text(now))
+        return True
+
     STATUS_LATE_MINUTES = 30
 
     def check_status_times(self):
@@ -980,6 +1145,7 @@ class Engine:
             return False
         pnl = self.day_pnl(now)
         if pnl > -limit:
+            self.check_loss_warning(pnl, now)
             return False
         self._loss_hit = (now.date().isoformat(), pnl)
         open_trades = self.store.active_trades()
@@ -1000,10 +1166,12 @@ class Engine:
                     self.log.exception("Check of %s failed", active["symbol"])
             if self.store.active_trades():
                 self.check_loss_limit()
-            try:
-                self.check_status_times()
-            except Exception:
-                self.log.exception("Status update failed")
+            for check in (self.check_status_times, self.check_readiness, self.check_no_alerts,
+                          self.check_unknown_positions, self.check_weekly_summary):
+                try:
+                    check()
+                except Exception:
+                    self.log.exception("%s failed", check.__name__)
             try:
                 self.check_daily_summary()
             except Exception:

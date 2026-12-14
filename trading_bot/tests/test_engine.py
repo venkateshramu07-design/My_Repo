@@ -1361,6 +1361,7 @@ def test_groww_not_answering_shows_on_dashboard_and_warns(monkeypatch):
     monkeypatch.setattr(g, "_login", lambda: (setattr(g, "_client", Dead()), setattr(g, "_login_at", broker_mod.now_ist())))
     b = Bot(monkeypatch)
     b.broker.data = g
+    monkeypatch.setattr(b.app.engine, "check_readiness", lambda: False)   # its morning message is tested elsewhere
     import dashboard
     monkeypatch.setitem(dashboard._probe, "at", -1e9)            # no Groww check made recently
     sent = []
@@ -2472,3 +2473,91 @@ def test_status_times_setting(monkeypatch):
     assert Config.from_env().status_times == (t("10:05"), t("11:05"), t("12:05"))
     monkeypatch.setenv("STATUS_TIMES", "")
     assert Config.from_env().status_times == ()
+
+
+def test_morning_ready_check(monkeypatch):
+    b, sent = _telegram_bot(monkeypatch)      # entry window 11:00: the check is at 10:50
+    e = b.app.engine
+    b.at("10:49")
+    assert e.check_readiness() is False
+    b.at("10:50")
+    assert e.check_readiness() is True and sent[-1].startswith("✅ Ready to trade: PAPER")
+    b.at("10:51")
+    assert e.check_readiness() is False                       # once a day
+    e.store.set_setting("halted_at", "2026-11-30T09:00:00")
+    b.at("10:50", day=30)
+    assert e.check_readiness() is True
+    assert sent[-1].startswith("WARNING: not ready") and "panic button is ON" in sent[-1]
+
+
+def test_ready_check_live_margin(monkeypatch):
+    b, sent = _telegram_bot(monkeypatch)
+    e = b.app.engine
+    e.cfg.dry_run, e.cfg.total_max_open, e.cfg.margin_per_trade = False, 2, 40000
+    e.broker.available_margin = lambda: 50000.0
+    ok, msg = e.readiness_text()
+    assert not ok and "only ₹50,000 free margin in Groww (need ₹80,000 for 2 trade(s) of ₹40,000)" in msg
+    e.broker.available_margin = lambda: 90000.0
+    ok, msg = e.readiness_text()
+    assert ok and "LIVE" in msg and "₹90,000 free margin (need ₹80,000)" in msg
+    e.broker.available_margin = lambda: (_ for _ in ()).throw(RuntimeError("Authentication failed"))
+    ok, msg = e.readiness_text()
+    assert not ok and "Groww login/margin check failed (Authentication failed)" in msg
+
+
+def test_loss_warning_at_70pct_once(monkeypatch):
+    b, sent = _telegram_bot(monkeypatch)
+    e = b.app.engine
+    e.cfg.daily_loss_limit = 3000
+    now = e.now()
+    assert e.check_loss_warning(-2000, now) is False
+    assert e.check_loss_warning(-2150, now) is True and sent[-1].startswith("WARNING: day P&L ₹-2,150 is 72%")
+    assert e.check_loss_warning(-2500, now) is False
+
+
+def test_no_chartink_alert_warning(monkeypatch):
+    b, sent = _telegram_bot(monkeypatch)      # entry window 11:00: warns at 11:30
+    e = b.app.engine
+    b.at("11:29")
+    assert e.check_no_alerts() is False
+    b.at("11:30")
+    assert e.check_no_alerts() is True and "no Chartink alert received today by 11:30" in sent[-1]
+    assert e.check_no_alerts() is False
+    b.at("11:00", day=30)
+    b.alert("AAA")
+    b.at("11:30", day=30)
+    assert e.check_no_alerts() is False       # alerts came
+
+
+def test_unknown_groww_position_alert(monkeypatch):
+    b, sent = _telegram_bot(monkeypatch)
+    e = b.app.engine
+    e.cfg.dry_run = False
+    b.at("11:00")
+    b.alert("AAA")
+    pos = [{"trading_symbol": "AAA", "quantity": -100, "product": "MIS"},
+           {"trading_symbol": "E2E", "quantity": -50, "product": "MIS"},
+           {"trading_symbol": "HOLD", "quantity": 10, "product": "CNC"},
+           {"trading_symbol": "DONE", "quantity": 0, "product": "MIS"}]
+    e.broker.positions_today = lambda: pos
+    e.POSITION_CHECK_EVERY = 0
+    assert e.check_unknown_positions() == []          # first sighting: could be a trade closing just now
+    assert e.check_unknown_positions() == ["E2E"]
+    assert "E2E SHORT x50" in sent[-1] and sent[-1].startswith("WARNING")
+    assert e.check_unknown_positions() == []          # once a day
+
+
+def test_weekly_summary_on_friday(monkeypatch):
+    b, sent = _telegram_bot(monkeypatch)
+    e = b.app.engine
+    b.at("11:00", day=24)                     # Tuesday
+    b.alert("AAA", "1000")
+    b.at("11:10", day=24)
+    b.alert("BBB", "500")                     # AAA closed at 1000 (alert price): a small loss after charges
+    b.at("15:25", day=26)                     # Thursday: nothing
+    assert e.check_weekly_summary() is False
+    b.at("15:25", day=27)                     # Friday
+    assert e.check_weekly_summary() is True
+    msg = sent[-1]
+    assert msg.startswith("📅 Week of 23 Nov") and "Tue 24 Nov" in msg and "Week P&L" in msg and "Trades: " in msg
+    assert e.check_weekly_summary() is False
