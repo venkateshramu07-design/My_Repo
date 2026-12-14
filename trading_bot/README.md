@@ -171,3 +171,13 @@ chat gets answers. `STATUS_TIMES=10:05,11:05,12:05` also sends that report at th
 - **No Chartink alert** by 30 minutes into the entry window.
 - **Weekly summary** Fridays at 15:25.
 - **Server health** (from `watchdog.py`): disk 85% full or memory nearly used up, at most every 6 hours.
+
+## Alert order check (how Chartink orders the stocks)
+Read-only: reads the saved alerts and Groww's history, places no orders and changes nothing. Run it after 15:30.
+```
+.venv/bin/python alert_order_check.py                         # every logged day
+.venv/bin/python alert_order_check.py 2026-12-08 2026-12-14   # those days only
+```
+For every pair of stocks in the same alert it checks whether the stock listed first is the one that has fallen more,
+traded more, is bigger, was in the previous alert, and so on (about 50% = not sorted by it). It also checks whether the
+first-listed stock fell more afterwards. Details are saved to `data/alert_order_check.txt`.
