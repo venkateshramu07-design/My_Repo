@@ -2581,3 +2581,51 @@ def test_long_side_copies_the_short_rules(monkeypatch):
     assert L.side == "BUY" and m.side == "SELL"
     for f in ("max_open", "max_per_day", "confirm", "second_only_after_win", "stop_after_loss", "initial", "start", "end"):
         assert getattr(L, f) == getattr(m, f), f
+
+
+def test_pick_order_ranks_stocks_ready_together(monkeypatch):
+    """14 Dec 10:00: TONBO,ESDS,E2E,TFCILTD with 2 slots. PICK_ORDER decides which go first."""
+    b = Bot(monkeypatch, max_prior_move_pct=0, max_open_trades=2, max_trades_per_day=9)
+    e = b.app.engine
+    b.broker.day_change.update(TONBO=-1.2, ESDS=-5.0, E2E=-4.9, TFCILTD=-3.0)
+    e.cfg.pick_order = "fallen_most"
+    b.at("11:00")
+    r = b.alert("TONBO,ESDS,E2E,TFCILTD")
+    assert r.startswith("ranked by moved most our way today: ESDS +5.0%, E2E +4.9%, TFCILTD +3.0%, TONBO +1.2%")
+    assert sorted(t["symbol"] for t in b.store.active_trades()) == ["E2E", "ESDS"]
+
+
+def test_pick_order_least_moved_and_unknown_last(monkeypatch):
+    b = Bot(monkeypatch, max_prior_move_pct=0, max_open_trades=2, max_trades_per_day=9)
+    e = b.app.engine
+    b.broker.day_change.update(TONBO=-1.2, ESDS=-5.0, TFCILTD=-3.0)     # E2E: no data
+    e.cfg.pick_order = "fallen_least"
+    b.at("11:00")
+    r = b.alert("TONBO,ESDS,E2E,TFCILTD")
+    assert "TONBO +1.2%, TFCILTD +3.0%, ESDS +5.0%, E2E ?" in r
+    assert sorted(t["symbol"] for t in b.store.active_trades()) == ["TFCILTD", "TONBO"]
+
+
+def test_pick_order_default_is_chartink_list(monkeypatch):
+    monkeypatch.setenv("WEBHOOK_SECRET", "x" * 20)
+    monkeypatch.delenv("PICK_ORDER", raising=False)
+    assert Config.from_env().pick_order == "list"
+    monkeypatch.setenv("PICK_ORDER", "volume")
+    assert Config.from_env().pick_order == "volume"
+    monkeypatch.setenv("PICK_ORDER", "best")
+    with pytest.raises(ValueError):
+        Config.from_env()
+    b = Bot(monkeypatch, max_prior_move_pct=0, max_open_trades=2, max_trades_per_day=9)
+    b.at("11:00")
+    r = b.alert("TONBO,ESDS,E2E")
+    assert "ranked" not in r and sorted(t["symbol"] for t in b.store.active_trades()) == ["ESDS", "TONBO"]
+
+
+def test_pick_order_variants_offered_to_simulator():
+    import advisor
+    cfg = make_cfg()
+    b = Bot.__new__(Bot)
+    from engine import Book
+    books = {"main": Book("main", "SELL", 2, 9, 1, False)}
+    keys = {x["key"] for x in advisor.entry_exit_variants(cfg, books)}
+    assert {"pick=fallen_most", "pick=fallen_least", "pick=volume"} <= keys and "pick=list" not in keys

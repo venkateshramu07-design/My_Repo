@@ -260,6 +260,10 @@ class Engine:
                     candidates = [(s, p) for s, p in candidates if s not in lost]
                     if not candidates:
                         return done("no entry: every signal is a stock that lost earlier today")
+            order = getattr(self.cfg, "pick_order", "list") or "list"
+            if order != "list" and len(candidates) > 1:
+                candidates, note = self.rank(candidates, order, B.side, now)
+                results.append(note)
             calm = self.nifty_range() if B.side == "SELL" else None   # recorded with the trade, for analysis
             skipped = []
             entered = 0
@@ -299,6 +303,30 @@ class Engine:
         except Exception as e:
             self.log.warning("Signal candle unavailable for %s: %s", symbol, e)
             return None
+
+    PICK_WORDS = {"fallen_most": "moved most our way today", "fallen_least": "moved least our way today",
+                  "volume": "biggest volume surge"}
+
+    def rank(self, candidates, order, side, now):
+        """PICK_ORDER: the stocks ready in this alert, best first, and a note for the decisions log. A stock whose
+        number can't be read goes last, in Chartink's order."""
+        if order == "volume":
+            score = {s: self.volume_surge(s, now) for s, _ in candidates}
+            fmt = lambda v: f"{v:.1f}x"
+        else:
+            score = {}
+            for s, _ in candidates:
+                try:
+                    ch = self.broker.day_change_pct(s)
+                except Exception:
+                    ch = None
+                score[s] = None if ch is None else (-ch if side == "SELL" else ch)   # % moved our way
+            fmt = lambda v: f"{v:+.1f}%"
+        sign = 1 if order == "fallen_least" else -1
+        ranked = sorted(candidates, key=lambda c: (score[c[0]] is None, sign * (score[c[0]] or 0)))
+        note = f"ranked by {self.PICK_WORDS[order]}: " + ", ".join(
+            f"{s} {fmt(score[s])}" if score[s] is not None else f"{s} ?" for s, _ in ranked)
+        return ranked, note
 
     def volume_surge(self, symbol, now):
         """Volume of the 15-minute candle that just closed, as a multiple of its normal volume at that time of day

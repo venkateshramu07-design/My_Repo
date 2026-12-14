@@ -532,7 +532,7 @@ def build(engine, store, cfg):
                            second_only_after_win=b.second_only_after_win,
                            stop_after_loss=getattr(b, "stop_after_loss", False), initial=getattr(b, "initial", 1),
                            window=f"{(b.start or cfg.entry_start):%H:%M}–{(b.end or cfg.entry_end):%H:%M}",
-                           pick="list")
+                           pick=getattr(cfg, "pick_order", "list") or "list")
                    for n, b in engine.books.items()},
         ),
     )

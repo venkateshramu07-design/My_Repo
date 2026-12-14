@@ -39,6 +39,9 @@ def _time(name, default):
     return time(int(h), int(m))
 
 
+PICK_ORDERS = ("list", "fallen_most", "fallen_least", "volume")
+
+
 @dataclass
 class Config:
     dry_run: bool
@@ -79,6 +82,9 @@ class Config:
     # a trade closes once its stock has been missing from this many alerts in a row (1 = the first alert without it)
     exit_after_missed: int = 1
     no_reentry_after_loss: bool = False   # no second trade today in a stock whose trade today lost (either side)
+    # several stocks ready at once: which first. list = Chartink's order; fallen_most / fallen_least = moved most /
+    # least our way today (shorts: fallen, longs: risen); volume = biggest volume surge
+    pick_order: str = "list"
     stop_after_profit: float = 0.0   # no new trades once today's booked P&L reaches this (0 = off)
     total_max_open: int = 0       # long + short open at the same time; 0 = only the per-side limits
     total_max_per_day: int = 0    # long + short trades a day; 0 = only the per-side limits
@@ -136,6 +142,7 @@ class Config:
         cfg.total_losses_allowed = int(os.getenv("TOTAL_LOSSES_ALLOWED", "1").strip() or 1)
         cfg.status_times = tuple(time(int(h), int(m)) for h, m in
                                  (x.strip().split(":") for x in os.getenv("STATUS_TIMES", "").split(",") if x.strip()))
+        cfg.pick_order = (os.getenv("PICK_ORDER", "list").strip().lower() or "list")
         raw = os.getenv("STOP_AFTER_PROFIT", "").strip()
         cfg.stop_after_profit = float(raw) if raw else 0.0   # 0 = off
         cfg.ready_time = _time("READY_TIME", "00:00") if os.getenv("READY_TIME", "").strip() else None
@@ -175,6 +182,8 @@ class Config:
             raise ValueError("MAX_TRADES_PER_DAY must be at least 1")
         if self.daily_loss_limit < 0:
             raise ValueError("DAILY_LOSS_LIMIT can't be negative (0 turns it off)")
+        if self.pick_order not in PICK_ORDERS:
+            raise ValueError(f"PICK_ORDER must be one of {', '.join(PICK_ORDERS)}")
         if self.initial_trades < 1:
             raise ValueError("INITIAL_TRADES must be at least 1")
         if self.total_losses_allowed < 1:

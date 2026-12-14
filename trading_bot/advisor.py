@@ -240,6 +240,13 @@ def entry_exit_variants(cfg, books):
       "enter a stock even if it was already in the alert before" if cfg.fresh_signal_only
       else "enter only stocks that weren't in the alert before",
       {"FRESH_SIGNAL_ONLY": "false" if cfg.fresh_signal_only else "true"}, fresh_signal_only=not cfg.fresh_signal_only)
+    titles = {"list": "Pick in Chartink's order", "fallen_most": "Pick the stock that moved most our way today",
+              "fallen_least": "Pick the stock that moved least our way today", "volume": "Pick the biggest volume surge"}
+    now_pick = getattr(cfg, "pick_order", "list") or "list"
+    for o in ("list", "fallen_most", "fallen_least", "volume"):
+        if o != now_pick:
+            v(f"pick={o}", titles[o], f"when several stocks are ready at once: {titles[o][5:]} first "
+              f"instead of {titles[now_pick][5:]}", {"PICK_ORDER": o}, pick_order=o)
     now_target = getattr(cfg, "stop_after_profit", 0) or 0
     for amt in (3000, 5000, 7000, 0):
         if amt != now_target:
@@ -618,7 +625,7 @@ def advise(cfg, books, opps, tests=None):
             seen_keys.add(k)
     good = once
     fine = []
-    names = {"ENTRY_END": "Short window end", "ENTRY_START": "Short window start", "TOTAL_MAX_OPEN": "Trades open at a time",
+    names = {"ENTRY_END": "Short window end", "ENTRY_START": "Short window start", "TOTAL_MAX_OPEN": "Trades open at a time", "PICK_ORDER": "Which stock first",
              "TOTAL_LOSSES_ALLOWED": "Stop after losses", "TOTAL_STOP_AFTER_LOSS": "Stop after losses",
              "TOTAL_MAX_PER_DAY": "Trades a day", "LONG_ENABLED": "Trading both sides",
              "CONFIRM_ALERTS": "Short: alerts in a row",
