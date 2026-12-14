@@ -48,12 +48,8 @@ def _hms(iso):
 
 # ---------- session ----------
 def span(cfg):
-    """Earliest start and latest end of entries over both sides (longs can have their own window)."""
-    starts, ends = [cfg.entry_start], [cfg.entry_end]
-    if cfg.long_enabled:
-        starts.append(getattr(cfg, "long_entry_start", None) or cfg.entry_start)
-        ends.append(getattr(cfg, "long_entry_end", None) or cfg.entry_end)
-    return min(starts), max(ends)
+    """Start and end of entries (long and short share the window)."""
+    return cfg.entry_start, cfg.entry_end
 
 
 def phase(cfg, now):
@@ -536,7 +532,7 @@ def build(engine, store, cfg):
                            second_only_after_win=b.second_only_after_win,
                            stop_after_loss=getattr(b, "stop_after_loss", False), initial=getattr(b, "initial", 1),
                            window=f"{(b.start or cfg.entry_start):%H:%M}–{(b.end or cfg.entry_end):%H:%M}",
-                           pick="volume" if n == "long" and getattr(cfg, "long_pick_by_volume", False) else "list")
+                           pick="list")
                    for n, b in engine.books.items()},
         ),
     )
@@ -583,7 +579,6 @@ def report_text(engine, store, cfg, day=None):
                       f" / {a(cap(b.max_per_day, getattr(cfg, 'total_max_per_day', 0)))}"
                       + (f" / {b.confirm} alerts in a row" if b.confirm > 1 else "")
                       + (f" / only {b.start:%H:%M}-{b.end:%H:%M}" if b.start and b.end and (b.start, b.end) != (cfg.entry_start, cfg.entry_end) else "")
-                      + (" / picks biggest volume surge" if n == "long" and getattr(cfg, "long_pick_by_volume", False) else "")
                       for n, b in engine.books.items())
     if getattr(cfg, "total_max_open", 0) or getattr(cfg, "total_max_per_day", 0) or getattr(cfg, "total_stop_after_loss", False):
         books += ", long + short together: " + " / ".join(x for x in (

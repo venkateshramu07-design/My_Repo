@@ -404,12 +404,8 @@ REASONS = [  # (text in the bot's decision, reason shown to you) — checked in 
 
 
 def window_text(cfg):
-    """The trade window, with the long side's own window when it has one."""
-    text = f"{cfg.entry_start:%H:%M}–{cfg.entry_end:%H:%M}"
-    ls, le = getattr(cfg, "long_entry_start", None), getattr(cfg, "long_entry_end", None)
-    if cfg.long_enabled and (ls or le):
-        text += f" (longs {(ls or cfg.entry_start):%H:%M}–{(le or cfg.entry_end):%H:%M})"
-    return text
+    """The trade window (long and short share it)."""
+    return f"{cfg.entry_start:%H:%M}–{cfg.entry_end:%H:%M}"
 
 
 def miss_reason(decision, entry_at, cfg, symbol=None):
@@ -474,12 +470,11 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
     current = dataclasses.replace(base, **quiet)   # your rules, incl. the 'already moved' limit
     # shadow: every signal all day, each traded on its own with the same entry and exit rules
     shadow = dataclasses.replace(base, **quiet, entry_start=time(9, 15), entry_end=time(15, 1), max_open_trades=999,
-                                 max_trades_per_day=999, long_max_open=999, long_max_per_day=999,
+                                 max_trades_per_day=999,
                                  total_max_open=0, total_max_per_day=0, total_stop_after_loss=False,
                                  no_reentry_after_loss=False,
-                                 long_entry_start=None, long_entry_end=None,
-                                 long_second_only_after_win=False, second_only_after_win=False, daily_loss_limit=0,
-                                 stop_after_loss=False, long_stop_after_loss=False,   # every signal, even after a loss
+                                 second_only_after_win=False, daily_loss_limit=0,
+                                 stop_after_loss=False,   # every signal, even after a loss
                                  max_prior_move_pct=0,                                 # even ones that already moved,
                                  stop_after_profit=0,                                  # even after the day's target,
                                  paper_capital=0)                                 # and no capital limit

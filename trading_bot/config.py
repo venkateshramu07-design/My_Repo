@@ -64,24 +64,14 @@ class Config:
     telegram_chat_id: str
     db_path: str
     long_enabled: bool = False
-    long_confirm_alerts: int = 3
-    long_max_open: int = 1
-    long_max_per_day: int = 1
-    long_second_only_after_win: bool = True
     daily_loss_limit: float = 0.0   # ₹; 0 = off
     second_only_after_win: bool = False  # short side: a further short today only if the previous one closed in profit
     alert_interval_minutes: float = 15   # how often Chartink sends the alert
     decision_start: object = None        # alerts before this time are ignored for fresh / in-a-row checks
-    long_pick_by_volume: bool = True
     # "keep going until a loss": the first INITIAL_TRADES of the day are taken freely; after that one more at a
     # time (only when nothing is open), and none at all once a trade of that side has closed at a loss today.
     stop_after_loss: bool = False
     initial_trades: int = 2
-    long_stop_after_loss: bool = False
-    long_initial_trades: int = 1     # several longs ready at once: take the biggest volume surge first
-    # the long side's own entry window; None = the same as ENTRY_START / ENTRY_END
-    long_entry_start: object = None
-    long_entry_end: object = None
     # size each trade with Groww's own intraday margin for that stock (its real leverage) instead of LEVERAGE
     margin_from_groww: bool = False
     # paper mode: pretend the Groww account holds this much margin (₹); trades that don't fit are skipped. 0 = no limit
@@ -128,10 +118,6 @@ class Config:
             telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID", ""),
             db_path=db,
             long_enabled=_bool("LONG_ENABLED", False),
-            long_confirm_alerts=int(os.getenv("LONG_CONFIRM_ALERTS", "3")),
-            long_max_open=_limit("LONG_MAX_OPEN", "1"),
-            long_max_per_day=_limit("LONG_MAX_PER_DAY", "1"),
-            long_second_only_after_win=_bool("LONG_SECOND_ONLY_AFTER_WIN", True),
         )
         # how often Chartink sends alerts; the signal timeout defaults to one interval + 1 minute
         cfg.alert_interval_minutes = float(os.getenv("ALERT_INTERVAL_MINUTES", "15"))
@@ -140,9 +126,6 @@ class Config:
         cfg.second_only_after_win = _bool("SECOND_ONLY_AFTER_WIN", False)
         cfg.stop_after_loss = _bool("STOP_AFTER_LOSS", False)
         cfg.initial_trades = int(os.getenv("INITIAL_TRADES", "2"))
-        cfg.long_stop_after_loss = _bool("LONG_STOP_AFTER_LOSS", False)
-        cfg.long_initial_trades = int(os.getenv("LONG_INITIAL_TRADES", "1"))
-        cfg.long_pick_by_volume = _bool("LONG_PICK_BY_VOLUME", True)
         cfg.margin_from_groww = _bool("MARGIN_FROM_GROWW", False)
         cfg.paper_capital = float(os.getenv("PAPER_CAPITAL", "0") or 0)
         cfg.total_max_open = int(os.getenv("TOTAL_MAX_OPEN", "0") or 0)
@@ -151,8 +134,6 @@ class Config:
         cfg.total_initial_trades = int(os.getenv("TOTAL_INITIAL_TRADES", "2").strip() or 2)   # 0 = never one at a time
         cfg.confirm_alerts = int(os.getenv("CONFIRM_ALERTS", "1") or 1)
         cfg.total_losses_allowed = int(os.getenv("TOTAL_LOSSES_ALLOWED", "1").strip() or 1)
-        cfg.long_entry_start = _time("LONG_ENTRY_START", "00:00") if os.getenv("LONG_ENTRY_START", "").strip() else None
-        cfg.long_entry_end = _time("LONG_ENTRY_END", "00:00") if os.getenv("LONG_ENTRY_END", "").strip() else None
         cfg.status_times = tuple(time(int(h), int(m)) for h, m in
                                  (x.strip().split(":") for x in os.getenv("STATUS_TIMES", "").split(",") if x.strip()))
         raw = os.getenv("STOP_AFTER_PROFIT", "").strip()
@@ -188,18 +169,14 @@ class Config:
             raise ValueError("STOP_LOSS_PCT can't be negative (0 turns it off)")
         if self.entry_start >= self.entry_end:
             raise ValueError("ENTRY_START must be before ENTRY_END")
-        if (self.long_entry_start or self.entry_start) >= (self.long_entry_end or self.entry_end):
-            raise ValueError("LONG_ENTRY_START must be before LONG_ENTRY_END")
         if self.max_open_trades < 1:
             raise ValueError("MAX_OPEN_TRADES must be at least 1")
         if self.max_trades_per_day < 1:
             raise ValueError("MAX_TRADES_PER_DAY must be at least 1")
-        if self.long_confirm_alerts < 1 or self.long_max_open < 1 or self.long_max_per_day < 1:
-            raise ValueError("LONG_CONFIRM_ALERTS, LONG_MAX_OPEN and LONG_MAX_PER_DAY must be at least 1")
         if self.daily_loss_limit < 0:
             raise ValueError("DAILY_LOSS_LIMIT can't be negative (0 turns it off)")
-        if self.initial_trades < 1 or self.long_initial_trades < 1:
-            raise ValueError("INITIAL_TRADES and LONG_INITIAL_TRADES must be at least 1")
+        if self.initial_trades < 1:
+            raise ValueError("INITIAL_TRADES must be at least 1")
         if self.total_losses_allowed < 1:
             raise ValueError("TOTAL_LOSSES_ALLOWED must be at least 1")
         if self.confirm_alerts < 1:

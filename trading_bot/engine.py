@@ -16,10 +16,8 @@
 Two independent "books" share these rules:
 * main: the original scan (SIDE, MAX_OPEN_TRADES, MAX_TRADES_PER_DAY), entering on the first
   fresh alert. Alerts arrive at /webhook/<secret>.
-* long (LONG_ENABLED): a second scan that BUYS. It enters only once a fresh stock has stayed in
-  LONG_CONFIRM_ALERTS alerts in a row (3 = 30 minutes), at most LONG_MAX_OPEN open and
-  LONG_MAX_PER_DAY a day; with LONG_SECOND_ONLY_AFTER_WIN a further long needs the previous long
-  of the day to have closed in profit. Alerts arrive at /webhook-long/<secret>.
+* long (LONG_ENABLED): a second scan that BUYS, with exactly the short side's rules (window,
+  CONFIRM_ALERTS, MAX_OPEN_TRADES, MAX_TRADES_PER_DAY, ...). Alerts arrive at /webhook-long/<secret>.
 Each book only looks at its own alerts and its own trades.
 """
 from dataclasses import dataclass
@@ -82,13 +80,10 @@ class Engine:
                                    stop_after_loss=getattr(cfg, "stop_after_loss", False),
                                    initial=getattr(cfg, "initial_trades", 2),
                                    start=cfg.entry_start, end=cfg.entry_end)}
-        if cfg.long_enabled:
-            self.books["long"] = Book("long", "BUY", cfg.long_max_open, cfg.long_max_per_day,
-                                      cfg.long_confirm_alerts, cfg.long_second_only_after_win,
-                                      stop_after_loss=getattr(cfg, "long_stop_after_loss", False),
-                                      initial=getattr(cfg, "long_initial_trades", 1),
-                                      start=getattr(cfg, "long_entry_start", None) or cfg.entry_start,
-                                      end=getattr(cfg, "long_entry_end", None) or cfg.entry_end)
+        if cfg.long_enabled:   # the long side follows exactly the short side's rules
+            m = self.books["main"]
+            self.books["long"] = Book("long", "BUY", m.max_open, m.max_per_day, m.confirm, m.second_only_after_win,
+                                      stop_after_loss=m.stop_after_loss, initial=m.initial, start=m.start, end=m.end)
 
     def last_alert_price(self, book, symbol, before=None):
         """The most recent Chartink trigger price of a stock in this book's alerts (optionally before a time)."""
@@ -265,11 +260,6 @@ class Engine:
                     candidates = [(s, p) for s, p in candidates if s not in lost]
                     if not candidates:
                         return done("no entry: every signal is a stock that lost earlier today")
-            if B.name == "long" and getattr(self.cfg, "long_pick_by_volume", False) and len(candidates) > 1:
-                surge = {s: self.volume_surge(s, now) for s, _ in candidates}
-                candidates = sorted(candidates, key=lambda c: -(surge[c[0]] or 0))  # biggest first (stable)
-                results.append("picked by volume surge: " + ", ".join(
-                    f"{s} {surge[s]:.1f}x" if surge[s] is not None else f"{s} ?" for s, _ in candidates))
             calm = self.nifty_range() if B.side == "SELL" else None   # recorded with the trade, for analysis
             skipped = []
             entered = 0

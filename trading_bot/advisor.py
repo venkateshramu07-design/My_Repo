@@ -140,27 +140,32 @@ def _variants(rules):
 
     sides = rules["sides"]
     word = {"main": "short", "long": "long"}
+    def shared(r, **kw):   # long and short share the window
+        for side in r["sides"].values():
+            side.update(**kw)
+
     for name, s in sides.items():
-        start_key, end_key = ("ENTRY_START", "ENTRY_END") if name == "main" else ("LONG_ENTRY_START", "LONG_ENTRY_END")
+        if name != "main":
+            continue
+        start_key, end_key = "ENTRY_START", "ENTRY_END"
         keep_long = {}
-        if name == "main" and "long" in sides:   # the long window follows ENTRY_* unless set: pin it
-            keep_long = {"LONG_ENTRY_START": _hm(sides["long"]["start"]), "LONG_ENTRY_END": _hm(sides["long"]["end"])}
+        label = "Trades" if "long" in sides else "Short trades"
         for m in (-30, 30, -60, 60, 90):
             end = _shift(s["end"], m)
             if not (time(10, 0) < end <= time(15, 0)) or end <= s["start"]:
                 continue
-            v(f"{word[name].capitalize()} trades until {_hm(end)}",
-              f"{word[name]} window ends at {_hm(end)} instead of {_hm(s['end'])}",
+            v(f"{label} until {_hm(end)}",
+              f"window ends at {_hm(end)} instead of {_hm(s['end'])}",
               {end_key: _hm(end), **keep_long},
-              lambda r, n=name, e=end: r["sides"][n].update(end=e))
+              lambda r, e=end: shared(r, end=e))
         for m in (-15, 15, -30, 30, 60):
             st = _shift(s["start"], m)
             if not (time(9, 15) <= st < s["end"]):
                 continue
-            v(f"{word[name].capitalize()} trades from {_hm(st)}",
-              f"{word[name]} window starts at {_hm(st)} instead of {_hm(s['start'])}",
+            v(f"{label} from {_hm(st)}",
+              f"window starts at {_hm(st)} instead of {_hm(s['start'])}",
               {start_key: _hm(st), **keep_long},
-              lambda r, n=name, st=st: r["sides"][n].update(start=st))
+              lambda r, st=st: shared(r, start=st))
     flag = rules.get("no_reentry", False)
     v("Allow a second trade in a stock that lost" if flag else "No second trade in a stock that lost today",
       "allow trading a stock again after it lost today" if flag else "skip a stock for the rest of the day once its trade lost",
@@ -204,13 +209,13 @@ def entry_exit_variants(cfg, books):
         out.append(dict(key=key, title=title, change=change, settings=settings, over=over))
 
     word = {"main": "short", "long": "long"}
-    for name, b in books.items():
-        field, env = ("confirm_alerts", "CONFIRM_ALERTS") if name == "main" else ("long_confirm_alerts", "LONG_CONFIRM_ALERTS")
-        for n in (1, 2, 3):
-            if n != b.confirm:
-                v(f"{field}={n}", f"{word[name].capitalize()}: enter after {n} alert{'s' if n > 1 else ''} in a row",
-                  f"{word[name]}s enter after {n} alert{'s' if n > 1 else ''} in a row instead of {b.confirm}",
-                  {env: str(n)}, **{field: n})
+    b = books["main"]   # the long side copies the short side's CONFIRM_ALERTS
+    who = "Trades" if "long" in books else "Short"
+    for n in (1, 2, 3):
+        if n != b.confirm:
+            v(f"confirm_alerts={n}", f"{who}: enter after {n} alert{'s' if n > 1 else ''} in a row",
+              f"enter after {n} alert{'s' if n > 1 else ''} in a row instead of {b.confirm}",
+              {"CONFIRM_ALERTS": str(n)}, confirm_alerts=n)
     sl = cfg.stop_loss_pct
     for p in (1, 1.5, 2, 2.5, 3):
         if p != sl:
@@ -613,11 +618,10 @@ def advise(cfg, books, opps, tests=None):
             seen_keys.add(k)
     good = once
     fine = []
-    names = {"ENTRY_END": "Short window end", "ENTRY_START": "Short window start", "LONG_ENTRY_END": "Long window end",
-             "LONG_ENTRY_START": "Long window start", "TOTAL_MAX_OPEN": "Trades open at a time",
+    names = {"ENTRY_END": "Short window end", "ENTRY_START": "Short window start", "TOTAL_MAX_OPEN": "Trades open at a time",
              "TOTAL_LOSSES_ALLOWED": "Stop after losses", "TOTAL_STOP_AFTER_LOSS": "Stop after losses",
              "TOTAL_MAX_PER_DAY": "Trades a day", "LONG_ENABLED": "Trading both sides",
-             "CONFIRM_ALERTS": "Short: alerts in a row", "LONG_CONFIRM_ALERTS": "Long: alerts in a row",
+             "CONFIRM_ALERTS": "Short: alerts in a row",
              "STOP_LOSS_PCT": "Stop-loss %", "SIGNAL_TIMEOUT_MINUTES": "Missing-alert timeout",
              "FRESH_SIGNAL_ONLY": "Fresh signals only", "SQUARE_OFF_TIME": "Square-off time",
              "EXIT_AFTER_MISSED_ALERTS": "Exit after missed alerts",

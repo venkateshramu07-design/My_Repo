@@ -495,8 +495,7 @@ def test_recorded_alerts_do_not_affect_fresh_signals(monkeypatch):
 # ---------------- long book (current short bot + long scan) ----------------
 def both(monkeypatch, **over):
     kw = dict(entry_start=t("09:40"), entry_end=t("11:30"), max_trades_per_day=4, max_open_trades=2,
-              fresh_signal_only=True, max_prior_move_pct=0, long_enabled=True, long_confirm_alerts=3,
-              long_max_open=1, long_max_per_day=1)
+              fresh_signal_only=True, max_prior_move_pct=0, long_enabled=True)
     kw.update(over)
     b = Bot(monkeypatch, **kw)
     def along(stocks, prices=None, scan="Long scan"):
@@ -511,62 +510,12 @@ def test_long_webhook_is_off_unless_enabled(bot):
     assert bot.client.post(f"/webhook-long/{SECRET}", json={"stocks": "INFY"}).status_code == 404
 
 
-def test_long_enters_only_after_30_minutes(monkeypatch):
-    b = both(monkeypatch)
-    b.at("10:00"); assert "for 3 alerts in a row" in b.along("DABUR")
-    b.at("10:15"); assert "for 3 alerts in a row" in b.along("DABUR")
-    b.at("10:30"); assert "entered BUY DABUR" in b.along("DABUR")
-    tr = b.store.active_trades("long")[0]
-    assert tr["side"] == "BUY" and tr["sl_price"] == 980.0          # stop-loss 2% BELOW the buy price
-    b.at("10:45"); assert "holding DABUR" in b.along("DABUR")
-    b.at("11:00"); r = b.along("OTHER")
-    assert "exited DABUR" in r
-    assert ("SELL", "DABUR", 100) in b.sides
-
-
-def test_long_streak_must_start_fresh_and_be_unbroken(monkeypatch):
-    b = both(monkeypatch)
-    b.at("9:30"); b.along("A"); b.at("9:45"); b.along("A")
-    b.at("10:00"); assert "entered BUY A" in b.along("A")   # 3 alerts in a row (9:30, 9:45, 10:00)
-    b = both(monkeypatch, entry_start=t("10:10"))
-    b.at("9:30"); b.along("A"); b.at("9:45"); b.along("A"); b.at("10:00"); b.along("A")  # 3rd alert before the window
-    b.at("10:15"); assert "no entry" in b.along("A")         # 4th alert in a row: no longer a fresh streak
-    b.at("10:15"); b.along("B")
-    b.at("10:30"); b.along("X")           # B missing: streak broken
-    b.at("10:45"); assert "no entry" in b.along("B")
-    assert b.store.active_trades("long") == []
-
-
 def test_long_and_short_are_independent(monkeypatch):
     b = both(monkeypatch)
-    b.at("9:45"); b.along("DABUR"); assert "entered SELL INFY" in b.alert("INFY,TCS")
-    b.at("10:00"); b.along("DABUR"); b.alert("INFY,TCS,WIPRO")
-    b.at("10:15"); assert "entered BUY DABUR" in b.along("DABUR")
+    b.at("9:45"); assert "entered BUY DABUR" in b.along("DABUR"); assert "entered SELL INFY" in b.alert("INFY,TCS")
     assert len(b.store.active_trades("main")) == 2 and len(b.store.active_trades("long")) == 1
     b.at("10:30"); b.alert("INFY,TCS")      # short alert without DABUR must NOT close the long
     assert len(b.store.active_trades("long")) == 1
-
-
-def test_only_one_long_a_day_by_default(monkeypatch):
-    b = both(monkeypatch)
-    for tm in ("9:45", "10:00", "10:15"): b.at(tm); b.along("A")
-    b.at("10:30"); b.along("B")             # A exits (profit or not), B first seen
-    b.at("10:45"); b.along("B"); b.at("11:00"); assert "already took 1 trade(s) today" in b.along("B")
-
-
-def test_second_long_only_after_a_winning_long(monkeypatch):
-    b = both(monkeypatch, long_max_per_day=2, long_second_only_after_win=True)
-    for tm in ("9:45", "10:00", "10:15"): b.at(tm); b.along("A", "1000")
-    b.at("10:30"); b.along("B", "990")      # A sold; paper fill uses alert price -> loss
-    b.store.db.execute("UPDATE trades SET exit_price = 990 WHERE symbol='A'"); b.store.db.commit()
-    b.at("10:45"); b.along("B"); b.at("11:00")
-    assert "did not close in profit" in b.along("B")
-    b2 = both(monkeypatch, long_max_per_day=2, long_second_only_after_win=True)
-    for tm in ("9:45", "10:00", "10:15"): b2.at(tm); b2.along("A", "1000")
-    b2.at("10:30"); b2.along("B")
-    b2.store.db.execute("UPDATE trades SET exit_price = 1010 WHERE symbol='A'"); b2.store.db.commit()
-    b2.at("10:45"); b2.along("B"); b2.at("11:00")
-    assert "entered BUY B" in b2.along("B")
 
 
 def test_dashboard_page_and_numbers(bot):
@@ -912,13 +861,13 @@ def test_decision_start_ignores_earlier_alerts(monkeypatch):
     b.at("10:08"); b.alert("AAA", "100")
     b.at("10:16"); r = b.alert("AAA,BBB", "100,100")
     assert "entered SELL BBB" in r and "entered SELL AAA" not in r   # AAA was already in the 10:08 alert
-    # long: 3 alerts in a row counted only from 10:00
-    for hhmm in ("09:44", "09:52", "10:00", "10:08"):
+    # long: the same fresh-signal rule as the short side
+    for hhmm in ("10:00", "10:08"):
         b.at(hhmm)
         b.client.post(f"/webhook-long/{SECRET}", json={"stocks": "LLL", "trigger_prices": "50", "scan_name": "L"})
     b.at("10:16")
-    r = b.client.post(f"/webhook-long/{SECRET}", json={"stocks": "LLL", "trigger_prices": "50", "scan_name": "L"}).get_json()["result"]
-    assert r == "entered BUY LLL x2000"      # 10:00, 10:08, 10:16 in a row; 9:52 doesn't count
+    r = b.client.post(f"/webhook-long/{SECRET}", json={"stocks": "LLL,MMM", "trigger_prices": "50,50", "scan_name": "L"}).get_json()["result"]
+    assert r == "entered BUY MMM x2000"      # LLL was already in the 10:08 alert
 
 
 def test_short_second_only_after_win(monkeypatch):
@@ -1023,7 +972,7 @@ class _LongMarket(_Market):
 
 
 def _long_bot(monkeypatch, **kw):
-    b = Bot(monkeypatch, long_enabled=True, long_confirm_alerts=3, long_max_open=1, long_max_per_day=1, **kw)
+    b = Bot(monkeypatch, long_enabled=True, **kw)
     b.broker.data = _LongMarket()
     return b
 
@@ -1109,23 +1058,6 @@ def test_history_prices_memory_light():
     simulate_day.drop_day("2026-11-27"); assert not any(k[0] == "2026-11-27" for k in simulate_day._candles)
 
 
-def test_long_picks_biggest_volume_surge(monkeypatch):
-    from datetime import timedelta as _td
-    b = Bot(monkeypatch, long_enabled=True, long_confirm_alerts=1, long_max_open=1, long_max_per_day=2,
-            fresh_signal_only=False)
-    start = datetime(2026, 11, 27, 10, 45, tzinfo=IST)
-    vols = {"AAA": 1000.0, "BBB": 9000.0, "CCC": 4000.0}
-    b.broker.candles = lambda s, now: [(start, 100, 101, 99, 100, vols[s])]
-    b.broker.slot_volume = lambda s, slot, now: 2000.0 if slot == start else None
-    b.at("11:00")
-    r = b.client.post(f"/webhook-long/{SECRET}", json={"stocks": "AAA,BBB,CCC", "trigger_prices": "100,100,100",
-                                                       "scan_name": "L"}).get_json()["result"]
-    assert "picked by volume surge: BBB 4.5x, CCC 2.0x, AAA 0.5x" in r
-    assert "entered BUY BBB" in r
-    rules = b.client.get(f"/api/dashboard/{SECRET}").get_json()["rules"]["books"]
-    assert rules["long"]["pick"] == "volume" and rules["main"]["pick"] == "list"
-
-
 def test_short_keeps_chartink_order(monkeypatch):
     b = Bot(monkeypatch, max_open_trades=1)
     b.broker.candles = lambda s, now: (_ for _ in ()).throw(AssertionError("short side must not rank by volume"))
@@ -1152,40 +1084,6 @@ def test_short_keeps_going_until_a_loss(monkeypatch):
     assert "a short trade lost today: no more shorts" in r
     rules = b.client.get(f"/api/dashboard/{SECRET}").get_json()["rules"]["books"]["main"]
     assert rules["stop_after_loss"] and rules["initial"] == 2
-
-
-def test_long_keeps_going_until_a_loss(monkeypatch):
-    b = Bot(monkeypatch, long_enabled=True, long_confirm_alerts=1, long_max_open=1, long_max_per_day=20,
-            long_second_only_after_win=False, long_stop_after_loss=True, long_initial_trades=1,
-            fresh_signal_only=False, long_pick_by_volume=False)
-    post = lambda st: b.client.post(f"/webhook-long/{SECRET}", json={"stocks": st, "trigger_prices": ",".join("100" for _ in st.split(",")),
-                                                                    "scan_name": "L"}).get_json()["result"]
-    b.broker.ltp = lambda s: 100.0
-    b.at("11:05")
-    assert "entered BUY AAA" in post("AAA")
-    b.broker.ltp = lambda s: 102.0
-    b.at("11:20")
-    assert "entered BUY BBB" in post("BBB")                        # AAA won: next one
-    b.broker.ltp = lambda s: 99.0
-    b.at("11:35")
-    r = post("CCC")                                                # BBB lost: stop
-    assert "a long trade lost today: no more longs" in r
-
-
-def test_long_side_has_its_own_entry_window(monkeypatch):
-    b = both(monkeypatch, entry_start=t("9:30"), entry_end=t("10:30"),
-             long_entry_start=t("10:15"), long_entry_end=t("11:00"))
-    b.at("9:30"); b.along("A"); b.at("9:45"); b.along("A")
-    b.at("10:00"); assert "outside long entry window 10:15-11:00" in b.along("A")   # long too early
-    assert "entered SELL INFY" in b.alert("INFY")                                    # short is fine at 10:00
-    b.at("10:15"); b.along("C"); b.at("10:30"); b.along("C")
-    b.at("10:45"); assert "entered BUY C" in b.along("C")                            # long inside its window
-    assert "outside entry window 09:30-10:30" in b.alert("TCS")                      # short window is over
-
-
-def test_long_window_defaults_to_the_shared_one(monkeypatch):
-    b = both(monkeypatch, entry_start=t("9:30"), entry_end=t("10:30"))
-    assert (b.app.engine.books["long"].start, b.app.engine.books["long"].end) == (t("9:30"), t("10:30"))
 
 
 def test_missed_signal_reason_uses_the_long_window():
@@ -1296,7 +1194,7 @@ def test_paper_capital_limits_open_trades(monkeypatch):
 
 
 def test_dashboard_capacity_is_the_paper_capital(monkeypatch):
-    b = Bot(monkeypatch, margin_per_trade=25000, max_open_trades=6, long_enabled=True, long_max_open=6,
+    b = Bot(monkeypatch, margin_per_trade=25000, max_open_trades=6, long_enabled=True,
             paper_capital=180724)
     d = b.client.get(f"/api/dashboard/{SECRET}").get_json()
     assert d["today"]["capacity"] == 180724      # not 12 x 25,000 = 3,00,000
@@ -1397,8 +1295,7 @@ def test_export_candle_size_is_read_from_the_file():
 
 def test_total_limits_count_long_and_short_together(monkeypatch):
     b = Bot(monkeypatch, entry_start=t("10:00"), entry_end=t("12:00"), max_open_trades=6, max_trades_per_day=6,
-            long_enabled=True, long_confirm_alerts=1, long_max_open=6, long_max_per_day=6, fresh_signal_only=False,
-            total_max_open=2, total_max_per_day=5)
+            long_enabled=True, fresh_signal_only=False, total_max_open=2, total_max_per_day=5)
     r = (b.at("10:15"), b.alert("S1,S2,S3"))[1]
     assert "entered SELL S1" in r and "entered SELL S2" in r and "skipped S3: max 2 open trades reached, long + short" in r
     r = _long_alert(b, "10:15", "L1")
@@ -1406,11 +1303,11 @@ def test_total_limits_count_long_and_short_together(monkeypatch):
     e = b.app.engine
     for tr in list(e.store.active_trades()):
         e.exit(tr, "test", {})
-    _long_alert(b, "10:30", "L1,L2")          # 2 more -> 3 taken
+    _long_alert(b, "10:30", "L1,L2")          # 2 more -> 4 taken
     for tr in list(e.store.active_trades()):
         e.exit(tr, "test", {})
-    r = (b.at("10:45"), b.alert("S3,S4,S5"))[1]          # only 2 more allowed today (5 in all)
-    assert "entered SELL S3" in r and "entered SELL S4" in r and "S5" in r and "long + short" in r
+    r = (b.at("10:45"), b.alert("S3,S4,S5"))[1]          # only 1 more allowed today (5 in all)
+    assert "entered SELL S3" in r and "skipped S4, S5: already took 5 trade(s) today, long + short" in r
     for tr in list(e.store.active_trades()):
         e.exit(tr, "test", {})
     assert "already took 5 trade(s) today, long + short" in _long_alert(b, "11:00", "L9")
@@ -1419,8 +1316,8 @@ def test_total_limits_count_long_and_short_together(monkeypatch):
 
 def test_two_in_a_row_then_one_at_a_time_until_a_loss(monkeypatch):
     b = Bot(monkeypatch, entry_start=t("10:00"), entry_end=t("12:30"), max_open_trades=6, max_trades_per_day=6,
-            long_enabled=True, long_confirm_alerts=2, long_max_open=6, long_max_per_day=6, fresh_signal_only=True,
-            confirm_alerts=2, total_max_open=2, total_stop_after_loss=True, total_initial_trades=2, long_pick_by_volume=False, max_prior_move_pct=0, daily_loss_limit=0)
+            long_enabled=True, fresh_signal_only=True,
+            confirm_alerts=2, total_max_open=2, total_stop_after_loss=True, total_initial_trades=2, max_prior_move_pct=0, daily_loss_limit=0)
     e = b.app.engine
     say = lambda hhmm, s: (b.at(hhmm), b.alert(s))[1]
     shut = lambda sym, px: e.exit(next(x for x in e.store.active_trades() if x["symbol"] == sym), "test", {sym: px})
@@ -1454,9 +1351,8 @@ def test_short_confirm_alerts_setting(monkeypatch):
 
 def test_two_at_a_time_until_a_loss(monkeypatch):
     b = Bot(monkeypatch, entry_start=t("10:00"), entry_end=t("12:00"), max_open_trades=6, max_trades_per_day=6,
-            long_enabled=True, long_confirm_alerts=1, long_max_open=6, long_max_per_day=6, fresh_signal_only=False,
-            long_entry_start=t("10:00"), long_entry_end=t("14:00"), total_max_open=2, total_stop_after_loss=True,
-            total_initial_trades=0, long_pick_by_volume=False, max_prior_move_pct=0, daily_loss_limit=0)
+            long_enabled=True, fresh_signal_only=False, total_max_open=2, total_stop_after_loss=True,
+            total_initial_trades=0, max_prior_move_pct=0, daily_loss_limit=0)
     e = b.app.engine
     shut = lambda sym, px: e.exit(next(x for x in e.store.active_trades() if x["symbol"] == sym), "test", {sym: px})
     b.at("10:15"); assert b.alert("S1,S2").count("entered") == 2
@@ -1464,10 +1360,10 @@ def test_two_at_a_time_until_a_loss(monkeypatch):
     assert "entered BUY L1" in _long_alert(b, "10:30", "L1")
     assert "long + short (max 2)" in _long_alert(b, "10:45", "L1,L2")
     shut("L1", 110)
-    b.at("12:00"); assert "outside entry window" in b.alert("S2,S3")   # shorts stop at 12:00
-    assert "entered BUY L2" in _long_alert(b, "13:00", "L2")         # longs go on until 14:00
+    assert "entered BUY L2" in _long_alert(b, "11:00", "L2")
     shut("L2", 90)                                     # a loss: nothing more today
-    assert "lost today" in _long_alert(b, "13:15", "L3")
+    assert "lost today" in _long_alert(b, "11:15", "L3")
+    assert "outside long entry window 10:00-12:00" in _long_alert(b, "12:00", "L9")   # longs stop at 12:00 like shorts
 
 
 def test_stop_after_two_losses_with_three_open(monkeypatch):
@@ -1508,11 +1404,12 @@ def test_entry_exit_variants_are_valid_settings():
     import dataclasses
     import advisor
     from engine import Book
-    cfg = make_cfg(confirm_alerts=2, long_confirm_alerts=2, stop_loss_pct=2, signal_timeout_minutes=16)
+    cfg = make_cfg(confirm_alerts=2, stop_loss_pct=2, signal_timeout_minutes=16)
     books = {"main": Book("main", "SELL", 2, 6, 2), "long": Book("long", "BUY", 2, 6, 2)}
     vs = advisor.entry_exit_variants(cfg, books)
     keys = {v["key"] for v in vs}
-    assert {"confirm_alerts=1", "confirm_alerts=3", "long_confirm_alerts=1", "sl=1", "timeout=0", "timeout=31"} <= keys
+    assert {"confirm_alerts=1", "confirm_alerts=3", "sl=1", "timeout=0", "timeout=31"} <= keys
+    assert not any(k.startswith("long_") for k in keys)
     assert "sl=2" not in keys and "confirm_alerts=2" not in keys
     for v in vs:
         dataclasses.replace(cfg, **v["over"])          # every override is a real setting
@@ -1583,11 +1480,11 @@ def test_simulator_taken_trade_counts_as_your_rules_closed_it(monkeypatch):
 
 def test_trade_limits_of_zero_mean_no_limit(monkeypatch):
     import config
-    for k in ("MAX_OPEN_TRADES", "MAX_TRADES_PER_DAY", "LONG_MAX_OPEN", "LONG_MAX_PER_DAY"):
+    for k in ("MAX_OPEN_TRADES", "MAX_TRADES_PER_DAY"):
         monkeypatch.setenv(k, "0")
     monkeypatch.setenv("WEBHOOK_SECRET", SECRET)
     cfg = config.Config.from_env()
-    assert cfg.max_open_trades == cfg.max_trades_per_day == cfg.long_max_open == cfg.long_max_per_day == config.NO_LIMIT
+    assert cfg.max_open_trades == cfg.max_trades_per_day == config.NO_LIMIT
     b = Bot(monkeypatch, max_open_trades=config.NO_LIMIT, max_trades_per_day=config.NO_LIMIT)
     r = b.alert("AAA,BBB,CCC,DDD,EEE,FFF,GGG", "100,100,100,100,100,100,100")
     assert r.count("entered SELL") == 7
@@ -1849,8 +1746,7 @@ class _RunData(_StretchData):
 
 
 def test_long_5_day_run_off_records_it(monkeypatch):
-    b = Bot(monkeypatch, long_enabled=True, long_max_open=2, long_max_per_day=2, long_confirm_alerts=1, max_prior_move_pct=0,
-            long_entry_start=t("10:00"), long_entry_end=t("14:00"))
+    b = Bot(monkeypatch, long_enabled=True, max_open_trades=2, max_prior_move_pct=0)
     b.broker.data = _RunData()
     r = _long_alert(b, "11:00", "HOT,CALM")
     assert "entered BUY HOT" in r
@@ -1888,8 +1784,8 @@ class _CandleData(_StretchData):
 
 
 def test_red_candle_rule_off_by_default(monkeypatch):
-    b = Bot(monkeypatch, long_enabled=True, long_max_open=2, long_max_per_day=2, long_confirm_alerts=1,
-            max_prior_move_pct=0, long_entry_start=t("10:00"), long_entry_end=t("14:00"))
+    b = Bot(monkeypatch, long_enabled=True, max_open_trades=2,
+            max_prior_move_pct=0)
     b.broker.data = _CandleData()
     r = _long_alert(b, "11:00", "RED,GREEN")
     assert "entered BUY RED" in r
@@ -2676,3 +2572,12 @@ def test_simulator_tests_long_side_while_long_is_off_live(bot):
     assert "long" not in bot.app.engine.books and not bot.app.engine.cfg.long_enabled     # live: still off
     bot.client.post(f"/webhook-long/{SECRET}", json={"stocks": "LLL", "trigger_prices": "1000"})
     assert bot.store.active_trades() == [] and bot.broker.orders == []                    # no live long trade
+
+
+def test_long_side_copies_the_short_rules(monkeypatch):
+    b = Bot(monkeypatch, long_enabled=True, max_open_trades=3, max_trades_per_day=7, confirm_alerts=2,
+            second_only_after_win=True, stop_after_loss=True, initial_trades=2, entry_start=t("10:00"), entry_end=t("12:00"))
+    m, L = b.app.engine.books["main"], b.app.engine.books["long"]
+    assert L.side == "BUY" and m.side == "SELL"
+    for f in ("max_open", "max_per_day", "confirm", "second_only_after_win", "stop_after_loss", "initial", "start", "end"):
+        assert getattr(L, f) == getattr(m, f), f
