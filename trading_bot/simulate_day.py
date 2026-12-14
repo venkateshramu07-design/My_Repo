@@ -31,9 +31,19 @@ _candles_lock = threading.Lock()
 
 
 class SimBroker(PaperBroker):
-    """Paper broker that doesn't write to the bot's log."""
+    """Paper broker that doesn't write to the bot's log. `rejects`: {(symbol, "HH:MM"): reason} of entry orders Groww
+    really rejected that day (live alerts only): the replay rejects them at the same minute too, so it frees the slot
+    for the next stock just like the bot did live."""
+
+    def __init__(self, cfg, data=None, rejects=None, clock=None):
+        super().__init__(cfg, data=data)
+        self.rejects, self.clock = rejects or {}, clock
 
     def market_order(self, symbol, side, qty, ref):
+        if self.rejects and self.clock and not self.positions.get(symbol):   # an entry, not an exit
+            why = self.rejects.get((symbol, self.clock[0].strftime("%H:%M")))
+            if why:
+                raise RuntimeError(f"rejected by Groww live: {why}")
         oid = f"SIM-{len(self.orders) + 1}"
         self.orders.append({"id": oid, "symbol": symbol, "side": side, "qty": qty})
         self.positions[symbol] = self.positions.get(symbol, 0) + (qty if side == "BUY" else -qty)
@@ -322,9 +332,9 @@ class Stopped(Exception):
 _stop = threading.Event()
 
 
-def run_variant(cfg, alerts, prices, clock, day):
+def run_variant(cfg, alerts, prices, clock, day, rejects=None):
     store = Store(":memory:")
-    eng = Engine(cfg, SimBroker(cfg, data=prices), store, clock=lambda: clock[0], quiet=True)
+    eng = Engine(cfg, SimBroker(cfg, data=prices, rejects=rejects, clock=clock), store, clock=lambda: clock[0], quiet=True)
     t = datetime.combine(day, time(9, 15), tzinfo=IST)
     end = datetime.combine(day, time(15, 20), tzinfo=IST)
     i, decisions = 0, []
@@ -447,7 +457,16 @@ def _sum(rows):
                 win_rate=round(wins / len(done) * 100) if done else None)
 
 
-def simulate(base, alerts, client, day, start=None, stop=None, progress=None, tests=None):
+def real_rejects(store, day):
+    """{(symbol, "HH:MM"): reason} of the bot's entry orders Groww rejected live on that day."""
+    out = {}
+    for t in store.trades_on(day):
+        if t["status"] == "FAILED" and t.get("entry_time"):
+            out[(t["symbol"], t["entry_time"][11:16])] = (t.get("note") or "rejected")[:120]
+    return out
+
+
+def simulate(base, alerts, client, day, start=None, stop=None, progress=None, tests=None, rejects=None):
     """Your rules vs every signal of the day: which signals you took, which you missed and why, and what the
     missed ones would have made. Returns a dict for the dashboard."""
     quiet = dict(dry_run=True, trading_enabled=True, telegram_bot_token="", telegram_chat_id="", db_path=":memory:")
@@ -466,10 +485,10 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
     prices = HistoryPrices(client, day.isoformat(), clock, progress)
     if progress:
         progress("Replaying with your rules…")
-    a = summarize(run_variant(current, alerts, prices, clock, day), base)
+    a = summarize(run_variant(current, alerts, prices, clock, day, rejects), base)
     if progress:
         progress("Replaying every signal of the day…")
-    all_rows, _ = run_variant(shadow, alerts, prices, clock, day)
+    all_rows, _ = run_variant(shadow, alerts, prices, clock, day, rejects)
     # other entry / exit rules, each a full replay of the day with the prices already loaded
     def day_total(rows):
         done = [r for r in rows if r["net"] is not None]
@@ -480,7 +499,8 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
         for n, t in enumerate(tests, 1):
             if progress:
                 progress(f"Testing other entry/exit rules ({n} of {len(tests)})…")
-            tested[t["key"]] = day_total(run_variant(dataclasses.replace(current, **t["over"]), alerts, prices, clock, day)[0])
+            tested[t["key"]] = day_total(run_variant(dataclasses.replace(current, **t["over"]), alerts, prices, clock, day,
+                                                     rejects)[0])
     # a trade your rules took counts as it ended in YOUR run: e.g. the daily loss limit can close it early,
     # which the every-signal run (no loss limit) doesn't do
     taken = {(r["book"], r["symbol"], r["entry_at"]): r for r in a["trades_list"]}
@@ -517,6 +537,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
         margin_per_trade=base.margin_per_trade,
         price_data={k: sum(1 for v in prices.used.values() if v == k) for k in (1, 5, 15, 0)},
         price_method=dict(prices.method), price_notes=list(prices.notes), tests=tested,
+        rejected=[dict(symbol=k[0], time=k[1], reason=v) for k, v in sorted((rejects or {}).items(), key=lambda x: x[0][1])],
     )
 
 
@@ -542,7 +563,7 @@ def _add(a, b):
     return out
 
 
-def simulate_range(base, alerts_by_day, client, progress=None, tests=None):
+def simulate_range(base, alerts_by_day, client, progress=None, tests=None, rejects_by_day=None):
     """simulate() for each day with logged alerts, plus totals across the days. alerts_by_day: {date: [alerts]}."""
     days = sorted(alerts_by_day)
     per = []
@@ -550,7 +571,8 @@ def simulate_range(base, alerts_by_day, client, progress=None, tests=None):
         if _stop.is_set():
             raise Stopped()
         say = (lambda msg, n=n, d=d: progress(f"Day {n} of {len(days)} ({d:%d %b}): {msg}")) if progress else None
-        per.append(simulate(base, alerts_by_day[d], client, d, progress=say, tests=tests))
+        per.append(simulate(base, alerts_by_day[d], client, d, progress=say, tests=tests,
+                            rejects=(rejects_by_day or {}).get(d)))
         if len(days) > 1:
             drop_day(d.isoformat())     # keep memory flat on long runs
     zero = dict(count=0, wins=0, losses=0, net=0.0, win_rate=None)
@@ -582,6 +604,7 @@ def simulate_range(base, alerts_by_day, client, progress=None, tests=None):
         price_data={k: sum(r.get("price_data", {}).get(k, 0) for r in per) for k in (1, 5, 15, 0)},
         price_method={k: sum(r.get("price_method", {}).get(k, 0) for r in per) for k in ("new", "old")},
         price_notes=[f"{r['day']}: {n}" for r in per for n in r.get("price_notes", [])][:12],
+        rejected=[dict(x, day=r["day"]) for r in per for x in r.get("rejected", [])],
         tests={k: {r["day"]: r["tests"][k] for r in per if k in r.get("tests", {})}
                for k in {k for r in per for k in r.get("tests", {})}},
     )
@@ -675,7 +698,7 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
             _job.clear()
             _job.update(state="error", error="Groww keys aren't set, so price history can't be loaded.")
             return dict(_job)
-        by_day = {}
+        by_day, rejects_by_day = {}, {}
         cfg, candle = engine.cfg, None
         if uploads:
             texts = {b: t for b, t in uploads.items() if t and b in engine.books}
@@ -701,6 +724,7 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
                     a = parse_alerts(store.alerts_on(d))
                     if a:
                         by_day[day] = a
+                        rejects_by_day[day] = real_rejects(store, d)
         if not by_day:
             _job.clear()
             where = "in the uploaded files" if uploads else "logged by the bot"
@@ -723,7 +747,8 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
                 tests = advisor.entry_exit_variants(cfg, engine.books) if len(by_day) >= 5 else None
             except Exception:
                 tests = None
-            res = simulate_range(cfg, by_day, g.client(), progress=lambda msg: _job.update(progress=msg), tests=tests)
+            res = simulate_range(cfg, by_day, g.client(), progress=lambda msg: _job.update(progress=msg), tests=tests,
+                                 rejects_by_day=rejects_by_day)
             res["source"] = (f"Chartink export (uploaded), {candle}-min candles: an alert every candle the stock is in the file"
                              + (f", so alerts {candle} min apart and the no-alert timeout {cfg.timeout_minutes:g} min"
                                 if candle != engine.cfg.alert_interval_minutes else "")
@@ -789,7 +814,9 @@ def main():
         return 1
     print(f"{day}: {sum(1 for a in alerts if a[1] == 'main')} short-scan alerts, {sum(1 for a in alerts if a[1] == 'long')} "
           f"long-scan alerts (Groww 1-minute prices; paper only, no orders)")
-    res = simulate(base, alerts, GrowwBroker(base).client(), day, progress=print)
+    rejects = {(sym, (t or "")[11:16]): (note or "rejected")[:120] for sym, t, note in db.execute(
+        "SELECT symbol, entry_time, note FROM trades WHERE day = ? AND status = 'FAILED'", (str(day),))}
+    res = simulate(base, alerts, GrowwBroker(base).client(), day, progress=print, rejects=rejects)
     _print(res)
     print("Note: prices are 1-minute candles, so fills and stop-losses are close to, not exactly, what live trading gets.")
     return 0

@@ -2561,3 +2561,47 @@ def test_weekly_summary_on_friday(monkeypatch):
     msg = sent[-1]
     assert msg.startswith("📅 Week of 23 Nov") and "Tue 24 Nov" in msg and "Week P&L" in msg and "Trades: " in msg
     assert e.check_weekly_summary() is False
+
+
+def test_simulator_replays_groww_rejections(monkeypatch):
+    """14 Dec: alert TONBO,ESDS,E2E,TFCILTD at 10:00 with 2 slots. Groww rejected ESDS and E2E live, so the bot took
+    TONBO and TFCILTD. The replay must do the same, not put ESDS in TFCILTD's slot."""
+    import simulate_day as sd
+    from datetime import time as dtime, timedelta
+    monkeypatch.setattr(sd._time, "sleep", lambda *_: None)
+
+    class Flat:
+        SEGMENT_CASH, EXCHANGE_NSE = "CASH", "NSE"
+
+        def get_historical_candle_data(self, end_time, **k):
+            d, out = datetime.strptime(end_time[:10], "%Y-%m-%d"), []
+            for back in range(7):
+                m = datetime.combine(d - timedelta(days=back), dtime(9, 15))
+                while m.time() <= dtime(15, 29):
+                    out.append([m.isoformat(), 100, 100, 100, 100, 1000]); m += timedelta(minutes=1)
+            return {"candles": out}
+
+    day = datetime(2026, 12, 14).date()
+    at = datetime(2026, 12, 14, 10, 0, 9, tzinfo=IST)
+    alerts = [(at, "main", {"stocks": "TONBO,ESDS,E2E,TFCILTD", "trigger_prices": "100,100,100,100"})]
+    cfg = make_cfg(entry_start=t("10:00"), entry_end=t("12:00"), max_open_trades=999, max_trades_per_day=999,
+                   max_prior_move_pct=0)
+    cfg.total_max_open = 2
+    rejects = {("ESDS", "10:00"): "RMS circuit breach", ("E2E", "10:00"): "RMS circuit breach"}
+    r = sd.simulate(cfg, alerts, Flat(), day, rejects=rejects)
+    assert sorted(o["symbol"] for o in r["opportunities"] if o["taken"]) == ["TFCILTD", "TONBO"]
+    assert sorted(x["symbol"] for x in r["rejected"]) == ["E2E", "ESDS"]
+    r = sd.simulate(cfg, alerts, Flat(), day)              # without the real rejections: the old, wrong replay
+    assert sorted(o["symbol"] for o in r["opportunities"] if o["taken"]) == ["ESDS", "TONBO"]
+
+
+def test_real_rejects_read_from_the_bot_store():
+    import simulate_day as sd
+    s = Store(":memory:")
+    s.add_trade(day="2026-12-14", symbol="ESDS", side="SELL", qty=210, scan_name="x",
+                entry_time="2026-12-14T10:00:09+05:30", last_signal_at="2026-12-14T10:00:09+05:30",
+                status="FAILED", note="RMS:Rule: Check circuit limit", book="main")
+    s.add_trade(day="2026-12-14", symbol="TONBO", side="SELL", qty=138, scan_name="x",
+                entry_time="2026-12-14T10:00:09+05:30", last_signal_at="2026-12-14T10:00:09+05:30",
+                status="OPEN", book="main")
+    assert sd.real_rejects(s, "2026-12-14") == {("ESDS", "10:00"): "RMS:Rule: Check circuit limit"}
