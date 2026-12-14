@@ -2324,3 +2324,65 @@ def test_removed_rules_are_gone_and_exit_on_signal_always_on(monkeypatch):
     assert tr and tr["sl_price"] == 102.0 and b.broker.stops[tr["sl_order_id"]]["trigger"] == 102.0
     b.at("11:15")
     assert "exited AAA" in b.alert("BBB", "100")                             # leaves the alert: exits
+
+
+def test_short_skips_stock_at_lower_circuit(bot):
+    """E2E/ESDS 14 Dec: stuck at the lower circuit, Groww rejected the market sell (RMS circuit breach)."""
+    bot.broker.circuits["E2E"] = (438.90, 485.10, 438.90)     # at the lower circuit
+    bot.broker.circuits["ESDS"] = (950.10, 1050.10, 958.0)    # within 1% of it
+    bot.broker.circuits["TCS"] = (1900.0, 2100.0, 2000.0)     # far from it
+    bot.at("11:05")
+    r = bot.alert("E2E,ESDS,TCS", "438.9,958,2000")
+    assert r.startswith("entered SELL TCS")
+    assert "skipped E2E (at lower circuit (₹438.90, limit ₹438.90))" in r and "ESDS (at lower circuit" in r
+    assert [o["symbol"] for o in bot.broker.orders] == ["TCS"]
+
+
+def test_circuit_check_unavailable_still_trades(bot):
+    bot.broker.circuit_limits = lambda s: (_ for _ in ()).throw(RuntimeError("quote failed"))
+    bot.at("11:05")
+    assert "entered SELL INFY" in bot.alert("INFY", "1000")
+
+
+def test_long_skips_stock_at_upper_circuit(bot):
+    e = bot.app.engine
+    bot.broker.circuits["AAA"] = (900.0, 1100.0, 1095.0)
+    assert e._near_circuit("AAA", "BUY") == "at upper circuit (₹1,095.00, limit ₹1,100.00)"
+    assert e._near_circuit("AAA", "SELL") is None
+
+
+def test_exit_all_in_groww_app_then_panic_gives_no_stop_warning(monkeypatch):
+    """14 Dec: Exit all in the Groww app closed the position and cancelled its stop; then the panic button.
+    The bot records it as closed in the Groww app, sends no order and no 'stop-loss CANCELLED' warning."""
+    b = Bot(monkeypatch, max_prior_move_pct=0, max_open_trades=3, max_trades_per_day=9, fresh_signal_only=False)
+    b.at("11:00")
+    assert "entered SELL AAA" in b.alert("AAA")
+    br = b.app.engine.broker
+    t = b.store.active_trades()[0]
+    b.at("11:27")
+    br.stops[t["sl_order_id"]]["status"] = "CANCELLED"    # Groww cancelled it with Exit all
+    br.positions["AAA"] = 0                               # and closed the position
+    sent = []
+    monkeypatch.setattr(b.app.engine, "notify", lambda m: sent.append(m))
+    orders = len(br.orders)
+    assert b.client.post(f"/api/panic/{SECRET}").get_json()["closed"] == ["AAA"]
+    assert len(br.orders) == orders                       # nothing bought back
+    assert not any("CANCELLED" in m for m in sent)
+    assert b.store.trades_on("2026-11-27")[0]["exit_reason"] == "closed in Groww app"
+    b.tick()
+    assert br.stops and all(s["status"] != "OPEN" for s in br.stops.values())   # no new stop placed
+
+
+def test_stop_cancelled_while_position_open_still_warns_and_replaces(monkeypatch):
+    b = Bot(monkeypatch, max_prior_move_pct=0, max_open_trades=3, max_trades_per_day=9, fresh_signal_only=False)
+    b.at("11:00")
+    assert "entered SELL AAA" in b.alert("AAA")
+    br, e = b.app.engine.broker, b.app.engine
+    t = b.store.active_trades()[0]
+    b.at("11:05")
+    br.stops[t["sl_order_id"]]["status"] = "CANCELLED"
+    sent = []
+    monkeypatch.setattr(e, "notify", lambda m: sent.append(m))
+    assert e._stop_hit(b.store.active_trades()[0]) is False
+    assert any("CANCELLED" in m for m in sent)
+    assert b.store.active_trades()[0]["sl_order_id"] is None    # the tick places a new one

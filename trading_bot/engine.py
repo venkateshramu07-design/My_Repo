@@ -285,7 +285,7 @@ class Engine:
                 st = self.stretch(symbol, B.side, price)    # recorded with the trade, for analysis
                 run5 = self.run5(symbol) if B.side == "BUY" else None
                 candle = self.signal_candle(symbol, now) if B.side == "BUY" else None
-                reason = self._already_moved(symbol, B.side)
+                reason = self._already_moved(symbol, B.side) or self._near_circuit(symbol, B.side)
                 if reason:
                     skipped.append(f"{symbol} ({reason})")
                     continue
@@ -466,6 +466,29 @@ class Engine:
                 if moved > limit:
                     word = "fallen" if side == "SELL" else "risen"
                     return f"already {word} {abs(change):.1f}% today"
+        return None
+
+    CIRCUIT_GAP_PCT = 1.0
+
+    def _near_circuit(self, symbol, side):
+        """Reason to skip a stock within CIRCUIT_GAP_PCT of the circuit we'd trade into (lower for a short, upper
+        for a long), else None. There it often can't fill, and Groww rejects the market order (RMS circuit breach)."""
+        f = getattr(self.broker, "circuit_limits", None)
+        if not f:
+            return None
+        try:
+            c = f(symbol)
+        except Exception as e:
+            self.log.warning("Circuit limits unavailable for %s: %s", symbol, e)
+            return None
+        if not c:
+            return None
+        lo, hi, last = c
+        gap = self.CIRCUIT_GAP_PCT / 100
+        if side == "SELL" and last <= lo * (1 + gap):
+            return f"at lower circuit (₹{last:,.2f}, limit ₹{lo:,.2f})"
+        if side == "BUY" and last >= hi * (1 - gap):
+            return f"at upper circuit (₹{last:,.2f}, limit ₹{hi:,.2f})"
         return None
 
     def quantity(self, price):
@@ -651,6 +674,18 @@ class Engine:
             return True
         if status in DEAD:   # rejected (or cancelled outside the bot): the trade has no stop; place a new one
             self.log.warning("Stop-loss order of %s is %s: placing a new one", trade["symbol"], status)
+            # Groww cancels the stop itself when you close the position in the app: record that, no warning
+            # (only a minute after entry: Groww needs a moment to show a new position)
+            settled = not trade.get("entry_time") or \
+                self.now() - datetime.fromisoformat(trade["entry_time"]) >= timedelta(seconds=60)
+            try:
+                flat = settled and self._flat_in_groww(trade)
+            except Exception:
+                flat = False
+            if flat:
+                self.store.update_trade(trade["id"], sl_order_id=None)
+                trade["sl_order_id"] = None
+                return self._closed_in_groww(trade)
             if trade["id"] not in self._warned_stop_fail:
                 self._warned_stop_fail.add(trade["id"])
                 self.notify(f"WARNING: Groww shows the stop-loss of {trade['symbol']} as {status}. "

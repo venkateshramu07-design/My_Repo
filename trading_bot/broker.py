@@ -315,6 +315,17 @@ class GrowwBroker:
         g = self.client()
         return (g.get_positions_for_user(segment=g.SEGMENT_CASH, timeout=10) or {}).get("positions") or []
 
+    def circuit_limits(self, symbol):
+        """(lower circuit, upper circuit, last price) for today from Groww's quote, or None if Groww doesn't say."""
+        g = self.client()
+        q = g.get_quote(trading_symbol=symbol, exchange=self.cfg.exchange, segment=g.SEGMENT_CASH, timeout=5)
+        if not isinstance(q, dict):
+            return None
+        lo, hi, last = q.get("lower_circuit_limit"), q.get("upper_circuit_limit"), q.get("last_price")
+        if not (lo and hi and last):
+            return None
+        return float(lo), float(hi), float(last)
+
     def day_change_pct(self, symbol):
         """% change from yesterday's close to now, or None if it can't be read."""
         g = self.client()
@@ -476,6 +487,7 @@ class PaperBroker:
         self.positions = {}
         self.stops = {}
         self.day_change = {}  # test helper: symbol -> % change
+        self.circuits = {}    # test helper: symbol -> (lower, upper, last)
 
     def ltp(self, symbol):
         if self.data:
@@ -493,6 +505,17 @@ class PaperBroker:
                 return self.data.day_change_pct(symbol)
             except Exception as e:
                 log.warning("[PAPER] quote failed for %s: %s", symbol, e)
+        return None
+
+    def circuit_limits(self, symbol):
+        if symbol in self.circuits:
+            return self.circuits[symbol]
+        f = getattr(self.data, "circuit_limits", None)
+        if f:
+            try:
+                return f(symbol)
+            except Exception as e:
+                log.warning("[PAPER] circuit limits failed for %s: %s", symbol, e)
         return None
 
     def daily_stats(self, symbol, day, days=14):
