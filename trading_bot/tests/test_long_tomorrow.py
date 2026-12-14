@@ -28,8 +28,8 @@ DAY = 15   # Tue 15 Dec 2026
 
 
 class Day:
-    def __init__(self, monkeypatch):
-        for k, v in LIVE_ENV.items():
+    def __init__(self, monkeypatch, **env):
+        for k, v in {**LIVE_ENV, **env}.items():
             monkeypatch.setenv(k, v)
         for k in ("MAX_STRETCH", "STATUS_TIMES", "READY_TIME", "DECISION_START", "SIGNAL_TIMEOUT_MINUTES",
                   "TOTAL_STOP_AFTER_LOSS", "SECOND_ONLY_AFTER_WIN", "STOP_AFTER_LOSS"):
@@ -208,3 +208,77 @@ def test_unknown_position_check_knows_long_trades(day, monkeypatch):
     day.e.check_unknown_positions()
     monkeypatch.setattr(engine_mod.time, "monotonic", lambda: 20_000.0)
     assert day.e.check_unknown_positions() == ["XYZ"]
+
+
+@pytest.fixture
+def one_each(monkeypatch):
+    monkeypatch.setenv("FIRST_ONE_EACH_SIDE", "true")
+    d = Day(monkeypatch)
+    assert d.cfg.first_one_each_side
+    return d
+
+
+def test_first_trades_are_one_short_and_one_long(one_each):
+    d = one_each
+    d.at("10:00")
+    r = d.short("TONBO,TFCILTD")                 # 14 Dec 10:00: only the first short goes in
+    assert "entered SELL TONBO" in r and "TFCILTD" not in [t["symbol"] for t in d.store.active_trades()]
+    assert "the 2nd short waits until a trade of the day has closed" in r
+    assert "entered BUY LLL" in d.long("LLL,MMM") and d.open() == [("long", "LLL"), ("main", "TONBO")]
+
+
+def test_long_alert_first_still_leaves_a_slot_for_the_short(one_each):
+    d = one_each
+    d.at("10:00")
+    r = d.long("LLL,MMM")
+    assert "entered BUY LLL" in r and "entered BUY MMM" not in r
+    assert "entered SELL TONBO" in d.short("TONBO")
+
+
+def test_only_shorts_signalling_means_one_trade_until_a_close(one_each):
+    d = one_each
+    d.at("10:00")
+    d.short("TONBO,TFCILTD")
+    d.at("10:05"); r = d.short("TONBO,TFCILTD")
+    assert d.open() == [("main", "TONBO")] and "1 short trade already open" in r
+
+
+def test_after_a_trade_closes_either_side_fills_the_free_slots(one_each):
+    d = one_each
+    d.prices.update(TONBO=1443.0, LLL=1000.0, TFCILTD=160.0, NNN=50.0)
+    d.at("10:00"); d.short("TONBO"); d.long("LLL")
+    d.at("10:05"); d.short("TONBO"); d.long("")
+    d.at("10:10"); d.short("TONBO"); r = d.long("")
+    assert "exited LLL" in r                     # LLL missing from 2 long alerts: closed, no long waiting
+    d.at("10:15"); r = d.short("TONBO,TFCILTD")
+    assert "entered SELL TFCILTD" in r           # the free slot goes to the 2nd short
+    assert d.open() == [("main", "TFCILTD"), ("main", "TONBO")]
+    d.at("10:20"); assert "entered" not in d.long("NNN")   # total 2 still holds
+
+
+def test_one_each_side_off_by_default_and_ignored_without_long(day, monkeypatch):
+    assert day.cfg.first_one_each_side is False
+    monkeypatch.setenv("FIRST_ONE_EACH_SIDE", "true")
+    d = Day(monkeypatch, LONG_ENABLED="false")
+    assert "long" not in d.e.books
+    d.at("10:00")
+    r = d.short("TONBO,TFCILTD")                 # short only: both slots as before
+    assert "entered SELL TONBO" in r and "entered SELL TFCILTD" in r
+
+
+def test_closed_trade_refills_from_the_same_alert(one_each):
+    """The long that closes frees the slot at once: the next long in that same alert takes it."""
+    d = one_each
+    d.at("10:00"); d.short("TONBO"); d.long("LLL")
+    d.at("10:05"); d.short("TONBO"); d.long("MMM")
+    d.at("10:10"); d.short("TONBO"); r = d.long("MMM")
+    assert "exited LLL" in r and "entered BUY MMM" in r
+
+
+def test_one_each_side_on_the_dashboard_and_advisor(one_each):
+    import advisor
+    d = one_each
+    rules = d.client.get(f"/api/dashboard/{SECRET}").get_json()["rules"]
+    assert rules["first_one_each_side"] is True
+    keys = {x["key"]: x for x in advisor.entry_exit_variants(d.cfg, d.e.books)}
+    assert keys["one_each"]["settings"] == {"FIRST_ONE_EACH_SIDE": "false"}

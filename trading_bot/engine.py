@@ -363,11 +363,23 @@ class Engine:
         mine = len(self.store.active_trades(B.name))
         if mine >= B.max_open:
             return f"max {B.max_open} open trades reached" if during else f"{mine} trade(s) already open (max {B.max_open})"
+        if mine >= 1 and self._one_each_side_now():
+            word = "long" if B.name == "long" else "short"
+            return (f"first trades: 1 short + 1 long, so the 2nd {word} waits until a trade of the day has closed"
+                    if during else f"1 {word} trade already open (1 per side until a trade of the day has closed)")
         total = getattr(self.cfg, "total_max_open", 0)
         if total and len(self.store.active_trades()) >= total:
             return (f"max {total} open trades reached, long + short" if during
                     else f"{len(self.store.active_trades())} trade(s) already open, long + short (max {total})")
         return None
+
+    def _one_each_side_now(self):
+        """FIRST_ONE_EACH_SIDE with the long side on: until any trade of today has closed, each side holds at most 1
+        trade (the first trades are 1 short + 1 long); after that, a free slot goes to whichever side signals."""
+        if not getattr(self.cfg, "first_one_each_side", False) or len(self.books) < 2:
+            return False
+        today = self.now().date().isoformat()
+        return not any(t["status"] == "CLOSED" for t in self.store.trades_on(today))
 
     def _entry_blocked(self, now, B=None):
         B = B or self.books["main"]

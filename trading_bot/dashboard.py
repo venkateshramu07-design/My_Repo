@@ -524,6 +524,7 @@ def build(engine, store, cfg):
             max_prior_move_pct=cfg.max_prior_move_pct,
             stop_after_profit=getattr(cfg, "stop_after_profit", 0) or 0,
             max_stretch=getattr(cfg, "max_stretch", 0) or 0,
+            first_one_each_side=bool(getattr(cfg, "first_one_each_side", False) and len(engine.books) > 1),
             decision_start=f"{cfg.decision_start:%H:%M}" if cfg.decision_start else None,
             total_max_open=getattr(cfg, "total_max_open", 0), total_max_per_day=getattr(cfg, "total_max_per_day", 0),
             total_stop_after_loss=getattr(cfg, "total_stop_after_loss", False),
@@ -587,7 +588,8 @@ def report_text(engine, store, cfg, day=None):
             f"{cfg.total_max_per_day} a day" if cfg.total_max_per_day else "",
             ((f"first {cfg.total_initial_trades} freely, then one at a time until a loss" if cfg.total_initial_trades
               else ("no new trades after a loss" if cfg.total_losses_allowed == 1
-                    else f"no new trades after {cfg.total_losses_allowed} losses")) if cfg.total_stop_after_loss else "")) if x)
+                    else f"no new trades after {cfg.total_losses_allowed} losses")) if cfg.total_stop_after_loss else ""),
+            "first 1 short + 1 long, then either side" if getattr(cfg, "first_one_each_side", False) and len(engine.books) > 1 else "") if x)
     out = [f"TRADE BOT DAY REPORT {day} ({'PAPER' if cfg.dry_run else 'LIVE'}) - made {now:%H:%M} IST",
            f"Rules: window {cfg.entry_start:%H:%M}-{cfg.entry_end:%H:%M}, fresh only={cfg.fresh_signal_only}, no re-entry after a loss={cfg.no_reentry_after_loss}, {books}, "
            f"SL {cfg.stop_loss_pct:g}%, timeout {f"{cfg.timeout_minutes:g} min" if cfg.timeout_minutes else "off"}{f", exit after {cfg.exit_after_missed} missed alerts" if cfg.exit_after_missed > 1 else ""}, square-off {cfg.square_off_time:%H:%M}, "

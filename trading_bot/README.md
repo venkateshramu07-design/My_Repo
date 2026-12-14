@@ -141,6 +141,11 @@ price. Long trades only react to long alerts; short trades only to short alerts.
 
 The Simulator can test the long side from an uploaded long-scan export even while `LONG_ENABLED=false`.
 
+`FIRST_ONE_EACH_SIDE=true` (with the long side on): the day's first trades are 1 short + 1 long. Each side holds at
+most 1 trade until a trade of the day has closed; after that, a free slot goes to whichever side signals first.
+`TOTAL_MAX_OPEN` still caps both sides together. Example with `TOTAL_MAX_OPEN=2`: 10:00 short TONBO + long LLL;
+TFCILTD waits. LLL closes at 10:40: the next stock from either alert takes its place (it may be TFCILTD).
+
 The dashboard's 📋 Report takes a date range (From / To), or `/api/report/<secret>?from=YYYY-MM-DD&to=YYYY-MM-DD`.
 
 
