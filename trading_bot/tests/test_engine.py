@@ -2446,3 +2446,29 @@ def test_telegram_status_command_only_for_own_chat(monkeypatch):
     assert telegram_reply(b.app.engine, cfg, msg(7, "/status")) is None      # a stranger gets nothing
     assert "/status" in telegram_reply(b.app.engine, cfg, msg(42, "/start"))
     assert telegram_reply(b.app.engine, cfg, msg(42, "hello")) is None
+
+
+def test_status_updates_at_set_times_once_each(monkeypatch):
+    b, sent = _telegram_bot(monkeypatch)
+    e = b.app.engine
+    e.cfg.status_times = (t("10:05"), t("11:05"), t("12:05"))
+    b.at("10:04")
+    assert e.check_status_times() == 0
+    b.at("10:05")
+    assert e.check_status_times() == 1 and sent[-1].startswith("🕙 10:05 update")
+    b.at("10:06")
+    assert e.check_status_times() == 0                  # once
+    b.at("11:50")                                       # bot was down at 11:05: too late, skip it
+    assert e.check_status_times() == 0
+    b.at("12:05")
+    assert e.check_status_times() == 1 and sent[-1].startswith("🕙 12:05 update")
+    b.at("10:05", day=28)                               # Saturday: none
+    assert e.check_status_times() == 0
+
+
+def test_status_times_setting(monkeypatch):
+    monkeypatch.setenv("STATUS_TIMES", "10:05, 11:05,12:05")
+    monkeypatch.setenv("WEBHOOK_SECRET", "x" * 20)
+    assert Config.from_env().status_times == (t("10:05"), t("11:05"), t("12:05"))
+    monkeypatch.setenv("STATUS_TIMES", "")
+    assert Config.from_env().status_times == ()

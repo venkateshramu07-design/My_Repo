@@ -899,6 +899,24 @@ class Engine:
 
     SUMMARY_DELAY_MINUTES = 5
 
+    STATUS_LATE_MINUTES = 30
+
+    def check_status_times(self):
+        """STATUS_TIMES (e.g. 10:05,11:05,12:05): the /status report to Telegram at those times on weekdays, once
+        each (not if the bot was down until more than 30 minutes after one)."""
+        now = self.now()
+        if now.weekday() >= 5:
+            return 0
+        sent, day, clock = 0, now.date().isoformat(), now.replace(tzinfo=None)
+        for at in getattr(self.cfg, "status_times", ()) or ():
+            due = datetime.combine(now.date(), at)
+            key = f"status_sent_{at:%H:%M}"
+            if due <= clock < due + timedelta(minutes=self.STATUS_LATE_MINUTES) and self.store.get_setting(key) != day:
+                self.store.set_setting(key, day)
+                self.notify(self.status_text(now, title=f"🕙 {at:%H:%M} update"))
+                sent += 1
+        return sent
+
     def check_daily_summary(self):
         """Once a trading day, a few minutes after the square-off: today's trades and P&L to Telegram."""
         now = self.now()
@@ -982,6 +1000,10 @@ class Engine:
                     self.log.exception("Check of %s failed", active["symbol"])
             if self.store.active_trades():
                 self.check_loss_limit()
+            try:
+                self.check_status_times()
+            except Exception:
+                self.log.exception("Status update failed")
             try:
                 self.check_daily_summary()
             except Exception:

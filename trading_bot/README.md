@@ -164,4 +164,4 @@ It can't help when the whole server is down: use an outside monitor (e.g. Uptime
 With `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` set, the bot messages every entry and exit (each exit also shows the
 day's P&L so far, after charges), sends a day summary at 15:20 on weekdays (open and closed trades, wins/losses,
 day P&L), and answers `/status` (or `status`, `/pnl`) in your chat with the same report at any time. Only your own
-chat gets answers.
+chat gets answers. `STATUS_TIMES=10:05,11:05,12:05` also sends that report at those times on weekdays.
