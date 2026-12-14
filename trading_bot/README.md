@@ -147,3 +147,14 @@ gives exactly the same 102 trades (89 short, 13 long). Up to ₹75,000 margin in
 
 The dashboard's 📋 Report takes a date range (From / To), or `/api/report/<secret>?from=YYYY-MM-DD&to=YYYY-MM-DD`.
 
+
+## Watchdog (Telegram alert when the bot is down)
+
+`watchdog.py` runs every minute from cron, separately from the bot. If the bot doesn't answer, or its background
+checks (stop-loss, signal exits, square-off) haven't run for 3 minutes, two checks in a row, it sends a Telegram
+message with the open trades read straight from the database; it repeats every 15 minutes and says when the bot is
+back. It uses the same `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` as the bot. Install:
+
+    (crontab -l 2>/dev/null | grep -v watchdog.py; echo "* * * * * cd $HOME/My_Repo/trading_bot && /usr/bin/python3 watchdog.py >> data/watchdog.log 2>&1") | crontab -
+
+It can't help when the whole server is down: use an outside monitor (e.g. UptimeRobot) on `http://<server>:8000/health`.

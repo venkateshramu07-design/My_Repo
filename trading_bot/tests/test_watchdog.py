@@ -1,0 +1,75 @@
+import sqlite3
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import watchdog  # noqa: E402
+
+
+def setup(tmp_path, monkeypatch, health, trades=()):
+    monkeypatch.setattr(watchdog, "STATE", tmp_path / "state.json")
+    monkeypatch.setattr(watchdog, "check", lambda url=None: health[0])
+    db = tmp_path / "t.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE trades (symbol, side, qty, entry_price, status)")
+    con.executemany("INSERT INTO trades VALUES (?,?,?,?,?)", trades)
+    con.commit()
+    con.close()
+    sent = []
+    env = {"DB_PATH": str(db), "TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1"}
+    return env, sent, (lambda e, text: sent.append(text) or True)
+
+
+def test_alerts_after_two_bad_checks_with_open_trades_then_back(tmp_path, monkeypatch):
+    health = ["DOWN: the bot is not answering (URLError)"]
+    env, sent, sender = setup(tmp_path, monkeypatch, health,
+                              [("TONBO", "SELL", 300, 120.5, "OPEN"), ("OLD", "SELL", 1, 1, "CLOSED")])
+    watchdog.run(0, env=env, sender=sender)
+    assert sent == []                                  # one bad check: a normal restart, no alert
+    watchdog.run(60, env=env, sender=sender)
+    assert len(sent) == 1 and "DOWN" in sent[0] and "TONBO SHORT x300 @ ₹120.50" in sent[0] and "OLD" not in sent[0]
+    watchdog.run(120, env=env, sender=sender)
+    assert len(sent) == 1                              # no spam
+    watchdog.run(60 + 15 * 60, env=env, sender=sender)
+    assert len(sent) == 2 and "(still)" in sent[1]     # reminder every 15 min
+    health[0] = None
+    watchdog.run(2000, env=env, sender=sender)
+    assert "back" in sent[2]
+    watchdog.run(2060, env=env, sender=sender)
+    assert len(sent) == 3
+
+
+def test_quick_restart_never_alerts(tmp_path, monkeypatch):
+    health = ["DOWN"]
+    env, sent, sender = setup(tmp_path, monkeypatch, health)
+    watchdog.run(0, env=env, sender=sender)
+    health[0] = None
+    watchdog.run(60, env=env, sender=sender)
+    assert sent == []
+
+
+def test_stuck_loop_and_down_detection(monkeypatch):
+    import io
+    import json
+
+    class R(io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+    monkeypatch.setattr(watchdog.urllib.request, "urlopen", lambda u, timeout: R(json.dumps({"loop_age": 400}).encode()))
+    assert watchdog.check().startswith("STUCK")
+    monkeypatch.setattr(watchdog.urllib.request, "urlopen", lambda u, timeout: R(json.dumps({"loop_age": 3}).encode()))
+    assert watchdog.check() is None
+
+    def boom(u, timeout):
+        raise ConnectionRefusedError()
+    monkeypatch.setattr(watchdog.urllib.request, "urlopen", boom)
+    assert watchdog.check().startswith("DOWN")
+
+
+def test_heartbeat_endpoint(monkeypatch):
+    from test_engine import Bot
+    b = Bot(monkeypatch)
+    assert b.client.get("/heartbeat").get_json() == {"loop_age": None}
+    import time
+    b.app.engine.last_loop = time.monotonic() - 10
+    assert 9 <= b.client.get("/heartbeat").get_json()["loop_age"] <= 12

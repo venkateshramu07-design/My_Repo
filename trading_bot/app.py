@@ -223,6 +223,12 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
     def health():
         return "ok"
 
+    @app.get("/heartbeat")
+    def heartbeat():
+        """For watchdog.py: seconds since the background loop (stop-loss, exits, square-off) last ran."""
+        last = getattr(engine, "last_loop", None)
+        return {"loop_age": None if last is None else round(time.monotonic() - last, 1)}
+
     if start_timer:
         threading.Thread(target=_timer_loop, args=(engine,), daemon=True).start()
     return app
@@ -237,6 +243,7 @@ def _safe(fn, *args):
 
 def _timer_loop(engine):
     while True:
+        engine.last_loop = time.monotonic()
         try:
             engine.tick()
         except Exception:
