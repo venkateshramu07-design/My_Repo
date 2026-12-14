@@ -1024,6 +1024,39 @@ def test_simulator_replays_uploaded_export(bot):
     assert bot.store.trades_on("2026-11-26") == []          # the real bot's records are untouched
 
 
+def test_simulator_replays_one_minute_export_every_5_minutes(bot):
+    """End to end: a 1-minute export with live alerts every 5 minutes is replayed at the live alert times."""
+    import time as _t
+    import simulate_day
+    from datetime import datetime as _dt
+
+    class Client:
+        EXCHANGE_NSE, SEGMENT_CASH = "NSE", "CASH"
+        def get_historical_candle_data(self, trading_symbol, start_time, end_time, **k):
+            d = _dt.strptime(end_time[:10], "%Y-%m-%d")
+            start = int(_dt(d.year, d.month, d.day, 9, 15, tzinfo=IST).timestamp())
+            return {"candles": [[start + 60 * i, 1000 * (1 - 0.001 * min(i, 135)), 0, 0, 1000, 1] for i in range(375)]}
+
+    class Data:
+        def ltp(self, s): return None
+        def client(self): return Client()
+    bot.broker.data = Data()
+    bot.app.engine.cfg.alert_interval_minutes = 5
+    simulate_day._candles.clear()
+    csv_txt = '"Date","Symbol","Marketcapname","Sector"\n' + "".join(
+        f'"26-11-2026 10:{m:02d} am","AAA","Largecap","X"\n' for m in range(40, 50))
+    r = bot.client.post(f"/api/simulate/{SECRET}", json={"from": "2026-11-20", "to": "2026-11-30", "short_csv": csv_txt}).get_json()
+    for _ in range(600):
+        if r["state"] != "running":
+            break
+        _t.sleep(0.05)
+        r = bot.client.get(f"/api/simulate/{SECRET}").get_json()
+    assert r["state"] == "done", r
+    res = r["result"]
+    assert "replayed every 5 minutes like your live alerts" in res["source"] and res["candle_minutes"] == 5
+    assert res["alerts"]["short"] == 2          # 10:45 and 10:50 (the candles 10:44 and 10:49), not 10
+
+
 def test_simulator_stop(bot):
     import simulate_day
     simulate_day._job.clear(); simulate_day._job.update(state="running", progress="x")
@@ -2666,3 +2699,29 @@ def test_max_stretch_setting(monkeypatch):
     monkeypatch.setenv("MAX_STRETCH", "-1")
     with pytest.raises(ValueError):
         Config.from_env().validate()
+
+
+def test_one_minute_export_replayed_at_live_alert_times():
+    """Live alerts come every 5 minutes: a 1-minute Chartink export is replayed only at those times (the 1-min
+    candle 10:04 ends at 10:05, when the live alert fires), never in between."""
+    import simulate_day as sd
+    rows = ['"Date","Symbol","Marketcapname","Sector"']
+    for m in range(0, 11):   # 1-min candles 10:00 .. 10:10
+        rows.append(f'"14-12-2026 10:{m:02d} am","AAA","Midcap","X"')
+    rows.append('"14-12-2026 10:06 am","ONLYBETWEEN","Midcap","X"')
+    txt = "\n".join(rows)
+    assert sd.export_candle_minutes(txt) == 1
+    assert sd.alert_every(1, 5) == 5 and sd.alert_every(5, 5) is None and sd.alert_every(15, 5) is None
+    alerts = next(iter(sd.parse_chartink_export(txt, "main", 1, 5).values()))
+    assert [a[0].strftime("%H:%M:%S") for a in alerts] == ["10:05:09", "10:10:09"]
+    assert all("ONLYBETWEEN" not in a[2]["stocks"] for a in alerts)
+    assert len(next(iter(sd.parse_chartink_export(txt, "main", 1).values()))) == 11   # without it: every minute
+
+
+def test_advisor_no_longer_tests_stretch_limits():
+    import advisor
+    from engine import Engine
+    from simulate_day import SimBroker
+    cfg = make_cfg()
+    e = Engine(cfg, SimBroker(cfg), Store(":memory:"), quiet=True)
+    assert not [x for x in advisor.entry_exit_variants(cfg, e.books) if "stretch" in x["key"]]

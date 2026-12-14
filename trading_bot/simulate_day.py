@@ -647,10 +647,20 @@ def export_candle_minutes(text):
     return max((c for c in CANDLE_SIZES if g % c == 0), default=1)
 
 
-def parse_chartink_export(text, book, candle=None):
+def alert_every(candle, interval):
+    """Minutes between replayed alerts for an export on `candle`-minute candles when live alerts come every
+    `interval` minutes: a smaller candle that fits the interval (1-min export, 5-min alerts) is replayed only at the
+    live alert times, like the bot really gets it. None = every candle."""
+    if candle and interval and candle < interval and interval % candle == 0:
+        return interval
+    return None
+
+
+def parse_chartink_export(text, book, candle=None, every=None):
     """A Chartink backtest export (Date, Symbol, ...) as alerts: {date: [(alert time, book, payload)]}.
     Chartink labels each candle by its start; the alert for it arrives when it closes (+1 candle).
-    candle: the scan's candle in minutes (read from the file when not given)."""
+    candle: the scan's candle in minutes (read from the file when not given).
+    every: keep only the alerts that land on a live alert time (every `every` minutes from 9:15); None = all."""
     import csv as _csv
     import io
     candle = candle or export_candle_minutes(text)
@@ -665,6 +675,8 @@ def parse_chartink_export(text, book, candle=None):
             slots[t].append(sym)
     out = defaultdict(list)
     for t, syms in sorted(slots.items()):
+        if every and (t.hour * 60 + t.minute + candle - 555) % every:
+            continue   # between live alerts: the bot never sees this candle's result
         when = (t + timedelta(minutes=candle, seconds=9)).replace(tzinfo=IST)
         out[when.date()].append((when, book, {"stocks": ",".join(syms), "trigger_prices": "",
                                               "scan_name": "Chartink export (long)" if book == "long" else "Chartink export"}))
@@ -706,7 +718,7 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
             _job.update(state="error", error="Groww keys aren't set, so price history can't be loaded.")
             return dict(_job)
         by_day, rejects_by_day = {}, {}
-        cfg, candle = engine.cfg, None
+        cfg, candle, every = engine.cfg, None, None
         if uploads:
             texts = {b: t for b, t in uploads.items() if t and b in ("main", "long")}
             sizes = {export_candle_minutes(t) for t in texts.values()}
@@ -716,10 +728,11 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
                             + " and ".join(f"{c}-min" for c in sorted(sizes)) + "). Upload scans with the same candle.")
                 return dict(_job)
             candle = sizes.pop() if sizes else 15
-            cfg = config_for_candle(engine.cfg, candle)
+            every = alert_every(candle, engine.cfg.alert_interval_minutes)
+            cfg = engine.cfg if every else config_for_candle(engine.cfg, candle)
             merged = defaultdict(list)
             for book, text in texts.items():
-                for day, alerts in parse_chartink_export(text, book, candle).items():
+                for day, alerts in parse_chartink_export(text, book, candle, every).items():
                     merged[day] += alerts
             for day, alerts in merged.items():
                 if day_from <= day <= day_to and day.weekday() < 5:
@@ -763,11 +776,16 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
                 tests = None
             res = simulate_range(cfg, by_day, g.client(), progress=lambda msg: _job.update(progress=msg), tests=tests,
                                  rejects_by_day=rejects_by_day)
-            res["source"] = (f"Chartink export (uploaded), {candle}-min candles: an alert every candle the stock is in the file"
-                             + (f", so alerts {candle} min apart and the no-alert timeout {cfg.timeout_minutes:g} min"
-                                if candle != engine.cfg.alert_interval_minutes else "")
-                             if uploads else "live alerts logged by the bot")
-            res["candle_minutes"] = candle or engine.cfg.alert_interval_minutes
+            if uploads and every:
+                res["source"] = (f"Chartink export (uploaded), {candle}-min candles, replayed every {every} minutes "
+                                 f"like your live alerts (only the candles that end at a live alert time)")
+            elif uploads:
+                res["source"] = (f"Chartink export (uploaded), {candle}-min candles: an alert every candle the stock is in the file"
+                                 + (f", so alerts {candle} min apart and the no-alert timeout {cfg.timeout_minutes:g} min"
+                                    if candle != engine.cfg.alert_interval_minutes else ""))
+            else:
+                res["source"] = "live alerts logged by the bot"
+            res["candle_minutes"] = every or candle or engine.cfg.alert_interval_minutes
             try:
                 import advisor
                 res["advice"] = advisor.advise(cfg, books, res["opportunities"], res.get("tests"))
