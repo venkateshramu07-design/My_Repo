@@ -89,6 +89,7 @@ class Config:
     # a trade closes once its stock has been missing from this many alerts in a row (1 = the first alert without it)
     exit_after_missed: int = 1
     no_reentry_after_loss: bool = False   # no second trade today in a stock whose trade today lost (either side)
+    stop_after_profit: float = 0.0   # no new trades once today's booked P&L reaches this (0 = off)
     total_max_open: int = 0       # long + short open at the same time; 0 = only the per-side limits
     total_max_per_day: int = 0    # long + short trades a day; 0 = only the per-side limits
     # "keep going until a loss" for long + short together: the first TOTAL_INITIAL_TRADES of the day freely, then
@@ -154,6 +155,8 @@ class Config:
         cfg.long_entry_end = _time("LONG_ENTRY_END", "00:00") if os.getenv("LONG_ENTRY_END", "").strip() else None
         cfg.status_times = tuple(time(int(h), int(m)) for h, m in
                                  (x.strip().split(":") for x in os.getenv("STATUS_TIMES", "").split(",") if x.strip()))
+        raw = os.getenv("STOP_AFTER_PROFIT", "").strip()
+        cfg.stop_after_profit = float(raw) if raw else 0.0   # 0 = off
         cfg.ready_time = _time("READY_TIME", "00:00") if os.getenv("READY_TIME", "").strip() else None
         cfg.decision_start = _time("DECISION_START", "00:00") if os.getenv("DECISION_START", "").strip() else None
         if cfg.signal_timeout_minutes is None:   # not set: one alert interval + 1 minute

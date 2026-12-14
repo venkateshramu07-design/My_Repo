@@ -2605,3 +2605,36 @@ def test_real_rejects_read_from_the_bot_store():
                 entry_time="2026-12-14T10:00:09+05:30", last_signal_at="2026-12-14T10:00:09+05:30",
                 status="OPEN", book="main")
     assert sd.real_rejects(s, "2026-12-14") == {("ESDS", "10:00"): "RMS:Rule: Check circuit limit"}
+
+
+def test_stop_after_profit(monkeypatch):
+    """14 Dec: TFCILTD booked about ₹7,000 by 10:45; with STOP_AFTER_PROFIT=5000 no new trade after that, while the
+    open trade keeps its normal exit."""
+    b = Bot(monkeypatch, max_prior_move_pct=0, max_open_trades=3, max_trades_per_day=9, fresh_signal_only=False)
+    e = b.app.engine
+    e.cfg.stop_after_profit = 3000                   # test margin ₹20,000: TFCILTD books ~₹3,500
+    b.at("11:00")
+    assert "entered SELL TFCILTD" in b.alert("TFCILTD,TONBO", "161,1444")
+    b.at("11:45")
+    b.broker.ltp = lambda s: {"TFCILTD": 155.3, "TONBO": 1440.0, "APOLLO": 421.0}.get(s)
+    r = b.alert("TONBO,APOLLO", "1440,421")          # TFCILTD leaves the alert: closed, ~₹7,000 booked
+    assert "exited TFCILTD" in r and "day profit target reached" in r and "APOLLO" not in [t["symbol"] for t in b.store.active_trades()]
+    assert [t["symbol"] for t in b.store.active_trades()] == ["TONBO"]   # still held
+    b.at("11:50")
+    r = b.alert("APOLLO", "421")
+    assert "exited TONBO" in r and "no entry: day profit target reached" in r
+
+
+def test_stop_after_profit_off_by_default_and_setting(monkeypatch):
+    monkeypatch.setenv("WEBHOOK_SECRET", "x" * 20)
+    monkeypatch.delenv("STOP_AFTER_PROFIT", raising=False)
+    assert Config.from_env().stop_after_profit == 0
+    monkeypatch.setenv("STOP_AFTER_PROFIT", "5000")
+    assert Config.from_env().stop_after_profit == 5000
+
+
+def test_simulator_reason_for_profit_target():
+    import simulate_day as sd
+    cfg = make_cfg()
+    assert sd.miss_reason("no entry: day profit target reached (booked ₹6,962, target ₹5,000): no new trades today",
+                          "2026-11-27T11:50:00+05:30", cfg, "APOLLO") == "Day profit target reached"

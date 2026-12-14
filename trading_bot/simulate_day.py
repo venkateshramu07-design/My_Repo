@@ -389,6 +389,7 @@ def summarize(result, cfg):
 
 
 REASONS = [  # (text in the bot's decision, reason shown to you) — checked in this order
+    ("day profit target", "Day profit target reached"),
     ("daily loss limit", "Daily loss limit hit"),
     ("did not close in profit", "2nd trade only after a profit"),
     ("trade lost today", "Stopped after a losing trade"),
@@ -480,6 +481,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
                                  long_second_only_after_win=False, second_only_after_win=False, daily_loss_limit=0,
                                  stop_after_loss=False, long_stop_after_loss=False,   # every signal, even after a loss
                                  max_prior_move_pct=0,                                 # even ones that already moved,
+                                 stop_after_profit=0,                                  # even after the day's target,
                                  paper_capital=0)                                 # and no capital limit
     clock = [datetime.combine(day, time(9, 15), tzinfo=IST)]
     prices = HistoryPrices(client, day.isoformat(), clock, progress)

@@ -363,6 +363,11 @@ class Engine:
             word = "long " if B.name == "long" else ""
             return f"outside {word}entry window {start:%H:%M}-{end:%H:%M}"
         day = now.date().isoformat()
+        target = getattr(self.cfg, "stop_after_profit", 0) or 0
+        if target:
+            booked = self.day_pnl(now, live=False)
+            if booked >= target:
+                return f"day profit target reached (booked ₹{booked:,.0f}, target ₹{target:,.0f}): no new trades today"
         hit = self._loss_limit_hit(now)
         if hit is not None:
             return f"daily loss limit hit (today ₹{hit:,.0f}, limit −₹{self.cfg.daily_loss_limit:,.0f})"

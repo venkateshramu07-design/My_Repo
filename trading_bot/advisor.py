@@ -235,6 +235,12 @@ def entry_exit_variants(cfg, books):
       "enter a stock even if it was already in the alert before" if cfg.fresh_signal_only
       else "enter only stocks that weren't in the alert before",
       {"FRESH_SIGNAL_ONLY": "false" if cfg.fresh_signal_only else "true"}, fresh_signal_only=not cfg.fresh_signal_only)
+    now_target = getattr(cfg, "stop_after_profit", 0) or 0
+    for amt in (3000, 5000, 7000, 0):
+        if amt != now_target:
+            v(f"profit_stop={amt}", f"Stop new trades after ₹{amt:,} profit" if amt else "No profit stop",
+              f"no new trades once the day's booked profit reaches ₹{amt:,}" if amt
+              else f"keep trading after ₹{now_target:,.0f} profit", {"STOP_AFTER_PROFIT": str(amt)}, stop_after_profit=amt)
     for t in (time(14, 30), time(15, 0)):
         if t < cfg.square_off_time:
             v(f"squareoff={t:%H:%M}", f"Close everything at {t:%H:%M}",
