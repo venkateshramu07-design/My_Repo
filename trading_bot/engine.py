@@ -819,6 +819,12 @@ class Engine:
         if exit_price and trade["entry_price"]:
             sign = -1 if side == "SELL" else 1
             pnl = f" | P&L ~ ₹{sign * (exit_price - trade['entry_price']) * trade['qty']:.0f}"
+        try:
+            day = self.day_pnl(live=False)
+            closed = sum(1 for t in self.store.trades_on(self.now().date().isoformat()) if t["status"] == "CLOSED")
+            pnl += f"\nDay so far: ₹{day:,.0f} after charges ({closed} closed)"
+        except Exception as e:
+            self.log.warning("Day P&L unavailable: %s", e)
         self.notify(f"EXITED {symbol} ({reason}){pnl}" + (" [PAPER]" if self.cfg.dry_run else ""))
 
     # ---------- daily loss limit ----------
@@ -842,6 +848,71 @@ class Engine:
             sign = -1 if t["side"] == "SELL" else 1
             total += sign * (price - t["entry_price"]) * t["qty"] - charges(t["side"], t["entry_price"], price, t["qty"])
         return total
+
+    def status_text(self, now=None, title="📊 Today"):
+        """Open positions (live P&L) and closed trades of today, with the day's P&L after charges: the Telegram
+        /status reply and the end-of-day summary."""
+        from dashboard import charges
+        now = now or self.now()
+        day = now.date().isoformat()
+        trades = self.store.trades_on(day)
+        live = [t for t in trades if t["status"] == "OPEN"]
+        closed = [t for t in trades if t["status"] == "CLOSED" and t.get("exit_price") and t.get("entry_price")]
+
+        def net(t, price):
+            sign = -1 if t["side"] == "SELL" else 1
+            return sign * (price - t["entry_price"]) * t["qty"] - charges(t["side"], t["entry_price"], price, t["qty"])
+
+        def word(t):
+            return "SHORT" if t["side"] == "SELL" else "LONG"
+
+        lines = [f"{title} {now:%d %b %H:%M}" + (" [PAPER]" if self.cfg.dry_run else "")]
+        total, open_total = 0.0, 0.0
+        lines.append(f"\nOpen ({len(live)}):" if live else "\nOpen: none")
+        for t in live:
+            try:
+                px = self.broker.ltp(t["symbol"])
+            except Exception:
+                px = None
+            if px and t.get("entry_price"):
+                n = net(t, px)
+                open_total += n
+                lines.append(f"• {t['symbol']} {word(t)} x{t['qty']} @ {t['entry_price']:.2f}, now {px:.2f}: ₹{n:,.0f}")
+            else:
+                lines.append(f"• {t['symbol']} {word(t)} x{t['qty']} @ {t.get('entry_price') or 0:.2f} (no live price)")
+        lines.append(f"\nClosed ({len(closed)}):" if closed else "\nClosed: none")
+        wins = 0
+        for t in closed:
+            n = net(t, t["exit_price"])
+            total += n
+            wins += n > 0
+            when = (t.get("exit_time") or "")[11:16]
+            lines.append(f"• {t['symbol']} {word(t)} {t['entry_price']:.2f} → {t['exit_price']:.2f}: ₹{n:,.0f}"
+                         + (f" ({t.get('exit_reason')}, {when})" if t.get("exit_reason") else ""))
+        lines.append("")
+        if closed:
+            lines.append(f"Booked: ₹{total:,.0f} ({wins} won, {len(closed) - wins} lost)")
+        if live:
+            lines.append(f"Open P&L: ₹{open_total:,.0f}")
+        lines.append(f"Day P&L: ₹{total + open_total:,.0f} after charges")
+        return "\n".join(lines)
+
+    SUMMARY_DELAY_MINUTES = 5
+
+    def check_daily_summary(self):
+        """Once a trading day, a few minutes after the square-off: today's trades and P&L to Telegram."""
+        now = self.now()
+        if now.weekday() >= 5:
+            return False
+        at = datetime.combine(now.date(), self.cfg.square_off_time) + timedelta(minutes=self.SUMMARY_DELAY_MINUTES)
+        if now.replace(tzinfo=None) < at:
+            return False
+        day = now.date().isoformat()
+        if self.store.get_setting("summary_sent") == day:
+            return False
+        self.store.set_setting("summary_sent", day)
+        self.notify(self.status_text(now, title="🧾 Day summary"))
+        return True
 
     def _loss_limit_hit(self, now):
         """Today's P&L if the daily loss limit has been hit, else None. Survives restarts (booked losses count)."""
@@ -911,6 +982,10 @@ class Engine:
                     self.log.exception("Check of %s failed", active["symbol"])
             if self.store.active_trades():
                 self.check_loss_limit()
+            try:
+                self.check_daily_summary()
+            except Exception:
+                self.log.exception("Daily summary failed")
 
     GROWW_DOWN_WARN_SECONDS = 120
 

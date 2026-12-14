@@ -158,3 +158,10 @@ back. It uses the same `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` as the bot. Ins
     (crontab -l 2>/dev/null | grep -v watchdog.py; echo "* * * * * cd $HOME/My_Repo/trading_bot && /usr/bin/python3 watchdog.py >> data/watchdog.log 2>&1") | crontab -
 
 It can't help when the whole server is down: use an outside monitor (e.g. UptimeRobot) on `http://<server>:8000/health`.
+
+## Telegram reports
+
+With `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` set, the bot messages every entry and exit (each exit also shows the
+day's P&L so far, after charges), sends a day summary at 15:20 on weekdays (open and closed trades, wins/losses,
+day P&L), and answers `/status` (or `status`, `/pnl`) in your chat with the same report at any time. Only your own
+chat gets answers.

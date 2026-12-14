@@ -2386,3 +2386,63 @@ def test_stop_cancelled_while_position_open_still_warns_and_replaces(monkeypatch
     assert e._stop_hit(b.store.active_trades()[0]) is False
     assert any("CANCELLED" in m for m in sent)
     assert b.store.active_trades()[0]["sl_order_id"] is None    # the tick places a new one
+
+
+def _telegram_bot(monkeypatch):
+    b = Bot(monkeypatch, max_prior_move_pct=0, max_open_trades=3, max_trades_per_day=9, fresh_signal_only=False)
+    sent = []
+    monkeypatch.setattr(b.app.engine, "notify", lambda m: sent.append(m))
+    return b, sent
+
+
+def test_exit_message_shows_day_pnl_so_far(monkeypatch):
+    b, sent = _telegram_bot(monkeypatch)
+    b.at("11:00")
+    b.alert("AAA", "1000")
+    b.at("11:05")
+    b.broker.ltp = lambda s: 990.0
+    b.alert("BBB", "500")
+    exit_msg = next(m for m in sent if m.startswith("EXITED AAA"))
+    assert "Day so far: ₹" in exit_msg and "(1 closed)" in exit_msg
+
+
+def test_status_text_lists_open_and_closed_with_day_pnl(monkeypatch):
+    b, sent = _telegram_bot(monkeypatch)
+    b.at("11:00")
+    b.alert("AAA,BBB", "1000,500")
+    b.at("11:05")
+    b.broker.ltp = lambda s: {"AAA": 990.0, "BBB": 495.0}[s]
+    b.alert("BBB", "495")                  # AAA leaves the alert: closed at 990
+    txt = b.app.engine.status_text()
+    assert "Open (1):" in txt and "BBB SHORT" in txt and "now 495.00" in txt
+    assert "Closed (1):" in txt and "AAA SHORT 1000.00 → 990.00" in txt and "1 won, 0 lost" in txt
+    assert "Day P&L: ₹" in txt
+
+
+def test_daily_summary_sent_once_after_square_off(monkeypatch):
+    b, sent = _telegram_bot(monkeypatch)
+    e = b.app.engine
+    b.at("15:10")
+    assert e.check_daily_summary() is False
+    b.at("15:21")
+    assert e.check_daily_summary() is True
+    assert sent[-1].startswith("🧾 Day summary") and "Open: none" in sent[-1]
+    b.at("15:30")
+    assert e.check_daily_summary() is False
+    b.at("15:21", day=28)                    # a Saturday: no summary
+    assert e.check_daily_summary() is False
+    b.at("15:21", day=30)                    # Monday: again
+    assert e.check_daily_summary() is True
+
+
+def test_telegram_status_command_only_for_own_chat(monkeypatch):
+    from app import telegram_reply
+    b, _ = _telegram_bot(monkeypatch)
+    cfg = b.app.engine.cfg
+    cfg.telegram_chat_id = "42"
+    msg = lambda chat, text: {"update_id": 1, "message": {"chat": {"id": chat}, "text": text}}
+    assert telegram_reply(b.app.engine, cfg, msg(42, "/status")).startswith("📊 Today")
+    assert telegram_reply(b.app.engine, cfg, msg(42, "Status")).startswith("📊 Today")
+    assert telegram_reply(b.app.engine, cfg, msg(7, "/status")) is None      # a stranger gets nothing
+    assert "/status" in telegram_reply(b.app.engine, cfg, msg(42, "/start"))
+    assert telegram_reply(b.app.engine, cfg, msg(42, "hello")) is None

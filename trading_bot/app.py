@@ -231,6 +231,8 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
 
     if start_timer:
         threading.Thread(target=_timer_loop, args=(engine,), daemon=True).start()
+        if cfg.telegram_bot_token and cfg.telegram_chat_id:
+            threading.Thread(target=_telegram_loop, args=(engine, cfg), daemon=True).start()
     return app
 
 
@@ -239,6 +241,41 @@ def _safe(fn, *args):
         log.info("Result: %s", fn(*args))
     except Exception:
         log.exception("Alert handling failed")
+
+
+TELEGRAM_COMMANDS = ("/status", "status", "/pnl", "pnl", "/positions", "positions")
+
+
+def telegram_reply(engine, cfg, update):
+    """The answer to one Telegram message, or None. Only your own chat (TELEGRAM_CHAT_ID) gets answers."""
+    msg = update.get("message") or {}
+    if str((msg.get("chat") or {}).get("id")) != str(cfg.telegram_chat_id):
+        return None
+    text = (msg.get("text") or "").strip().lower().split("@")[0]
+    if text in TELEGRAM_COMMANDS:
+        return engine.status_text()
+    if text in ("/start", "/help", "help"):
+        return "Send /status for open positions, closed trades and today's P&L."
+    return None
+
+
+def _telegram_loop(engine, cfg):
+    """Answers /status in Telegram (long polling: Telegram holds each request up to 50 s until a message comes)."""
+    import requests
+    base = f"https://api.telegram.org/bot{cfg.telegram_bot_token}"
+    offset = None
+    while True:
+        try:
+            r = requests.get(f"{base}/getUpdates", params={"timeout": 50, "offset": offset}, timeout=60)
+            for u in r.json().get("result") or []:
+                offset = u["update_id"] + 1
+                reply = telegram_reply(engine, cfg, u)
+                if reply:
+                    requests.post(f"{base}/sendMessage", json={"chat_id": cfg.telegram_chat_id, "text": reply},
+                                  timeout=10)
+        except Exception:
+            log.exception("Telegram command check failed")
+            time.sleep(10)
 
 
 def _timer_loop(engine):
