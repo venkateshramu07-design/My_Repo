@@ -417,6 +417,15 @@ def miss_reason(decision, entry_at, cfg, symbol=None):
                 return "Stock lost earlier today"
         if "every signal is a stock that lost" in text:
             return "Stock lost earlier today"
+    if symbol and "stretch " in text:
+        for part in text.split(";"):
+            for piece in part.split("), "):
+                piece = piece.strip()
+                for head in ("no entry: skipped ", "skipped "):
+                    if piece.startswith(head):
+                        piece = piece[len(head):]
+                if piece.split(" ")[0] == symbol.lower() and "(stretch " in piece:
+                    return "Already moved too far (MAX_STRETCH)"
     if symbol and ("already fallen" in text or "already risen" in text):
         for part in text.split(";"):
             for piece in part.split("), "):
@@ -477,6 +486,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
                                  stop_after_loss=False,   # every signal, even after a loss
                                  max_prior_move_pct=0,                                 # even ones that already moved,
                                  stop_after_profit=0,                                  # even after the day's target,
+                                 max_stretch=0,                                        # even too-stretched ones,
                                  paper_capital=0)                                 # and no capital limit
     clock = [datetime.combine(day, time(9, 15), tzinfo=IST)]
     prices = HistoryPrices(client, day.isoformat(), clock, progress)

@@ -2629,3 +2629,40 @@ def test_pick_order_variants_offered_to_simulator():
     books = {"main": Book("main", "SELL", 2, 9, 1, False)}
     keys = {x["key"] for x in advisor.entry_exit_variants(cfg, books)}
     assert {"pick=fallen_most", "pick=fallen_least", "pick=volume"} <= keys and "pick=list" not in keys
+
+
+def test_max_stretch_skips_stocks_that_already_fell_too_far(monkeypatch):
+    """MAX_STRETCH=0.6: FAR has fallen 1.5 normal daily ranges (skipped), NEAR 0.25 (taken); a stock without
+    Groww daily data is traded anyway."""
+    b = Bot(monkeypatch, max_open_trades=3, max_prior_move_pct=0)
+    b.broker.data = _StretchData()
+    b.app.engine.cfg.max_stretch = 0.6
+    b.at("11:00")
+    r = b.alert("FAR,NEAR,NODATA", "100,100,100")
+    assert "entered SELL NEAR" in r and "entered SELL NODATA" in r and "entered SELL FAR" not in r
+    assert "skipped FAR (stretch 1.50, limit 0.6)" in r
+    import simulate_day as sd
+    assert sd.miss_reason(r, "2026-11-27T11:00:00+05:30", make_cfg(), "FAR") == "Already moved too far (MAX_STRETCH)"
+    assert sd.miss_reason(r, "2026-11-27T11:00:00+05:30", make_cfg(), "NEAR") != "Already moved too far (MAX_STRETCH)"
+
+
+def test_max_stretch_exactly_at_the_limit_is_skipped(monkeypatch):
+    b = Bot(monkeypatch, max_open_trades=2, max_prior_move_pct=0)
+    b.broker.data = _StretchData()
+    b.app.engine.cfg.max_stretch = 0.25           # NEAR is exactly 0.25: "below 0.25" only
+    b.at("11:00")
+    r = b.alert("NEAR", "100")
+    assert "entered" not in r and "stretch 0.25, limit 0.25" in r
+
+
+def test_max_stretch_setting(monkeypatch):
+    monkeypatch.setenv("WEBHOOK_SECRET", "x" * 20)
+    monkeypatch.delenv("MAX_STRETCH", raising=False)
+    assert Config.from_env().max_stretch == 0
+    monkeypatch.setenv("MAX_STRETCH", "0.6")
+    cfg = Config.from_env()
+    assert cfg.max_stretch == 0.6
+    cfg.validate()
+    monkeypatch.setenv("MAX_STRETCH", "-1")
+    with pytest.raises(ValueError):
+        Config.from_env().validate()

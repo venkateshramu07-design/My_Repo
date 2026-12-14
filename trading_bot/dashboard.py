@@ -523,6 +523,7 @@ def build(engine, store, cfg):
             code_version=_version(),
             max_prior_move_pct=cfg.max_prior_move_pct,
             stop_after_profit=getattr(cfg, "stop_after_profit", 0) or 0,
+            max_stretch=getattr(cfg, "max_stretch", 0) or 0,
             decision_start=f"{cfg.decision_start:%H:%M}" if cfg.decision_start else None,
             total_max_open=getattr(cfg, "total_max_open", 0), total_max_per_day=getattr(cfg, "total_max_per_day", 0),
             total_stop_after_loss=getattr(cfg, "total_stop_after_loss", False),

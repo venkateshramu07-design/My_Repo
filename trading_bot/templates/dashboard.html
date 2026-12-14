@@ -706,6 +706,7 @@
       `<dt>Exit</dt><dd>${(r.exit_after_missed || 1) > 1 ? `When the stock is missing from ${r.exit_after_missed} alerts in a row` : "When Chartink stops sending the stock"} · ${r.timeout_min ? r.timeout_min + "-min signal timeout" : "no signal timeout"} · ${r.stop_loss_pct}% stop-loss · all closed at ${esc(r.square_off)}</dd>
       <dt>Daily loss limit</dt><dd>${D.loss_limit && D.loss_limit.limit ? `Stop for the day at −${inr(D.loss_limit.limit)} (booked + open, after charges): close everything, no new trades` : "Off"}</dd>
       ${r.stop_after_profit ? `<dt>Stop after profit</dt><dd>No new trades once today's booked profit reaches ₹${Number(r.stop_after_profit).toLocaleString("en-IN")} (open trades keep their normal exits)</dd>` : ""}
+      ${r.max_stretch ? `<dt>Max stretch</dt><dd>Take a stock only if it has moved less than ${r.max_stretch} of its normal daily range our way today (skip ${r.max_stretch} or more)</dd>` : ""}
       ${r.max_prior_move_pct ? `<dt>Already moved</dt><dd>Skip a stock already ${r.max_prior_move_pct}%+ your way today</dd>` : ""}
       <dt>Chartink alerts</dt><dd>every ${r.alert_interval || 15} minutes${r.decision_start ? ` · only alerts from ${esc(r.decision_start)} count for fresh / in-a-row checks` : ""}</dd>
       ${r.code_version ? `<dt>Bot version</dt><dd class="mono">${esc(r.code_version)}</dd>` : ""}

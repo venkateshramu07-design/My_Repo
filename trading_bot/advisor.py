@@ -253,6 +253,12 @@ def entry_exit_variants(cfg, books):
             v(f"profit_stop={amt}", f"Stop new trades after ₹{amt:,} profit" if amt else "No profit stop",
               f"no new trades once the day's booked profit reaches ₹{amt:,}" if amt
               else f"keep trading after ₹{now_target:,.0f} profit", {"STOP_AFTER_PROFIT": str(amt)}, stop_after_profit=amt)
+    now_st = getattr(cfg, "max_stretch", 0) or 0
+    for lim in (0.4, 0.6, 0.8, 0):
+        if lim != now_st:
+            v(f"stretch={lim}", f"Skip stocks stretched {lim}+" if lim else "No stretch limit",
+              f"skip a stock that already moved {lim} of its normal daily range our way" if lim
+              else f"take stocks even if stretched {now_st:g}+", {"MAX_STRETCH": str(lim)}, max_stretch=lim)
     for t in (time(14, 30), time(15, 0)):
         if t < cfg.square_off_time:
             v(f"squareoff={t:%H:%M}", f"Close everything at {t:%H:%M}",
@@ -625,7 +631,7 @@ def advise(cfg, books, opps, tests=None):
             seen_keys.add(k)
     good = once
     fine = []
-    names = {"ENTRY_END": "Short window end", "ENTRY_START": "Short window start", "TOTAL_MAX_OPEN": "Trades open at a time", "PICK_ORDER": "Which stock first",
+    names = {"ENTRY_END": "Short window end", "ENTRY_START": "Short window start", "TOTAL_MAX_OPEN": "Trades open at a time", "PICK_ORDER": "Which stock first", "MAX_STRETCH": "Max stretch",
              "TOTAL_LOSSES_ALLOWED": "Stop after losses", "TOTAL_STOP_AFTER_LOSS": "Stop after losses",
              "TOTAL_MAX_PER_DAY": "Trades a day", "LONG_ENABLED": "Trading both sides",
              "CONFIRM_ALERTS": "Short: alerts in a row",

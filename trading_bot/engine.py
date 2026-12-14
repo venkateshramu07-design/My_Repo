@@ -279,7 +279,8 @@ class Engine:
                 st = self.stretch(symbol, B.side, price)    # recorded with the trade, for analysis
                 run5 = self.run5(symbol) if B.side == "BUY" else None
                 candle = self.signal_candle(symbol, now) if B.side == "BUY" else None
-                reason = self._already_moved(symbol, B.side) or self._near_circuit(symbol, B.side)
+                reason = (self._too_stretched(symbol, st) or self._already_moved(symbol, B.side)
+                          or self._near_circuit(symbol, B.side))
                 if reason:
                     skipped.append(f"{symbol} ({reason})")
                     continue
@@ -471,6 +472,17 @@ class Engine:
             self.log.warning("Nifty daily range unavailable: %s", e)
             return None
         return round(d["range"], 2) if d and d.get("range") else None
+
+    def _too_stretched(self, symbol, st):
+        """Reason to skip if the stock already moved MAX_STRETCH or more normal daily ranges our way today, else None.
+        Unknown stretch (Groww has no daily data): trade it anyway, as the other price checks do."""
+        limit = getattr(self.cfg, "max_stretch", 0) or 0
+        if not limit:
+            return None
+        if st is None:
+            self.log.warning("Can't check MAX_STRETCH for %s (no daily data from Groww); trading it anyway", symbol)
+            return None
+        return f"stretch {st:.2f}, limit {limit:g}" if st >= limit else None
 
     def _already_moved(self, symbol, side=None):
         """Reason to skip if the stock already moved too far our way today, else None."""

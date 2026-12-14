@@ -172,6 +172,11 @@ chat gets answers. `STATUS_TIMES=10:05,11:05,12:05` also sends that report at th
 - **Weekly summary** Fridays at 15:25.
 - **Server health** (from `watchdog.py`): disk 85% full or memory nearly used up, at most every 6 hours.
 
+## Max stretch (MAX_STRETCH)
+Skip a stock that has already fallen MAX_STRETCH or more of its normal daily range today (stretch = today's fall
+/ the average daily high-low range of the last 14 days). Example: `MAX_STRETCH=0.6`. 0 = off. A stock without Groww
+daily data is traded anyway. On 77 days of signals, stocks stretched 0.6+ won about 50% of trades vs about 60% below it.
+
 ## Alert order check (how Chartink orders the stocks)
 Read-only: reads the saved alerts and Groww's history, places no orders and changes nothing. Run it after 15:30.
 ```

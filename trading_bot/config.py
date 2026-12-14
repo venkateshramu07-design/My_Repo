@@ -86,6 +86,7 @@ class Config:
     # least our way today (shorts: fallen, longs: risen); volume = biggest volume surge
     pick_order: str = "list"
     stop_after_profit: float = 0.0   # no new trades once today's booked P&L reaches this (0 = off)
+    max_stretch: float = 0.0   # skip a stock that already moved this many normal daily ranges our way today (0 = off)
     total_max_open: int = 0       # long + short open at the same time; 0 = only the per-side limits
     total_max_per_day: int = 0    # long + short trades a day; 0 = only the per-side limits
     # "keep going until a loss" for long + short together: the first TOTAL_INITIAL_TRADES of the day freely, then
@@ -145,6 +146,8 @@ class Config:
         cfg.pick_order = (os.getenv("PICK_ORDER", "list").strip().lower() or "list")
         raw = os.getenv("STOP_AFTER_PROFIT", "").strip()
         cfg.stop_after_profit = float(raw) if raw else 0.0   # 0 = off
+        raw = os.getenv("MAX_STRETCH", "").strip()
+        cfg.max_stretch = float(raw) if raw else 0.0   # 0 = off
         cfg.ready_time = _time("READY_TIME", "00:00") if os.getenv("READY_TIME", "").strip() else None
         cfg.decision_start = _time("DECISION_START", "00:00") if os.getenv("DECISION_START", "").strip() else None
         if cfg.signal_timeout_minutes is None:   # not set: one alert interval + 1 minute
@@ -182,6 +185,8 @@ class Config:
             raise ValueError("MAX_TRADES_PER_DAY must be at least 1")
         if self.daily_loss_limit < 0:
             raise ValueError("DAILY_LOSS_LIMIT can't be negative (0 turns it off)")
+        if self.max_stretch < 0:
+            raise ValueError("MAX_STRETCH can't be negative (0 turns it off)")
         if self.pick_order not in PICK_ORDERS:
             raise ValueError(f"PICK_ORDER must be one of {', '.join(PICK_ORDERS)}")
         if self.initial_trades < 1:
