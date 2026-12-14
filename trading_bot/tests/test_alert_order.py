@@ -96,3 +96,23 @@ def test_groww_facts_and_report(monkeypatch):
     assert a["fell_close"] > b["fell_close"] > 0
     short, full = aoc.report(alerts, ["2026-12-14"], notes)
     assert "Fallen most today" in short and "1st +" in short and "EVERY ALERT" in full
+
+
+def test_send_telegram(tmp_path):
+    from types import SimpleNamespace
+    sent = []
+
+    class Ok:
+        def raise_for_status(self):
+            pass
+
+    def post(url, **kw):
+        sent.append((url.rsplit("/", 1)[1], kw.get("json", {}).get("text"), "files" in kw))
+        return Ok()
+
+    f = tmp_path / "x.txt"
+    f.write_text("details")
+    cfg = SimpleNamespace(telegram_bot_token="T", telegram_chat_id="1")
+    assert aoc.send_telegram(cfg, "summary", str(f), post=post)
+    assert sent == [("sendMessage", "summary", False), ("sendDocument", None, True)]
+    assert not aoc.send_telegram(SimpleNamespace(telegram_bot_token="", telegram_chat_id=""), "s", str(f), post=post)

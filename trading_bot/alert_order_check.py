@@ -8,7 +8,8 @@ request limit with live trading).
     .venv/bin/python alert_order_check.py 2026-12-08            # from that day on
     .venv/bin/python alert_order_check.py 2026-12-08 2026-12-14 # those days only
 
-Prints a short summary and saves the details to data/alert_order_check.txt.
+Prints a short summary, saves the details to data/alert_order_check.txt, and sends both to your Telegram
+(the summary as a message, the details as a file) when Telegram is set up in .env.
 
 The test: in every alert with 2+ stocks, take each pair of stocks and ask "is the stock listed FIRST the one with
 the higher value?" If Chartink sorted by that value the answer would be close to 100% (or 0% for a low-to-high sort).
@@ -276,6 +277,27 @@ def add_groww_facts(alerts, client, notes, progress=print):
         sd.drop_day(day)
 
 
+def send_telegram(cfg, summary, path, post=None):
+    """The summary as a message and the details file as a document, to the bot's Telegram chat. True if sent."""
+    if not (cfg.telegram_bot_token and cfg.telegram_chat_id):
+        return False
+    if post is None:
+        import requests
+        post = requests.post
+    base = f"https://api.telegram.org/bot{cfg.telegram_bot_token}"
+    try:
+        for i in range(0, len(summary), 3500):   # Telegram's message limit is 4096 characters
+            post(f"{base}/sendMessage", json={"chat_id": cfg.telegram_chat_id, "text": summary[i:i + 3500]},
+                 timeout=15).raise_for_status()
+        with open(path, "rb") as f:
+            post(f"{base}/sendDocument", data={"chat_id": cfg.telegram_chat_id},
+                 files={"document": ("alert_order_check.txt", f)}, timeout=30).raise_for_status()
+        return True
+    except Exception as e:   # never show the token: only the kind of error
+        print(f"Telegram send failed: {type(e).__name__}")
+        return False
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     start = argv[0] if len(argv) > 0 else None
@@ -305,6 +327,8 @@ def main(argv=None):
         f.write(short + "\n" + full + "\n")
     print("\n" + short)
     print(f"\nFull details saved to {out}")
+    if send_telegram(cfg, short, out):
+        print("Sent to your Telegram: the summary and the details file.")
     return 0
 
 

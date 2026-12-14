@@ -180,4 +180,5 @@ Read-only: reads the saved alerts and Groww's history, places no orders and chan
 ```
 For every pair of stocks in the same alert it checks whether the stock listed first is the one that has fallen more,
 traded more, is bigger, was in the previous alert, and so on (about 50% = not sorted by it). It also checks whether the
-first-listed stock fell more afterwards. Details are saved to `data/alert_order_check.txt`.
+first-listed stock fell more afterwards. Details are saved to `data/alert_order_check.txt`, and the summary and the
+details file are sent to your Telegram.
