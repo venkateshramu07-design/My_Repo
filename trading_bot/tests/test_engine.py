@@ -2607,6 +2607,36 @@ def test_simulator_tests_long_side_while_long_is_off_live(bot):
     assert bot.store.active_trades() == [] and bot.broker.orders == []                    # no live long trade
 
 
+def test_simulator_long_test_keeps_shorts_like_live(monkeypatch):
+    """15 Dec: long off live, FIRST_ONE_EACH_SIDE=true, one long test alert logged. The simulator's long test must
+    not cap the shorts at 1 (live took 2 shorts at 10:00), so it runs with the 1 + 1 rule off."""
+    import time as _t
+    import simulate_day
+    b = Bot(monkeypatch, first_one_each_side=True, total_max_open=2, max_open_trades=999, max_trades_per_day=999)
+    assert "long" not in b.app.engine.books
+    import json as _json
+    when = b.app.engine.now().replace(hour=9, minute=20).isoformat(timespec="seconds")
+    b.store.log_alert(when, _json.dumps({"stocks": "LLL", "trigger_prices": "1000"}), "long")   # logged while long was on
+    b.at("11:05"); b.alert("AAA,BBB,CCC", "100,100,100")
+    seen = {}
+    def fake_range(cfg, by_day, client, **k):
+        seen["cfg"] = cfg
+        raise simulate_day.Stopped()
+    monkeypatch.setattr(simulate_day, "simulate_range", fake_range)
+    class Data:
+        def ltp(self, s): return None
+        def client(self): return None
+    b.broker.data = Data()
+    day = b.app.engine.now().date().isoformat()
+    b.client.post(f"/api/simulate/{SECRET}", json={"from": day, "to": day})
+    for _ in range(200):
+        if "cfg" in seen:
+            break
+        _t.sleep(0.02)
+    assert seen["cfg"].long_enabled and seen["cfg"].first_one_each_side is False
+    assert b.app.engine.cfg.first_one_each_side is True        # the bot's own setting is untouched
+
+
 def test_long_side_copies_the_short_rules(monkeypatch):
     b = Bot(monkeypatch, long_enabled=True, max_open_trades=3, max_trades_per_day=7, confirm_alerts=2,
             second_only_after_win=True, stop_after_loss=True, initial_trades=2, entry_start=t("10:00"), entry_end=t("12:00"))

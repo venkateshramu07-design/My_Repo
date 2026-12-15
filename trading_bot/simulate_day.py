@@ -752,7 +752,9 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
         books = engine.books
         long_test = "long" not in engine.books and any(a[1] == "long" for v in by_day.values() for a in v)
         if long_test:
-            cfg = dataclasses.replace(cfg, long_enabled=True)
+            # the long side is off live, so live shorts have no "1 short + 1 long" cap: don't add one here either,
+            # or the short trades replayed would differ from what the bot really does
+            cfg = dataclasses.replace(cfg, long_enabled=True, first_one_each_side=False)
             books = Engine(cfg, SimBroker(cfg), Store(":memory:"), quiet=True).books
         if not by_day:
             _job.clear()
