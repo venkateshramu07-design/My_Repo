@@ -706,6 +706,7 @@
       `<dt>Exit</dt><dd>${(r.exit_after_missed || 1) > 1 ? `When the stock is missing from ${r.exit_after_missed} alerts in a row` : "When Chartink stops sending the stock"} · ${r.timeout_min ? r.timeout_min + "-min signal timeout" : "no signal timeout"} · ${r.stop_loss_pct}% stop-loss · all closed at ${esc(r.square_off)}</dd>
       <dt>Daily loss limit</dt><dd>${D.loss_limit && D.loss_limit.limit ? `Stop for the day at −${inr(D.loss_limit.limit)} (booked + open, after charges): close everything, no new trades` : "Off"}</dd>
       ${r.stop_after_profit ? `<dt>Stop after profit</dt><dd>No new trades once today's booked profit reaches ₹${Number(r.stop_after_profit).toLocaleString("en-IN")} (open trades keep their normal exits)</dd>` : ""}
+      ${r.target_pct ? `<dt>Profit target</dt><dd>Each trade closes once its price moves ${r.target_pct}% your way from the entry (before charges)</dd>` : ""}
       ${r.profit_lock ? `<dt>Profit lock</dt><dd>Close every open trade and stop for the day once today's P&L (booked + open, after charges) reaches ₹${Number(r.profit_lock).toLocaleString("en-IN")}</dd>` : ""}
       ${r.first_one_each_side ? `<dt>First trades</dt><dd>1 short + 1 long: each side holds at most 1 trade until a trade of the day has closed; after that a free slot goes to whichever side signals first</dd>` : ""}
       ${r.max_stretch ? `<dt>Max stretch</dt><dd>Take a stock only if it has moved less than ${r.max_stretch} of its normal daily range our way today (skip ${r.max_stretch} or more)</dd>` : ""}

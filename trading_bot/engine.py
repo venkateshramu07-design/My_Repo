@@ -1283,6 +1283,30 @@ class Engine:
             self._groww_warned = False
             self.notify("Groww is answering again.")
 
+    def target_price(self, trade):
+        """TARGET_PCT: the price at which a trade is up that % before charges (shorts: below the entry)."""
+        pct = getattr(self.cfg, "target_pct", 0) or 0
+        if not pct or not trade.get("entry_price"):
+            return None
+        sign = -1 if trade["side"] == "SELL" else 1
+        return trade["entry_price"] * (1 + sign * pct / 100)
+
+    def _target_hit(self, trade):
+        """Close the trade at a market price once Groww's live price reaches its TARGET_PCT gain."""
+        target = self.target_price(trade)
+        if target is None:
+            return False
+        try:
+            price = self.broker.ltp(trade["symbol"])
+        except Exception as e:
+            self.log.warning("Live price for the target of %s failed: %s", trade["symbol"], e)
+            return False
+        if not price or (price > target if trade["side"] == "SELL" else price < target):
+            return False
+        pct = self.cfg.target_pct
+        self.exit(trade, f"{pct:g}% target (price {price:,.2f}, target {target:,.2f})")
+        return True
+
     def _tick_one(self, active):
         now = self.now()
         if active.get("sl_order_id") and time.monotonic() - self._last_stop_check.get(active["id"], float("-inf")) >= 15:
@@ -1311,6 +1335,8 @@ class Engine:
             return
         if now.time() >= self.cfg.square_off_time or active["day"] != now.date().isoformat():
             self.exit(active, f"{self.cfg.square_off_time:%H:%M} square-off")
+            return
+        if self._target_hit(active):
             return
         last = datetime.fromisoformat(active["last_signal_at"])
         timeout = self.cfg.timeout_minutes

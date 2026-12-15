@@ -182,6 +182,12 @@ Once today's P&L (booked + open trades, after charges) reaches PROFIT_LOCK, the 
 takes no new trades for the rest of the day (like DAILY_LOSS_LIMIT, the other way). Survives a restart. Example:
 `PROFIT_LOCK=4000`. Exits are market orders, so the final P&L can end a little below or above the lock.
 
+## Profit target per trade (TARGET_PCT)
+Each open trade closes as soon as Groww's live price has moved TARGET_PCT % your way from the entry, before
+charges. Example `TARGET_PCT=1`: a short at ₹413.02 closes when the price is ₹408.89 or lower; a long at ₹1,000
+closes at ₹1,010 or higher. The bot checks about every 5 seconds and exits with a market order, so the fill can be a
+little better or worse than the target price. The 2% stop-loss and every other exit rule still apply. 0 = off.
+
 ## Simulator: 1-minute Chartink exports
 If your scan has 1-minute conditions, Chartink exports its backtest on 1-minute candles. The Simulator then replays
 only the candles that end at your live alert times (every `ALERT_INTERVAL_MINUTES`, e.g. 10:00, 10:05 ...), so the

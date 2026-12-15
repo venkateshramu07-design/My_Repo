@@ -338,3 +338,82 @@ def test_profit_lock_on_dashboard_simulator_and_advisor(lock):
                           "2026-12-15T10:05:00+05:30", d.cfg, "ESDS") == "Profit lock reached"
     keys = {x["key"] for x in advisor.entry_exit_variants(d.cfg, d.e.books)}
     assert {"profit_lock=3000", "profit_lock=6000", "profit_lock=0"} <= keys and "profit_lock=4000" not in keys
+
+
+@pytest.fixture
+def target(monkeypatch):
+    return Day(monkeypatch, LONG_ENABLED="true", TARGET_PCT="1")
+
+
+def _entry(d, sym):
+    return next(t for t in d.store.trades_on(f"2026-12-{DAY}") if t["symbol"] == sym)
+
+
+def test_target_short_closes_at_1pct_like_today_saatvikgl(target):
+    """Today's SAATVIKGL short at ₹413.02: closes once the price is ₹408.89 (1% lower) or below, not before."""
+    d = target
+    d.prices["SAATVIKGL"] = 413.02
+    d.at("10:00"); assert "entered SELL SAATVIKGL" in d.short("SAATVIKGL")
+    entry = _entry(d, "SAATVIKGL")["entry_price"]
+    assert d.e.target_price(_entry(d, "SAATVIKGL")) == pytest.approx(entry * 0.99)
+    d.prices["SAATVIKGL"] = round(entry * 0.99 + 0.05, 2)       # just above the target
+    d.at("10:02"); d.e.tick()
+    assert d.open() == [("main", "SAATVIKGL")]
+    d.prices["SAATVIKGL"] = round(entry * 0.99 - 0.01, 2)       # reached
+    d.at("10:03"); d.e.tick()
+    t = _entry(d, "SAATVIKGL")
+    assert d.open() == [] and t["status"] == "CLOSED" and t["exit_reason"].startswith("1% target")
+    assert (t["entry_price"] - t["exit_price"]) / t["entry_price"] >= 0.01 - 1e-9
+
+
+def test_target_long_closes_at_1pct(target):
+    d = target
+    d.prices["TONBO"] = 1000.0
+    d.at("10:00"); assert "entered BUY TONBO" in d.long("TONBO")
+    d.prices["TONBO"] = 1009.9
+    d.at("10:02"); d.e.tick()
+    assert d.open() == [("long", "TONBO")]
+    d.prices["TONBO"] = 1010.0
+    d.at("10:03"); d.e.tick()
+    assert d.open() == [] and _entry(d, "TONBO")["exit_reason"].startswith("1% target")
+
+
+def test_target_losing_trade_untouched_and_stop_still_there(target):
+    d = target
+    d.prices["MAHLIFE"] = 281.27
+    d.at("10:00"); d.short("MAHLIFE")
+    d.prices["MAHLIFE"] = 284.0          # against us (~₹1,900 down, under the loss limit): target never fires
+    d.at("10:02"); d.e.tick()
+    t = _entry(d, "MAHLIFE")
+    assert d.open() == [("main", "MAHLIFE")] and t.get("sl_order_id")
+
+
+def test_target_two_wins_no_profit_lock_keeps_trading(target):
+    """Both shorts hit 1% (about +₹3,760 after charges): with no PROFIT_LOCK, the bot keeps taking new trades."""
+    d = target
+    assert d.cfg.profit_lock == 0
+    d.prices.update(SAATVIKGL=413.02, MAHLIFE=281.27)
+    d.at("10:00"); d.short("SAATVIKGL,MAHLIFE")
+    assert len(d.open()) == 2
+    d.prices.update(SAATVIKGL=408.80, MAHLIFE=278.40)
+    d.at("10:04"); d.e.tick()
+    assert d.open() == []
+    assert 3000 < d.e.day_pnl(d.e.now()) < 4000
+    d.prices["ESDS"] = 500.0
+    d.at("10:05"); assert "entered SELL ESDS" in d.short("ESDS")
+
+
+def test_target_off_by_default_and_shown(day, target):
+    import advisor
+    import dashboard
+    assert day.cfg.target_pct == 0 and day.e.target_price({"entry_price": 100.0, "side": "SELL"}) is None
+    d = target
+    assert d.client.get(f"/api/dashboard/{SECRET}").get_json()["rules"]["target_pct"] == 1
+    keys = {x["key"] for x in advisor.entry_exit_variants(d.cfg, d.e.books)}
+    assert {"target=0.5", "target=1.5", "target=0"} <= keys and "target=1" not in keys
+    assert dashboard._reason_group("1% target (price 408.88, target 408.89)") == "Profit target"
+
+
+def test_target_bad_value_refused(monkeypatch):
+    with pytest.raises(ValueError):
+        Day(monkeypatch, TARGET_PCT="-1")

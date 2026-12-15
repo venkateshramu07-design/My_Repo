@@ -293,7 +293,8 @@ def groww_account(engine, bot_symbols):
 
 # ---------- performance ----------
 REASONS = (("stop-loss", "Stop-loss"), ("square-off", "3:15 square-off"), ("no signal", "Signal timeout"),
-           ("no longer", "Signal stopped"), ("manual", "Manual"), ("loss limit", "Daily loss limit"))
+           ("no longer", "Signal stopped"), ("manual", "Manual"), ("loss limit", "Daily loss limit"),
+           ("% target", "Profit target"), ("profit lock", "Profit lock"))
 
 
 def _reason_group(reason):
@@ -525,6 +526,7 @@ def build(engine, store, cfg):
             stop_after_profit=getattr(cfg, "stop_after_profit", 0) or 0,
             max_stretch=getattr(cfg, "max_stretch", 0) or 0,
             profit_lock=getattr(cfg, "profit_lock", 0) or 0,
+            target_pct=getattr(cfg, "target_pct", 0) or 0,
             first_one_each_side=bool(getattr(cfg, "first_one_each_side", False) and len(engine.books) > 1),
             decision_start=f"{cfg.decision_start:%H:%M}" if cfg.decision_start else None,
             total_max_open=getattr(cfg, "total_max_open", 0), total_max_per_day=getattr(cfg, "total_max_per_day", 0),
