@@ -2637,6 +2637,43 @@ def test_simulator_long_test_keeps_shorts_like_live(monkeypatch):
     assert b.app.engine.cfg.first_one_each_side is True        # the bot's own setting is untouched
 
 
+def test_simulator_backtests_long_and_short_exports_with_long_on(monkeypatch):
+    """LONG_ENABLED=true live: uploading a short and a long Chartink export replays both, a SELL and a BUY trade."""
+    import time as _t
+    import simulate_day
+    from datetime import datetime as _dt
+    b = Bot(monkeypatch, long_enabled=True, entry_start=t("10:00"), entry_end=t("12:00"), total_max_open=2,
+            max_open_trades=999, max_trades_per_day=999, max_prior_move_pct=0, target_pct=1)
+
+    class Client:
+        EXCHANGE_NSE, SEGMENT_CASH = "NSE", "CASH"
+        def get_historical_candle_data(self, trading_symbol, start_time, end_time, **k):
+            d = _dt.strptime(end_time[:10], "%Y-%m-%d")
+            start = int(_dt(d.year, d.month, d.day, 9, 15, tzinfo=IST).timestamp())
+            step = 0.0002 if trading_symbol == "LLL" else -0.0002     # each moves its trade's way
+            return {"candles": [[start + 60 * i, 1000 * (1 + step * min(i, 135)), 0, 0, 1000, 1] for i in range(375)]}
+
+    class Data:
+        def ltp(self, s): return None
+        def client(self): return Client()
+    b.broker.data = Data()
+    simulate_day._candles.clear()
+    mk = lambda sym: '"Date","Symbol","Marketcapname","Sector"\n' + "".join(
+        f'"26-11-2026 {x}","{sym}","Largecap","X"\n' for x in ("10:00 am", "10:15 am", "10:30 am", "10:45 am"))
+    r = b.client.post(f"/api/simulate/{SECRET}", json={"from": "2026-11-20", "to": "2026-11-30",
+                                                       "short_csv": mk("SSS"), "long_csv": mk("LLL")}).get_json()
+    for _ in range(600):
+        if r["state"] != "running":
+            break
+        _t.sleep(0.05)
+        r = b.client.get(f"/api/simulate/{SECRET}").get_json()
+    assert r["state"] == "done", r
+    res = r["result"]
+    taken = {(o["book"], o["side"], o["symbol"]) for o in res["opportunities"] if o["taken"]}
+    assert taken == {("main", "SELL", "SSS"), ("long", "BUY", "LLL")}
+    assert res["alerts"]["long"] >= 1 and not res.get("long_test")
+
+
 def test_long_side_copies_the_short_rules(monkeypatch):
     b = Bot(monkeypatch, long_enabled=True, max_open_trades=3, max_trades_per_day=7, confirm_alerts=2,
             second_only_after_win=True, stop_after_loss=True, initial_trades=2, entry_start=t("10:00"), entry_end=t("12:00"))
