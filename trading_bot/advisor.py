@@ -253,6 +253,12 @@ def entry_exit_variants(cfg, books):
             v(f"profit_stop={amt}", f"Stop new trades after ₹{amt:,} profit" if amt else "No profit stop",
               f"no new trades once the day's booked profit reaches ₹{amt:,}" if amt
               else f"keep trading after ₹{now_target:,.0f} profit", {"STOP_AFTER_PROFIT": str(amt)}, stop_after_profit=amt)
+    now_lock = getattr(cfg, "profit_lock", 0) or 0
+    for amt in (3000, 4000, 6000, 0):
+        if amt != now_lock:
+            v(f"profit_lock={amt}", f"Close all at ₹{amt:,} day profit" if amt else "No profit lock",
+              f"close every trade and stop once the day's P&L (booked + open) reaches ₹{amt:,}" if amt
+              else f"keep trading after ₹{now_lock:,.0f} day profit", {"PROFIT_LOCK": str(amt)}, profit_lock=amt)
     if "long" in books:
         on = getattr(cfg, "first_one_each_side", False)
         v("one_each", "First trades: any side" if on else "First trades: 1 short + 1 long",
@@ -631,7 +637,7 @@ def advise(cfg, books, opps, tests=None):
             seen_keys.add(k)
     good = once
     fine = []
-    names = {"ENTRY_END": "Short window end", "ENTRY_START": "Short window start", "TOTAL_MAX_OPEN": "Trades open at a time", "PICK_ORDER": "Which stock first", "MAX_STRETCH": "Max stretch", "FIRST_ONE_EACH_SIDE": "First trades 1 + 1",
+    names = {"ENTRY_END": "Short window end", "ENTRY_START": "Short window start", "TOTAL_MAX_OPEN": "Trades open at a time", "PICK_ORDER": "Which stock first", "MAX_STRETCH": "Max stretch", "FIRST_ONE_EACH_SIDE": "First trades 1 + 1", "PROFIT_LOCK": "Profit lock",
              "TOTAL_LOSSES_ALLOWED": "Stop after losses", "TOTAL_STOP_AFTER_LOSS": "Stop after losses",
              "TOTAL_MAX_PER_DAY": "Trades a day", "LONG_ENABLED": "Trading both sides",
              "CONFIRM_ALERTS": "Short: alerts in a row",

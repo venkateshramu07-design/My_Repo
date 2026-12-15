@@ -177,6 +177,11 @@ chat gets answers. `STATUS_TIMES=10:05,11:05,12:05` also sends that report at th
 - **Weekly summary** Fridays at 15:25.
 - **Server health** (from `watchdog.py`): disk 85% full or memory nearly used up, at most every 6 hours.
 
+## Profit lock (PROFIT_LOCK)
+Once today's P&L (booked + open trades, after charges) reaches PROFIT_LOCK, the bot closes every open trade and
+takes no new trades for the rest of the day (like DAILY_LOSS_LIMIT, the other way). Survives a restart. Example:
+`PROFIT_LOCK=4000`. Exits are market orders, so the final P&L can end a little below or above the lock.
+
 ## Simulator: 1-minute Chartink exports
 If your scan has 1-minute conditions, Chartink exports its backtest on 1-minute candles. The Simulator then replays
 only the candles that end at your live alert times (every `ALERT_INTERVAL_MINUTES`, e.g. 10:00, 10:05 ...), so the

@@ -282,3 +282,59 @@ def test_one_each_side_on_the_dashboard_and_advisor(one_each):
     assert rules["first_one_each_side"] is True
     keys = {x["key"]: x for x in advisor.entry_exit_variants(d.cfg, d.e.books)}
     assert keys["one_each"]["settings"] == {"FIRST_ONE_EACH_SIDE": "false"}
+
+
+# ---------------- PROFIT_LOCK (short only, as live on 15 Dec) ----------------
+@pytest.fixture
+def lock(monkeypatch):
+    return Day(monkeypatch, LONG_ENABLED="false", PROFIT_LOCK="4000")
+
+
+def test_profit_lock_closes_everything_at_4000_running(lock):
+    """2 shorts of ₹2 lakh each: running P&L passes ₹4,000 (booked + open after charges): both closed, no new trades."""
+    d = lock
+    d.prices.update(TONBO=1000.0, TFCILTD=100.0)
+    d.at("10:00"); r = d.short("TONBO,TFCILTD")
+    assert "entered SELL TONBO" in r and "entered SELL TFCILTD" in r
+    d.prices.update(TONBO=995.0, TFCILTD=99.5)             # +₹1,000 each gross: below the lock
+    d.at("10:02"); d.e.tick()
+    assert len(d.open()) == 2
+    d.prices.update(TONBO=988.0, TFCILTD=98.8)             # +₹2,400 each gross, ~₹4,500 after charges
+    d.at("10:03"); d.e.tick()
+    assert d.open() == []
+    assert any(x.startswith("PROFIT LOCK reached") for x in d.msgs)
+    assert {t["exit_reason"] for t in d.store.trades_on(f"2026-12-{DAY}")} == {"profit lock"}
+    d.at("10:05")
+    assert "profit lock reached" in d.short("ESDS,E2E") and d.open() == []
+
+
+def test_profit_lock_survives_a_restart(lock, monkeypatch):
+    d = lock
+    d.prices.update(TONBO=1000.0, TFCILTD=100.0)
+    d.at("10:00"); d.short("TONBO,TFCILTD")
+    d.prices.update(TONBO=988.0, TFCILTD=98.8)
+    d.at("10:03"); d.e.tick()
+    from app import create_app as _ca
+    app2 = _ca(d.cfg, d.broker, d.store, start_timer=False, background=False)   # restart, same database
+    assert "profit lock reached" in app2.engine._entry_blocked(app2.engine.now(), app2.engine.books["main"])
+
+
+def test_profit_lock_not_hit_below_and_off_by_default(day, lock):
+    assert day.cfg.profit_lock == 0
+    d = lock
+    d.prices["TONBO"] = 1000.0
+    d.at("10:00"); d.short("TONBO")
+    d.prices["TONBO"] = 985.0                                # +₹3,000 gross: below ₹4,000
+    d.at("10:02"); d.e.tick()
+    assert d.open() == [("main", "TONBO")]
+
+
+def test_profit_lock_on_dashboard_simulator_and_advisor(lock):
+    import advisor
+    import simulate_day as sd
+    d = lock
+    assert d.client.get(f"/api/dashboard/{SECRET}").get_json()["rules"]["profit_lock"] == 4000
+    assert sd.miss_reason("no entry: profit lock reached (today ₹4,512, lock ₹4,000): no new trades today",
+                          "2026-12-15T10:05:00+05:30", d.cfg, "ESDS") == "Profit lock reached"
+    keys = {x["key"] for x in advisor.entry_exit_variants(d.cfg, d.e.books)}
+    assert {"profit_lock=3000", "profit_lock=6000", "profit_lock=0"} <= keys and "profit_lock=4000" not in keys

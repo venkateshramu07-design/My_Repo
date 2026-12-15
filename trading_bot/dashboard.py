@@ -524,6 +524,7 @@ def build(engine, store, cfg):
             max_prior_move_pct=cfg.max_prior_move_pct,
             stop_after_profit=getattr(cfg, "stop_after_profit", 0) or 0,
             max_stretch=getattr(cfg, "max_stretch", 0) or 0,
+            profit_lock=getattr(cfg, "profit_lock", 0) or 0,
             first_one_each_side=bool(getattr(cfg, "first_one_each_side", False) and len(engine.books) > 1),
             decision_start=f"{cfg.decision_start:%H:%M}" if cfg.decision_start else None,
             total_max_open=getattr(cfg, "total_max_open", 0), total_max_per_day=getattr(cfg, "total_max_per_day", 0),

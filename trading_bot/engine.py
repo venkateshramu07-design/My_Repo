@@ -399,6 +399,10 @@ class Engine:
             booked = self.day_pnl(now, live=False)
             if booked >= target:
                 return f"day profit target reached (booked ₹{booked:,.0f}, target ₹{target:,.0f}): no new trades today"
+        locked = self._profit_locked(now)
+        if locked is not None:
+            return (f"profit lock reached (today ₹{locked:,.0f}, lock ₹{self.cfg.profit_lock:,.0f}): "
+                    f"no new trades today")
         hit = self._loss_limit_hit(now)
         if hit is not None:
             return f"daily loss limit hit (today ₹{hit:,.0f}, limit −₹{self.cfg.daily_loss_limit:,.0f})"
@@ -1155,6 +1159,43 @@ class Engine:
         booked = self.day_pnl(now, live=False)
         return booked if booked <= -limit else None
 
+    def _profit_locked(self, now):
+        """Today's P&L when the profit lock was reached today, else None. Survives restarts (saved setting; booked
+        profit alone at the lock counts too)."""
+        limit = getattr(self.cfg, "profit_lock", 0) or 0
+        if not limit:
+            return None
+        day = now.date().isoformat()
+        saved = self.store.get_setting("profit_lock_hit") or ""
+        if saved.startswith(day):
+            try:
+                return float(saved.split(" ", 1)[1])
+            except (IndexError, ValueError):
+                return limit
+        booked = self.day_pnl(now, live=False)
+        return booked if booked >= limit else None
+
+    def check_profit_lock(self):
+        """PROFIT_LOCK: once today's P&L (booked + open, after charges) reaches it, close every open trade and take
+        no new trades today."""
+        limit = getattr(self.cfg, "profit_lock", 0) or 0
+        now = self.now()
+        if not limit:
+            return False
+        saved = self.store.get_setting("profit_lock_hit") or ""
+        if saved.startswith(now.date().isoformat()):
+            return False
+        pnl = self.day_pnl(now)
+        if pnl < limit:
+            return False
+        self.store.set_setting("profit_lock_hit", f"{now.date().isoformat()} {pnl:.2f}")
+        open_trades = self.store.active_trades()
+        self.notify(f"PROFIT LOCK reached: today ₹{pnl:,.0f} (lock ₹{limit:,.0f}). "
+                    f"Closing {len(open_trades)} open trade(s); no new trades today.")
+        for t in open_trades:
+            self.exit(t, "profit lock")
+        return True
+
     def halted(self):
         """When the panic button was pressed (ISO time), else None. Stays until Resume, also across restarts."""
         return self.store.get_setting("halted_at")
@@ -1212,7 +1253,8 @@ class Engine:
                 except Exception:
                     self.log.exception("Check of %s failed", active["symbol"])
             if self.store.active_trades():
-                self.check_loss_limit()
+                if not self.check_loss_limit():
+                    self.check_profit_lock()
             for check in (self.check_status_times, self.check_readiness, self.check_no_alerts,
                           self.check_unknown_positions, self.check_weekly_summary):
                 try:

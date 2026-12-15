@@ -86,6 +86,7 @@ class Config:
     # least our way today (shorts: fallen, longs: risen); volume = biggest volume surge
     pick_order: str = "list"
     stop_after_profit: float = 0.0   # no new trades once today's booked P&L reaches this (0 = off)
+    profit_lock: float = 0.0   # close everything and stop for the day once today's P&L (booked + open) reaches this
     first_one_each_side: bool = False   # long on: 1 trade per side until the day's first trade closes
     max_stretch: float = 0.0   # skip a stock that already moved this many normal daily ranges our way today (0 = off)
     total_max_open: int = 0       # long + short open at the same time; 0 = only the per-side limits
@@ -148,6 +149,8 @@ class Config:
         raw = os.getenv("STOP_AFTER_PROFIT", "").strip()
         cfg.stop_after_profit = float(raw) if raw else 0.0   # 0 = off
         cfg.first_one_each_side = _bool("FIRST_ONE_EACH_SIDE", False)
+        raw = os.getenv("PROFIT_LOCK", "").strip()
+        cfg.profit_lock = float(raw) if raw else 0.0   # 0 = off
         raw = os.getenv("MAX_STRETCH", "").strip()
         cfg.max_stretch = float(raw) if raw else 0.0   # 0 = off
         cfg.ready_time = _time("READY_TIME", "00:00") if os.getenv("READY_TIME", "").strip() else None
@@ -187,6 +190,8 @@ class Config:
             raise ValueError("MAX_TRADES_PER_DAY must be at least 1")
         if self.daily_loss_limit < 0:
             raise ValueError("DAILY_LOSS_LIMIT can't be negative (0 turns it off)")
+        if self.profit_lock < 0:
+            raise ValueError("PROFIT_LOCK can't be negative (0 turns it off)")
         if self.max_stretch < 0:
             raise ValueError("MAX_STRETCH can't be negative (0 turns it off)")
         if self.pick_order not in PICK_ORDERS:
