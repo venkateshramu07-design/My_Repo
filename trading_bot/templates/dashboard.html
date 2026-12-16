@@ -709,6 +709,7 @@
       ${r.target_pct ? `<dt>Profit target</dt><dd>Each trade closes once its price moves ${r.target_pct}% your way from the entry (before charges)</dd>` : ""}
       ${r.profit_lock ? `<dt>Profit lock</dt><dd>Close every open trade and stop for the day once today's P&L (booked + open, after charges) reaches ₹${Number(r.profit_lock).toLocaleString("en-IN")}</dd>` : ""}
       ${r.first_one_each_side ? `<dt>First trades</dt><dd>1 short + 1 long: each side holds at most 1 trade until a trade of the day has closed; after that a free slot goes to whichever side signals first</dd>` : ""}
+      ${r.circuit_gap_pct != null ? `<dt>Circuit</dt><dd>Skip a stock within ${r.circuit_gap_pct}% of its lower circuit (shorts) / upper circuit (longs)${r.skip_circuit_touched ? ", or that touched it at any time today" : ""}</dd>` : ""}
       ${r.max_stretch ? `<dt>Max stretch</dt><dd>Take a stock only if it has moved less than ${r.max_stretch} of its normal daily range our way today (skip ${r.max_stretch} or more)</dd>` : ""}
       ${r.max_prior_move_pct ? `<dt>Already moved</dt><dd>Skip a stock already ${r.max_prior_move_pct}%+ your way today</dd>` : ""}
       <dt>Chartink alerts</dt><dd>every ${r.alert_interval || 15} minutes${r.decision_start ? ` · only alerts from ${esc(r.decision_start)} count for fresh / in-a-row checks` : ""}</dd>

@@ -316,7 +316,8 @@ class GrowwBroker:
         return (g.get_positions_for_user(segment=g.SEGMENT_CASH, timeout=10) or {}).get("positions") or []
 
     def circuit_limits(self, symbol):
-        """(lower circuit, upper circuit, last price) for today from Groww's quote, or None if Groww doesn't say."""
+        """(lower circuit, upper circuit, last price, today's low, today's high) from Groww's quote, or None if Groww
+        doesn't say. Today's low / high are None when the quote has no day range."""
         g = self.client()
         q = g.get_quote(trading_symbol=symbol, exchange=self.cfg.exchange, segment=g.SEGMENT_CASH, timeout=5)
         if not isinstance(q, dict):
@@ -324,7 +325,10 @@ class GrowwBroker:
         lo, hi, last = q.get("lower_circuit_limit"), q.get("upper_circuit_limit"), q.get("last_price")
         if not (lo and hi and last):
             return None
-        return float(lo), float(hi), float(last)
+        ohlc = q.get("ohlc") or {}
+        day_lo, day_hi = ohlc.get("low"), ohlc.get("high")
+        return (float(lo), float(hi), float(last), float(day_lo) if day_lo else None,
+                float(day_hi) if day_hi else None)
 
     def day_change_pct(self, symbol):
         """% change from yesterday's close to now, or None if it can't be read."""

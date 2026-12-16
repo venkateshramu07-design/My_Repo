@@ -188,6 +188,12 @@ charges. Example `TARGET_PCT=1`: a short at ₹413.02 closes when the price is �
 closes at ₹1,010 or higher. The bot checks about every 5 seconds and exits with a market order, so the fill can be a
 little better or worse than the target price. The 2% stop-loss and every other exit rule still apply. 0 = off.
 
+## Circuit limits (CIRCUIT_GAP_PCT, SKIP_CIRCUIT_TOUCHED)
+Before each entry the bot reads the stock's circuit limits from Groww. A short is skipped when the price is within
+CIRCUIT_GAP_PCT % (default 1) of the lower circuit, a long when it is that close to the upper circuit. With
+`SKIP_CIRCUIT_TOUCHED=true` a stock is also skipped when today's low (shorts) / high (longs) reached that circuit,
+even if it has bounced since. The Simulator can't check circuits (Groww's history has no circuit limits).
+
 ## Simulator: 1-minute Chartink exports
 If your scan has 1-minute conditions, Chartink exports its backtest on 1-minute candles. The Simulator then replays
 only the candles that end at your live alert times (every `ALERT_INTERVAL_MINUTES`, e.g. 10:00, 10:05 ...), so the

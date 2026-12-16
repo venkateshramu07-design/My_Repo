@@ -525,6 +525,8 @@ def build(engine, store, cfg):
             max_prior_move_pct=cfg.max_prior_move_pct,
             stop_after_profit=getattr(cfg, "stop_after_profit", 0) or 0,
             max_stretch=getattr(cfg, "max_stretch", 0) or 0,
+            circuit_gap_pct=getattr(cfg, "circuit_gap_pct", 1.0),
+            skip_circuit_touched=bool(getattr(cfg, "skip_circuit_touched", False)),
             profit_lock=getattr(cfg, "profit_lock", 0) or 0,
             target_pct=getattr(cfg, "target_pct", 0) or 0,
             first_one_each_side=bool(getattr(cfg, "first_one_each_side", False) and len(engine.books) > 1),

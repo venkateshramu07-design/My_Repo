@@ -539,7 +539,7 @@ class Engine:
 
     def _near_circuit(self, symbol, side):
         """Reason to skip a stock within CIRCUIT_GAP_PCT of the circuit we'd trade into (lower for a short, upper
-        for a long), else None. There it often can't fill, and Groww rejects the market order (RMS circuit breach)."""
+        for a long), or (SKIP_CIRCUIT_TOUCHED) whose price touched that circuit today, else None. There it often can't fill, and Groww rejects the market order (RMS circuit breach)."""
         f = getattr(self.broker, "circuit_limits", None)
         if not f:
             return None
@@ -550,12 +550,20 @@ class Engine:
             return None
         if not c:
             return None
-        lo, hi, last = c
-        gap = self.CIRCUIT_GAP_PCT / 100
-        if side == "SELL" and last <= lo * (1 + gap):
-            return f"at lower circuit (₹{last:,.2f}, limit ₹{lo:,.2f})"
-        if side == "BUY" and last >= hi * (1 - gap):
-            return f"at upper circuit (₹{last:,.2f}, limit ₹{hi:,.2f})"
+        lo, hi, last = c[:3]
+        day_lo, day_hi = (tuple(c[3:5]) + (None, None))[:2]
+        gap = getattr(self.cfg, "circuit_gap_pct", self.CIRCUIT_GAP_PCT) / 100
+        touched = getattr(self.cfg, "skip_circuit_touched", False)
+        if side == "SELL":
+            if last <= lo * (1 + gap):
+                return f"at lower circuit (₹{last:,.2f}, limit ₹{lo:,.2f})"
+            if touched and day_lo and day_lo <= lo * 1.0005:
+                return f"touched lower circuit today (low ₹{day_lo:,.2f}, limit ₹{lo:,.2f})"
+        if side == "BUY":
+            if last >= hi * (1 - gap):
+                return f"at upper circuit (₹{last:,.2f}, limit ₹{hi:,.2f})"
+            if touched and day_hi and day_hi >= hi * 0.9995:
+                return f"touched upper circuit today (high ₹{day_hi:,.2f}, limit ₹{hi:,.2f})"
         return None
 
     def quantity(self, price):

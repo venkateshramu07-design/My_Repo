@@ -2281,6 +2281,58 @@ def test_long_skips_stock_at_upper_circuit(bot):
     assert e._near_circuit("AAA", "SELL") is None
 
 
+def test_circuit_gap_setting(bot):
+    """CIRCUIT_GAP_PCT=2: ESDS 1.7% above its lower circuit is skipped (with the default 1% it was traded)."""
+    e = bot.app.engine
+    bot.broker.circuits["ESDS"] = (950.0, 1050.0, 966.0)          # 1.7% above the lower circuit
+    assert e._near_circuit("ESDS", "SELL") is None                 # default 1%
+    e.cfg.circuit_gap_pct = 2.0
+    assert e._near_circuit("ESDS", "SELL") == "at lower circuit (₹966.00, limit ₹950.00)"
+    e.cfg.circuit_gap_pct = 0.0                                    # 0: only when exactly at the circuit
+    assert e._near_circuit("ESDS", "SELL") is None
+
+
+def test_skip_stock_that_touched_lower_circuit_today(bot):
+    """SKIP_CIRCUIT_TOUCHED: hit the lower circuit at 10:20, bounced 4% by 11:05: still skipped for shorts."""
+    e = bot.app.engine
+    bot.broker.circuits["PSB"] = (19.00, 23.00, 19.80, 19.00, 21.10)   # low = lower circuit, now 4% above it
+    bot.broker.circuits["IOB"] = (27.00, 33.00, 29.54, 28.70, 30.20)   # never near it
+    assert e._near_circuit("PSB", "SELL") is None                       # off by default
+    e.cfg.skip_circuit_touched = True
+    assert e._near_circuit("PSB", "SELL") == "touched lower circuit today (low ₹19.00, limit ₹19.00)"
+    assert e._near_circuit("PSB", "BUY") is None                        # a long isn't trading into it
+    bot.at("11:05")
+    r = bot.alert("PSB,IOB", "19.8,29.54")
+    assert "entered SELL IOB" in r and "PSB (touched lower circuit today" in r
+    assert [o["symbol"] for o in bot.broker.orders] == ["IOB"]
+
+
+def test_skip_stock_that_touched_upper_circuit_today_long(bot):
+    e = bot.app.engine
+    e.cfg.skip_circuit_touched = True
+    bot.broker.circuits["UPC"] = (80.0, 120.0, 112.0, 101.0, 120.0)
+    assert e._near_circuit("UPC", "BUY") == "touched upper circuit today (high ₹120.00, limit ₹120.00)"
+    assert e._near_circuit("UPC", "SELL") is None
+
+
+def test_circuit_settings_from_env_and_dashboard(monkeypatch):
+    monkeypatch.setenv("WEBHOOK_SECRET", "x" * 20)
+    monkeypatch.delenv("CIRCUIT_GAP_PCT", raising=False)
+    monkeypatch.delenv("SKIP_CIRCUIT_TOUCHED", raising=False)
+    c = Config.from_env()
+    assert c.circuit_gap_pct == 1.0 and c.skip_circuit_touched is False
+    monkeypatch.setenv("CIRCUIT_GAP_PCT", "2")
+    monkeypatch.setenv("SKIP_CIRCUIT_TOUCHED", "true")
+    c = Config.from_env()
+    assert c.circuit_gap_pct == 2.0 and c.skip_circuit_touched is True
+    monkeypatch.setenv("CIRCUIT_GAP_PCT", "25")
+    with pytest.raises(ValueError):
+        Config.from_env()
+    b = Bot(monkeypatch, circuit_gap_pct=2.0, skip_circuit_touched=True)
+    rules = b.client.get(f"/api/dashboard/{SECRET}").get_json()["rules"]
+    assert rules["circuit_gap_pct"] == 2.0 and rules["skip_circuit_touched"] is True
+
+
 def test_exit_all_in_groww_app_then_panic_gives_no_stop_warning(monkeypatch):
     """14 Dec: Exit all in the Groww app closed the position and cancelled its stop; then the panic button.
     The bot records it as closed in the Groww app, sends no order and no 'stop-loss CANCELLED' warning."""
