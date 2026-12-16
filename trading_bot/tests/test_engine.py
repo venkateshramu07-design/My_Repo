@@ -2706,6 +2706,27 @@ def test_pick_order_least_moved_and_unknown_last(monkeypatch):
     assert sorted(t["symbol"] for t in b.store.active_trades()) == ["TFCILTD", "TONBO"]
 
 
+def test_pick_order_day_volume_like_chartink_16_dec(monkeypatch):
+    """16 Dec 09:55 Chartink list: UCOBANK 16.75L, IOB 13.43L, AMBUJACEM 9.59L shares. PICK_ORDER=day_volume enters
+    the most traded first, whatever Chartink's order (a stock without Groww data goes last)."""
+    b = Bot(monkeypatch, max_prior_move_pct=0, max_open_trades=2, max_trades_per_day=9)
+    e = b.app.engine
+    vols = {"UCOBANK": 1675501, "IOB": 1342868, "AMBUJACEM": 958955, "ACC": 24502}
+    def candles(sym, now, minutes=15):
+        assert minutes == 5
+        v = vols.get(sym)
+        return None if v is None else [(now, 1, 1, 1, 1, v * 0.4), (now, 1, 1, 1, 1, v * 0.6)]
+    b.broker.candles = candles
+    e.cfg.pick_order = "day_volume"
+    b.at("11:00")
+    r = b.alert("ACC,AMBUJACEM,NEWGEN,IOB,UCOBANK")
+    assert r.startswith("ranked by highest volume today: UCOBANK 16.76L, IOB 13.43L, AMBUJACEM 9.59L, ACC 24,502, NEWGEN ?"), r
+    assert sorted(t["symbol"] for t in b.store.active_trades()) == ["IOB", "UCOBANK"]
+    monkeypatch.setenv("WEBHOOK_SECRET", "x" * 20)
+    monkeypatch.setenv("PICK_ORDER", "day_volume")
+    assert Config.from_env().pick_order == "day_volume"
+
+
 def test_pick_order_default_is_chartink_list(monkeypatch):
     monkeypatch.setenv("WEBHOOK_SECRET", "x" * 20)
     monkeypatch.delenv("PICK_ORDER", raising=False)

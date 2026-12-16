@@ -241,9 +241,10 @@ def entry_exit_variants(cfg, books):
       else "enter only stocks that weren't in the alert before",
       {"FRESH_SIGNAL_ONLY": "false" if cfg.fresh_signal_only else "true"}, fresh_signal_only=not cfg.fresh_signal_only)
     titles = {"list": "Pick in Chartink's order", "fallen_most": "Pick the stock that moved most our way today",
-              "fallen_least": "Pick the stock that moved least our way today", "volume": "Pick the biggest volume surge"}
+              "fallen_least": "Pick the stock that moved least our way today", "volume": "Pick the biggest volume surge",
+              "day_volume": "Pick the highest volume today"}
     now_pick = getattr(cfg, "pick_order", "list") or "list"
-    for o in ("list", "fallen_most", "fallen_least", "volume"):
+    for o in ("list", "fallen_most", "fallen_least", "volume", "day_volume"):
         if o != now_pick:
             v(f"pick={o}", titles[o], f"when several stocks are ready at once: {titles[o][5:]} first "
               f"instead of {titles[now_pick][5:]}", {"PICK_ORDER": o}, pick_order=o)

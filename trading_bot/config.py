@@ -39,7 +39,7 @@ def _time(name, default):
     return time(int(h), int(m))
 
 
-PICK_ORDERS = ("list", "fallen_most", "fallen_least", "volume")
+PICK_ORDERS = ("list", "fallen_most", "fallen_least", "volume", "day_volume")
 
 
 @dataclass
@@ -83,7 +83,8 @@ class Config:
     exit_after_missed: int = 1
     no_reentry_after_loss: bool = False   # no second trade today in a stock whose trade today lost (either side)
     # several stocks ready at once: which first. list = Chartink's order; fallen_most / fallen_least = moved most /
-    # least our way today (shorts: fallen, longs: risen); volume = biggest volume surge
+    # least our way today (shorts: fallen, longs: risen); volume = biggest volume surge;
+    # day_volume = most shares traded today so far (like Chartink's Volume column)
     pick_order: str = "list"
     stop_after_profit: float = 0.0   # no new trades once today's booked P&L reaches this (0 = off)
     profit_lock: float = 0.0   # close everything and stop for the day once today's P&L (booked + open) reaches this

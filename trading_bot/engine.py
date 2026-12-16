@@ -306,7 +306,7 @@ class Engine:
             return None
 
     PICK_WORDS = {"fallen_most": "moved most our way today", "fallen_least": "moved least our way today",
-                  "volume": "biggest volume surge"}
+                  "volume": "biggest volume surge", "day_volume": "highest volume today"}
 
     def rank(self, candidates, order, side, now):
         """PICK_ORDER: the stocks ready in this alert, best first, and a note for the decisions log. A stock whose
@@ -314,6 +314,9 @@ class Engine:
         if order == "volume":
             score = {s: self.volume_surge(s, now) for s, _ in candidates}
             fmt = lambda v: f"{v:.1f}x"
+        elif order == "day_volume":
+            score = {s: self.day_volume(s, now) for s, _ in candidates}
+            fmt = lambda v: f"{v / 1e5:.2f}L" if v >= 1e5 else f"{v:,.0f}"
         else:
             score = {}
             for s, _ in candidates:
@@ -328,6 +331,19 @@ class Engine:
         note = f"ranked by {self.PICK_WORDS[order]}: " + ", ".join(
             f"{s} {fmt(score[s])}" if score[s] is not None else f"{s} ?" for s, _ in ranked)
         return ranked, note
+
+    def day_volume(self, symbol, now):
+        """Shares traded today so far: the sum of today's finished 5-minute candles (Groww). None if unavailable."""
+        b = self.broker
+        if not hasattr(b, "candles"):
+            return None
+        try:
+            rows = b.candles(symbol, now, 5) or []
+            total = sum(c[5] for c in rows if len(c) > 5 and c[5])
+            return total or None
+        except Exception as e:
+            self.log.warning("Day volume unavailable for %s: %s", symbol, e)
+            return None
 
     def volume_surge(self, symbol, now):
         """Volume of the 15-minute candle that just closed, as a multiple of its normal volume at that time of day
