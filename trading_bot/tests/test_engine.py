@@ -2333,6 +2333,64 @@ def test_circuit_settings_from_env_and_dashboard(monkeypatch):
     assert rules["circuit_gap_pct"] == 2.0 and rules["skip_circuit_touched"] is True
 
 
+def test_simulator_estimates_circuit_from_band_and_prev_close():
+    """Groww's history has no circuit limits: the Simulator uses that day's previous close ± the band read from
+    today's live quote (5%: (105 - 95) / (105 + 95)), and the day's 1-minute lows so far for 'touched'."""
+    import time as _t
+    import simulate_day as sd
+    from datetime import datetime as _dt
+
+    class G:
+        EXCHANGE_NSE, SEGMENT_CASH = "NSE", "CASH"
+        asked = 0
+        def get_quote(self, **k):
+            G.asked += 1
+            return {"lower_circuit_limit": 190.0, "upper_circuit_limit": 210.0}    # today: 5% around 200
+    day = "2026-12-15"
+    times = [_dt(2026, 12, 15, 9, 15 + i, tzinfo=IST) for i in range(30)]
+    lows = [100.0 - i * 0.2 for i in range(20)] + [96.2 + i * 0.1 for i in range(10)]   # low 96.2 at 09:34
+    data = dict(times=times, opens=[x + 0.1 for x in lows], closes=lows, highs=[x + 0.3 for x in lows], lows=lows,
+                prev_close=101.0, avg_vol=None, slot_vol={}, c15=[], c5=[])
+    sd._candles[(day, "PSB")] = (_t.monotonic(), data)
+    sd._bands.pop("PSB", None)
+    clock = [_dt(2026, 12, 15, 9, 44, tzinfo=IST)]
+    hp = sd.HistoryPrices(G(), day, clock)
+    lo, hi, price, day_lo, day_hi, est = hp.circuit_limits("PSB")
+    assert (lo, hi) == (95.95, 106.05) and est is True             # 101 ± 5%
+    assert day_lo == 96.2 and price == round(97.1 + 0.1, 2)
+    hp.circuit_limits("PSB")
+    assert G.asked == 1                                            # band asked once a day
+
+    cfg = make_cfg(circuit_gap_pct=1.0, skip_circuit_touched=True)
+    from engine import Engine
+    from store import Store
+    e = Engine(cfg, sd.SimBroker(cfg, data=hp, clock=clock), Store(":memory:"), clock=lambda: clock[0], quiet=True)
+    assert e._near_circuit("PSB", "SELL") is None or "estimated" in e._near_circuit("PSB", "SELL")
+    clock[0] = _dt(2026, 12, 15, 9, 35, tzinfo=IST)               # price 96.3: within 1% of 95.95
+    assert e._near_circuit("PSB", "SELL") == "at lower circuit (₹96.30, limit ₹95.95, estimated)"
+    sd._candles.pop((day, "PSB"), None)
+    assert sd.miss_reason("no entry: skipped PSB (at lower circuit (₹96.30, limit ₹95.95, estimated))",
+                          "2026-12-15T09:35:00+05:30", cfg, "PSB") == "Near / touched the circuit"
+    assert sd.miss_reason("entered SELL IOB; skipped PSB (touched lower circuit today (low ₹19.00, limit ₹19.00))",
+                          "2026-12-15T11:05:00+05:30", cfg, "PSB") == "Near / touched the circuit"
+
+
+def test_simulator_band_snaps_and_handles_missing_quote():
+    import simulate_day as sd
+    class G:
+        EXCHANGE_NSE, SEGMENT_CASH = "NSE", "CASH"
+        def __init__(self, q): self.q = q
+        def get_quote(self, **k):
+            if isinstance(self.q, Exception):
+                raise self.q
+            return self.q
+    for sym, q, want in (("A1", {"lower_circuit_limit": 19.0, "upper_circuit_limit": 23.05}, 0.10),
+                         ("A2", {"lower_circuit_limit": 98.0, "upper_circuit_limit": 102.0}, 0.02),
+                         ("A3", {}, None), ("A4", RuntimeError("down"), None)):
+        sd._bands.pop(sym, None)
+        assert sd.circuit_band(G(q), sym) == want, sym
+
+
 def test_exit_all_in_groww_app_then_panic_gives_no_stop_warning(monkeypatch):
     """14 Dec: Exit all in the Groww app closed the position and cancelled its stop; then the panic button.
     The bot records it as closed in the Groww app, sends no order and no 'stop-loss CANCELLED' warning."""

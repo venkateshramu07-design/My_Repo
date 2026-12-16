@@ -56,6 +56,32 @@ class SimBroker(PaperBroker):
 
 
 _leverage = {}   # (symbol, side) -> Groww's intraday leverage today (price / margin per share), shared by runs
+_bands = {}      # symbol -> (date asked, circuit band as a fraction, e.g. 0.05), from Groww's live quote
+_bands_lock = threading.Lock()
+BANDS = (0.02, 0.05, 0.10, 0.20)   # NSE's price bands
+
+
+def circuit_band(client, sym, today=None):
+    """The stock's circuit band today, as a fraction (0.05 = 5%), from Groww's live quote: (upper - lower) /
+    (upper + lower), snapped to NSE's 2/5/10/20% bands when close. None if Groww doesn't say. Asked once a day."""
+    today = today or now_ist().date().isoformat()
+    with _bands_lock:
+        hit = _bands.get(sym)
+    if hit and hit[0] == today:
+        return hit[1]
+    band = None
+    try:
+        q = client.get_quote(trading_symbol=sym, exchange=client.EXCHANGE_NSE, segment=client.SEGMENT_CASH, timeout=5)
+        lo, hi = (q or {}).get("lower_circuit_limit"), (q or {}).get("upper_circuit_limit")
+        if lo and hi and float(hi) > float(lo) > 0:
+            raw = (float(hi) - float(lo)) / (float(hi) + float(lo))
+            near = min(BANDS, key=lambda b: abs(b - raw))
+            band = near if abs(near - raw) < 0.006 else round(raw, 4)
+    except Exception:
+        band = None
+    with _bands_lock:
+        _bands[sym] = (today, band)
+    return band
 
 
 class HistoryPrices:
@@ -196,6 +222,7 @@ class HistoryPrices:
                     k[2], k[3], k[4], k[5] = max(k[2], h), min(k[3], l), c, k[5] + v
             return [tuple(v) for v in out.values()]
         return dict(times=[x[0] for x in today], opens=[x[1] for x in today], closes=[x[4] for x in today],
+                    highs=[x[2] for x in today], lows=[x[3] for x in today],
                     prev_close=prev_close, avg_vol=(sum(vols) / len(vols)) if vols else None,
                     slot_vol={k: sum(v) / len(v) for k, v in slots.items()},
                     c15=bucket(15), c5=bucket(5) if used in (1, 5) else None)
@@ -231,6 +258,22 @@ class HistoryPrices:
 
     def ltp(self, sym):
         return self._price_at(self._load(sym), self.clock[0])
+
+    def circuit_limits(self, sym):
+        """ESTIMATED circuit limits on the simulated day: that day's previous close ± the stock's band today (Groww's
+        history has no circuit limits), plus the day's low / high so far. (lower, upper, price, low, high, True)."""
+        if not hasattr(self.g, "get_quote"):
+            return None
+        band = circuit_band(self.g, sym)
+        d = self._load(sym)
+        prev, price = d.get("prev_close"), self._price_at(d, self.clock[0])
+        if not (band and prev and price):
+            return None
+        import bisect
+        minute = self.clock[0].replace(second=0, microsecond=0)
+        n = bisect.bisect_left(d["times"], minute)            # candles finished before this minute
+        lows, highs = d.get("lows", [])[:n] + [price], d.get("highs", [])[:n] + [price]
+        return round(prev * (1 - band), 2), round(prev * (1 + band), 2), price, min(lows), max(highs), True
 
     def margin_per_share(self, sym, side, price, qty):
         """Groww's intraday margin per share, from its margin calculator. Groww only knows today's leverage,
@@ -437,6 +480,10 @@ def miss_reason(decision, entry_at, cfg, symbol=None):
                 if piece.strip().split(" ")[0] == symbol.lower():
                     if "already fallen" in piece or "already risen" in piece:
                         return "Already moved more than MAX_PRIOR_MOVE_PCT"
+    if symbol and "circuit" in text:
+        for w in ("at lower circuit", "at upper circuit", "touched lower circuit", "touched upper circuit"):
+            if re.search(rf"(^|[ ,]){re.escape(symbol.lower())} \({w}", text):
+                return "Near / touched the circuit"
     m = re.search(r"outside (?:long )?entry window (\d\d:\d\d)-(\d\d:\d\d)", text)
     if m or "outside entry window" in text:
         start, end = (time.fromisoformat(m.group(1)), time.fromisoformat(m.group(2))) if m else (cfg.entry_start, cfg.entry_end)

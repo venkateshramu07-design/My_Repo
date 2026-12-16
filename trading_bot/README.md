@@ -192,7 +192,10 @@ little better or worse than the target price. The 2% stop-loss and every other e
 Before each entry the bot reads the stock's circuit limits from Groww. A short is skipped when the price is within
 CIRCUIT_GAP_PCT % (default 1) of the lower circuit, a long when it is that close to the upper circuit. With
 `SKIP_CIRCUIT_TOUCHED=true` a stock is also skipped when today's low (shorts) / high (longs) reached that circuit,
-even if it has bounced since. The Simulator can't check circuits (Groww's history has no circuit limits).
+even if it has bounced since. Groww's history has no circuit limits, so the Simulator ESTIMATES them: that day's
+previous close ± the stock's band today (2/5/10/20%, read once a day from Groww's live quote), and uses the day's
+1-minute lows / highs for "touched". Skips show "estimated"; a stock whose band changed since (or an F&O stock,
+whose band NSE widens during the day) can be off.
 
 ## Simulator: 1-minute Chartink exports
 If your scan has 1-minute conditions, Chartink exports its backtest on 1-minute candles. The Simulator then replays

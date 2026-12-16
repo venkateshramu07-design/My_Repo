@@ -552,18 +552,19 @@ class Engine:
             return None
         lo, hi, last = c[:3]
         day_lo, day_hi = (tuple(c[3:5]) + (None, None))[:2]
+        est = ", estimated" if len(c) > 5 and c[5] else ""   # Simulator: limits worked out from the band
         gap = getattr(self.cfg, "circuit_gap_pct", self.CIRCUIT_GAP_PCT) / 100
         touched = getattr(self.cfg, "skip_circuit_touched", False)
         if side == "SELL":
             if last <= lo * (1 + gap):
-                return f"at lower circuit (₹{last:,.2f}, limit ₹{lo:,.2f})"
+                return f"at lower circuit (₹{last:,.2f}, limit ₹{lo:,.2f}{est})"
             if touched and day_lo and day_lo <= lo * 1.0005:
-                return f"touched lower circuit today (low ₹{day_lo:,.2f}, limit ₹{lo:,.2f})"
+                return f"touched lower circuit today (low ₹{day_lo:,.2f}, limit ₹{lo:,.2f}{est})"
         if side == "BUY":
             if last >= hi * (1 - gap):
-                return f"at upper circuit (₹{last:,.2f}, limit ₹{hi:,.2f})"
+                return f"at upper circuit (₹{last:,.2f}, limit ₹{hi:,.2f}{est})"
             if touched and day_hi and day_hi >= hi * 0.9995:
-                return f"touched upper circuit today (high ₹{day_hi:,.2f}, limit ₹{hi:,.2f})"
+                return f"touched upper circuit today (high ₹{day_hi:,.2f}, limit ₹{hi:,.2f}{est})"
         return None
 
     def quantity(self, price):
