@@ -224,6 +224,33 @@
   details.trades { margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; }
   details.trades summary { cursor: pointer; padding: 10px 12px; font-weight: 600; }
   details.trades .scroll { max-height: 420px; overflow: auto; }
+  /* simulator report */
+  #simOut .sub { border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 18px 0 4px; margin-top: 18px !important; }
+  #simOut .sub h3 { font-size: 12px; color: var(--text); letter-spacing: .9px; margin-bottom: 10px; display: flex; align-items: baseline; gap: 8px; }
+  #simOut .sub h3 .no { color: var(--text-3); font-weight: 600; }
+  #simOut .vcard { border-radius: 8px; background: var(--panel); }
+  #simOut .vcard .net { font-size: 22px; }
+  #simOut .v-all { --vc: var(--line-2); }
+  #simOut td { padding: 7px 10px; }
+  #simOut thead th { border-bottom: 1px solid var(--line-2); }
+  #simOut td.r, #simOut th.r { text-align: right; }
+  .rpt-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 16px; padding: 4px 0 14px; border-bottom: 2px solid var(--text); }
+  .rpt-head .t { font-size: 18px; font-weight: 700; letter-spacing: -.2px; }
+  .rpt-head .m { font-size: 12px; color: var(--text-2); }
+  .rpt-head .r { margin-left: auto; text-align: right; font-size: 11.5px; color: var(--text-3); }
+  .rpt-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 8px; margin-top: 16px; overflow: hidden; }
+  .rpt-kpis > div { padding: 12px 14px; border-right: 1px solid var(--line); background: var(--panel); }
+  .rpt-kpis > div:last-child { border-right: 0; }
+  .rpt-kpis .l { font-size: 10.5px; color: var(--text-3); text-transform: uppercase; letter-spacing: .7px; font-weight: 600; }
+  .rpt-kpis .v { font-size: 20px; font-weight: 600; margin-top: 4px; white-space: nowrap; }
+  .rpt-kpis .s { font-size: 11px; color: var(--text-2); margin-top: 2px; }
+  .rpt-kpis .hero { background: var(--panel-2); }
+  .rpt-sum { margin-top: 14px; font-size: 13.5px; line-height: 1.65; color: var(--text); max-width: 980px; }
+  .rpt-tbl td:first-child { color: var(--text-2); }
+  .rpt-tbl tbody tr:hover td { background: transparent; }
+  .rpt-tbl .tot td { border-top: 1px solid var(--line-2); font-weight: 600; }
+  @media (max-width: 900px) { .rpt-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } .rpt-kpis > div:nth-child(3n) { border-right: 0; } .rpt-kpis > div:nth-child(-n+3) { border-bottom: 1px solid var(--line); } }
+  @media (max-width: 480px) { .rpt-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rpt-kpis > div { border-right: 1px solid var(--line) !important; border-bottom: 1px solid var(--line); } .rpt-kpis > div:nth-child(2n) { border-right: 0 !important; } .rpt-head .r { margin-left: 0; text-align: left; } }
   @media (max-width: 760px) { .cmp { grid-template-columns: 1fr; } }
 
   /* toasts */
@@ -916,47 +943,49 @@
       simRender(j.result);
     }
   }
-  // The top of the simulator: what really happened, in plain words and three cards.
+  // The top of the simulator report: KPI strip, one-paragraph summary, comparison table.
+  const H = (no, t) => `<h3><span class="no">${no}</span>${t}</h3>`;
+  function simKpis(R) {
+    const tk = R.taken, n = R.days;
+    const mine = (R.opportunities || []).filter(o => o.taken).sort((x, y) => (x.day + (x.exit_time || "")).localeCompare(y.day + (y.exit_time || "")));
+    let peak = 0, run = 0, dd = 0, gw = 0, gl = 0;
+    mine.forEach(o => { run += o.net; peak = Math.max(peak, run); dd = Math.min(dd, run - peak); if (o.net > 0) gw += o.net; else gl -= o.net; });
+    const days = (R.daily || []).map(d => d.taken.net), worst = days.length ? Math.min(...days) : tk.net, best = days.length ? Math.max(...days) : tk.net;
+    const green = days.filter(v => v > 0).length;
+    const pf = gl > 0 ? (gw / gl).toFixed(2) : gw > 0 ? "∞" : "–";
+    const k = (l, v, sub, cls = "") => `<div class="${cls}"><div class="l">${l}</div><div class="v num">${v}</div><div class="s">${sub}</div></div>`;
+    return `<div class="rpt-kpis">
+      ${k("Net P&amp;L", money(tk.net), n > 1 ? `${sgn(tk.net / n)} per day` : "after charges", "hero")}
+      ${k("Trades", tk.count, `${tk.wins} won · ${tk.losses} lost`)}
+      ${k("Win rate", tk.win_rate == null ? "–" : tk.win_rate + "%", `Profit factor ${pf}`)}
+      ${k("Avg per trade", money(tk.count ? tk.net / tk.count : 0), `Avg win ${tk.wins ? sgn(gw / tk.wins) : "–"} · loss ${tk.losses ? sgn(-gl / tk.losses) : "–"}`)}
+      ${n > 1 ? k("Worst day", money(worst), `Best ${sgn(best)} · ${green}/${n} days up`) : k("Largest loss", money(mine.length ? Math.min(0, ...mine.map(o => o.net)) : 0), `Largest win ${sgn(mine.length ? Math.max(0, ...mine.map(o => o.net)) : 0)}`)}
+      ${k("Max drawdown", money(dd), "largest fall from a peak")}
+    </div>`;
+  }
   function simStory(R) {
     const tk = R.taken, ms = R.missed, al = R.all, n = R.days;
-    const span = n > 1 ? `Over ${n} trading days` : "On this day";
     const avg = (x) => x.count ? x.net / x.count : 0;
     const filt = tk.net - al.net;                       // + = your filters helped
-    const mw = ms.wins, ml = ms.losses, W = R.missed_winners, Lz = R.missed_losers;
-    const verb = (v) => v >= 0 ? `made <b class="up">${inr(v)}</b>` : `lost <b class="down">${inr(v)}</b>`;
-    const sentence = `${span} you ${verb(tk.net)} on ${tk.count} trade${tk.count === 1 ? "" : "s"} (${tk.wins} won, ${tk.losses} lost). `
-      + (ms.count ? `${ms.count} other signal${ms.count === 1 ? "" : "s"} came in that your rules skipped: ${mw} would have won <b class="up">${sgn(W)}</b> and ${ml} would have lost <b class="down">${sgn(Lz)}</b>. `
-         + (filt >= 0 ? `Skipping them <b class="up">saved you ${inr(filt)}</b>` : `Skipping them <b class="down">cost you ${inr(-filt)}</b>`)
-         + (tk.net < 0 && filt >= 0 ? `, but the trades you did take still lost money.` : tk.net >= 0 && filt < 0 ? `, even though your trades made money.` : `.`)
-         : `Your rules took every signal that came in.`);
-    // split bar: missed winners vs dodged losers (by rupees)
-    const tot = Math.max(1, W + Math.abs(Lz)), wPct = W / tot * 100;
-    const stat = (l, v) => `<div style="display:flex;justify-content:space-between;gap:8px;font-size:12.5px"><span class="dim">${l}</span><span class="num">${v}</span></div>`;
-    return `
-      <div class="sub" style="margin-top:14px;font-size:14px;line-height:1.6;border-left:3px solid ${tk.net >= 0 ? "var(--up)" : "var(--down)"}">${sentence}</div>
-      <div class="cmp" style="grid-template-columns:repeat(auto-fit,minmax(250px,1fr))">
-        <div class="vcard ${tk.net >= 0 ? "v-good" : "v-bad"}"><div class="h"><span class="sw"></span>What you actually made</div>
-          <div class="net num">${money(tk.net)}</div>
-          ${stat("Trades", `${tk.count} · ${tk.wins} won · ${tk.losses} lost`)}
-          ${stat("Win rate", tk.win_rate == null ? "–" : tk.win_rate + "%")}
-          ${stat("Average per trade", sgn(avg(tk)))}
-          ${n > 1 ? stat("Average per day", sgn(tk.net / n)) : ""}
-        </div>
-        <div class="vcard v-all"><div class="h"><span class="sw"></span>What your rules skipped</div>
-          <div class="net num">${ms.count} <span class="muted" style="font-size:14px">signal${ms.count === 1 ? "" : "s"}</span></div>
-          <div class="meter" style="height:10px;margin:2px 0 8px">${ms.count ? `<i style="width:${wPct}%;background:var(--up)"></i><i style="flex:1;background:var(--down)"></i>` : ""}</div>
-          ${stat(`<span class="up">■</span> Missed winners (${mw})`, `<span class="up">${sgn(W)}</span> you didn't get`)}
-          ${stat(`<span class="down">■</span> Dodged losers (${ml})`, `<span class="down">${sgn(Lz)}</span> you avoided`)}
-          ${stat("Net of what you skipped", money(ms.net))}
-        </div>
-        <div class="vcard ${filt >= 0 ? "v-good" : "v-bad"}"><div class="h"><span class="sw"></span>Did your filters help?</div>
-          <div class="net num"><span class="${filt >= 0 ? "up" : "down"}">${filt >= 0 ? "Yes" : "No"}</span> <span style="font-size:16px" class="${filt >= 0 ? "up" : "down"}">${filt >= 0 ? "saved" : "cost"} ${inr(Math.abs(filt))}</span></div>
-          ${stat("Your rules", money(tk.net))}
-          ${stat(`Taking all ${al.count} signals`, money(al.net))}
-          ${stat("Win rate: yours / all", `${tk.win_rate ?? "–"}% / ${al.win_rate ?? "–"}%`)}
-          ${stat("Average per trade: yours / all", `${sgn(avg(tk))} / ${sgn(avg(al))}`)}
-        </div>
-      </div>`;
+    const W = R.missed_winners, Lz = R.missed_losers;
+    const span = n > 1 ? `Over ${n} trading days` : "On this day";
+    const sentence = `${span}, your rules ${tk.net >= 0 ? "made" : "lost"} <b class="${tk.net >= 0 ? "up" : "down"}">${inr(Math.abs(tk.net))}</b> on ${tk.count} trade${tk.count === 1 ? "" : "s"}. `
+      + (ms.count ? `${ms.count} signal${ms.count === 1 ? " was" : "s were"} skipped (${ms.wins} would have won, ${ms.losses} would have lost). `
+         + `Compared with taking every signal, your filters <b class="${filt >= 0 ? "up" : "down"}">${filt >= 0 ? "added" : "cost"} ${inr(Math.abs(filt))}</b>.`
+         : `Every signal that arrived was taken.`);
+    const row = (l, f, cls = "") => `<tr class="${cls}"><td>${l}</td><td class="r num">${f(tk)}</td><td class="r num">${f(ms)}</td><td class="r num">${f(al)}</td></tr>`;
+    return simKpis(R) + `<div class="rpt-sum">${sentence}</div>
+      <div class="sub">${H("01", "Performance comparison")}
+        <div class="scroll"><table class="rpt-tbl"><thead><tr><th></th><th class="r">Your rules (taken)</th><th class="r">Skipped signals</th><th class="r">Every signal</th></tr></thead><tbody>
+          ${row("Trades", x => x.count)}
+          ${row("Won / lost", x => `${x.wins} / ${x.losses}`)}
+          ${row("Win rate", x => x.win_rate == null ? "–" : x.win_rate + "%")}
+          ${row("Average per trade", x => money(avg(x)))}
+          ${row("Winners' total", x => x === ms ? `<span class="up">${sgn(W)}</span>` : "", "hide-sm")}
+          ${row("Losers' total", x => x === ms ? `<span class="down">${sgn(Lz)}</span>` : "", "hide-sm")}
+          ${row("Net P&amp;L", x => money(x.net), "tot")}
+        </tbody></table></div>
+        <div class="muted" style="font-size:11.5px;margin-top:6px">Skipped signals are priced as if each were traded on its own, with the same entry, exits and stop-loss.</div></div>`;
   }
 
   // ---- "How to improve": rule changes tested on this run, and the run seen from several angles ----
@@ -970,9 +999,9 @@
           <thead><tr><th></th><th class="r">Trades</th><th class="r">Won</th><th class="r">Avg</th><th class="r">Total</th></tr></thead><tbody>
           ${p.rows.map(r => `<tr><td>${esc(r.label)}</td><td class="r num">${r.count}</td><td class="r num">${r.win_rate}%</td><td class="r num">${money(r.avg)}</td><td class="r num">${money(r.net)}</td></tr>`).join("")}
         </tbody></table></div></details></div>`).join("");
-    const perspBlock = persp ? `<div class="sub" style="margin-top:12px"><h3>Your results from different angles</h3>
+    const perspBlock = persp ? `<div class="sub">${H("03", "Results by factor")}
         <div class="cmp" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">${persp}</div></div>` : "";
-    if (!A.ready) return `<div class="sub" style="margin-top:12px"><h3>How to improve</h3><div class="muted" style="font-size:12.5px">${esc(A.why || "")}</div></div>` + perspBlock;
+    if (!A.ready) return `<div class="sub">${H("02", "Recommendations")}<div class="muted" style="font-size:12.5px">${esc(A.why || "")}</div></div>` + perspBlock;
     const b = A.base;
     const cmd = (st) => `cd ~/My_Repo/trading_bot && sed -i '${Object.keys(st).map(k => `/^${k}=/d`).join(";")}' .env && printf '${Object.entries(st).map(([k, v]) => `${k}=${v}\\n`).join("")}' >> .env && sudo systemctl restart tradebot`;
     const badge = (c) => c === "strong"
@@ -997,7 +1026,7 @@
         <div class="muted" style="font-size:11px;margin-top:4px">${g.full ? "Tested with a full replay of every day." : "Tested by re-picking from every signal's trades."}</div>
       </div>`; }).join("");
     const exitRows = (A.exit_tests || []).map(x => `<tr><td style="white-space:normal">${esc(x.title)}${x.lucky ? `<div class="muted" style="font-size:11px">one day only: ${money(x.best_day_gain)} on ${esc(x.best_day)}</div>` : ""}</td><td class="r num">${money(x.delta)}</td><td class="r num">${x.trades}</td><td class="r num">${x.win_rate ?? "–"}%</td><td class="r num">${money(x.first_half)}</td><td class="r num">${money(x.second_half)}</td></tr>`).join("");
-    const exitBlock = exitRows ? `<details style="margin-top:8px"><summary style="font-size:12.5px;cursor:pointer"><b>Entry &amp; exit rules tested</b> (${A.exit_tests.length}, full replay of every day; yours make ${money(A.base_full.net)})</summary>
+    const exitBlock = exitRows ? `<details style="margin-top:8px"><summary style="font-size:12.5px;cursor:pointer"><b>Entry &amp; exit rule tests</b> (${A.exit_tests.length}, full replay of every day; yours make ${money(A.base_full.net)})</summary>
         <div class="muted" style="font-size:11.5px;margin:4px 0">Tap a column name to sort. Yours: 1st half ${money(A.base_full.first_half)}, 2nd half ${money(A.base_full.second_half)}.</div>
         <div class="scroll"><table class="brk sortable" style="font-size:12px"><thead><tr><th>Change</th><th class="r">vs yours</th><th class="r">Trades</th><th class="r">Won</th><th class="r">1st half</th><th class="r">2nd half</th></tr></thead><tbody>${exitRows}</tbody></table></div></details>` : "";
     const ideaCards = (A.ideas || []).map(x => `<div class="vcard v-all" style="padding:10px 12px">
@@ -1009,11 +1038,11 @@
         <div class="muted" style="font-size:11.5px;margin-top:4px">${esc(x.label || "Those trades made")}: ${money(x.lost)} · ${x.trades} trades on ${x.days} days${x.kind === "setting" ? "" : " · not tested yet: ask Claude to add this setting so the Simulator can test it"}</div>
         ${x.kind === "setting" && Object.keys(x.settings || {}).length ? `<button class="iconbtn" type="button" style="margin-top:6px" data-copy="${esc(cmd(x.settings))}">Copy command</button>` : ""}
       </div>`).join("");
-    const ideaBlock = ideaCards ? `<div style="margin-top:12px"><div style="font-size:13px;margin-bottom:4px"><b>Ideas from patterns in your trades</b></div>
+    const ideaBlock = ideaCards ? `<div style="margin-top:12px"><div style="font-size:12px;margin-bottom:4px;font-weight:600;text-transform:uppercase;letter-spacing:.6px;color:var(--text-2)">Further ideas (not yet tested)</div>
         <div class="muted" style="font-size:11.5px;margin-bottom:6px">Things the tested settings above don't cover. The amount is what those trades made: a rough guide to what the idea could save, not a tested result.</div>
         <div class="cmp" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">${ideaCards}</div></div>` : "";
     const none = `<div class="sub" style="font-size:13px;line-height:1.6;border-left:3px solid var(--up)">None of the ${A.tried} changes I tried would have made clearly more (at least ${inr(A.need)} more). <b>Your current rules look right for this period: keep them.</b></div>`;
-    return `<div class="sub" style="margin-top:12px"><h3>How to improve</h3>
+    return `<div class="sub">${H("02", "Recommendations")}
         <div class="muted" style="font-size:12px;line-height:1.5;margin-bottom:8px">I tried ${A.tried} changes to your rules on these ${A.days} days (${A.signals} signals, each traded on its own) and kept the ones that would have made at least ${inr(A.need)} more.
           <b>Strong</b> = better overall <i>and</i> in both halves of the period. <b>Possible</b> = better overall but worse in one half, so it could be luck.
           Your rules re-checked this way make ${money(b.net)} (${b.trades} trades; ${A.matched} of your ${A.taken} trades matched). ${A.exit_tests && A.exit_tests.length ? "Entry and exit changes (alerts in a row, stop-loss, timeout, fresh signals, square-off) were each replayed in full on every day." : "Entry and exit changes (alerts in a row, stop-loss, timeout) are tested on runs of 5 days or more."}</div>
@@ -1058,27 +1087,28 @@
     const wl = (x) => `${x.count} signal${x.count === 1 ? "" : "s"} · ${x.wins} won · ${x.losses} lost`;
     const reasonRows = R.reasons.map(r => {
       const m = Math.max(1, ...R.reasons.map(x => Math.abs(x.net)));
-      const verdict = r.net < 0 ? `<span class="up">rule saved you ${inr(-r.net)}</span>` : r.net > 0 ? `<span class="down">rule cost you ${inr(r.net)}</span>` : '<span class="muted">no effect</span>';
+      const verdict = r.net < 0 ? `<span class="up">Saved ${inr(-r.net)}</span>` : r.net > 0 ? `<span class="down">Cost ${inr(r.net)}</span>` : '<span class="muted">no effect</span>';
       return `<tr><td style="white-space:normal">${esc(r.reason)}</td><td class="r num">${r.count}</td><td class="r num dim">${r.wins} / ${r.losses}</td>
         <td class="barcell hide-sm"><div class="hbar"><i style="${r.net >= 0 ? "left:50%" : "right:50%"};width:${Math.abs(r.net) / m * 50}%;background:var(--${r.net >= 0 ? "up" : "down"})"></i></div></td>
         <td class="r num">${money(r.net)}</td><td class="hide-sm">${verdict}</td></tr>`; }).join("") || `<tr><td colspan="6" class="empty">You didn't miss any signal</td></tr>`;
     $("simOut").innerHTML = `
-      <div class="muted" style="font-size:12px"><b>${esc(R.source || "live alerts")}</b> · ${R.days > 1 ? `${esc(R.day_from)} to ${esc(R.day_to)} · ${R.days} trading days` : esc(R.day_from)} · ${R.alerts.short} short-scan and ${R.alerts.long} long-scan alerts · your trade window ${esc(R.rules)} · ${inr(R.margin_per_trade)} margin a trade · Groww prices${R.price_data ? ` (candles: ${R.price_data[1] || R.price_data["1"] || 0} stocks 1-min, ${R.price_data[5] || R.price_data["5"] || 0} 5-min, ${R.price_data[15] || R.price_data["15"] || 0} 15-min, ${R.price_data[0] || R.price_data["0"] || 0} none)` : ""}${R.price_method ? ` · from Groww's newer call ${R.price_method.new || 0}, older call ${R.price_method.old || 0}` : ""}${R.code_version ? ` · code ${esc(R.code_version)}` : ""}</div>
+      <div class="rpt-head"><div><div class="t">Simulation report</div><div class="m">${R.days > 1 ? `${esc(R.day_from)} to ${esc(R.day_to)} · ${R.days} trading days` : esc(R.day_from)} · ${esc(R.source || "Live alerts")} · trade window ${esc(R.rules)}</div></div><div class="r">${R.alerts.short} short / ${R.alerts.long} long alerts · ${inr(R.margin_per_trade)} margin per trade${R.code_version ? `<br>Code ${esc(R.code_version)}` : ""}</div></div>
+      <details class="muted" style="font-size:11px;margin-top:6px"><summary style="cursor:pointer">Data sources</summary><div style="margin-top:4px"><b>${esc(R.source || "live alerts")}</b> · ${R.days > 1 ? `${esc(R.day_from)} to ${esc(R.day_to)} · ${R.days} trading days` : esc(R.day_from)} · ${R.alerts.short} short-scan and ${R.alerts.long} long-scan alerts · your trade window ${esc(R.rules)} · ${inr(R.margin_per_trade)} margin a trade · Groww prices${R.price_data ? ` (candles: ${R.price_data[1] || R.price_data["1"] || 0} stocks 1-min, ${R.price_data[5] || R.price_data["5"] || 0} 5-min, ${R.price_data[15] || R.price_data["15"] || 0} 15-min, ${R.price_data[0] || R.price_data["0"] || 0} none)` : ""}${R.price_method ? ` · from Groww's newer call ${R.price_method.new || 0}, older call ${R.price_method.old || 0}` : ""}${R.code_version ? ` · code ${esc(R.code_version)}` : ""}</div></details>
       ${(R.rejected || []).length ? `<div class="muted" style="font-size:11.5px;margin-top:4px">Groww rejected ${R.rejected.length} entry order(s) live; the replay rejects them at the same minute too: ${R.rejected.map(x => esc((x.day ? x.day.slice(5) + " " : "") + x.time + " " + x.symbol)).join(", ")}</div>` : ""}
       ${(R.price_notes || []).length && (R.price_data[0] || R.price_data["0"] || 0) ? `<details class="muted" style="font-size:11.5px;margin-top:4px"><summary class="down">Some stocks had no Groww prices: why (send this to Claude)</summary><div class="mono" style="white-space:pre-wrap">${R.price_notes.map(esc).join("\n")}</div></details>` : ""}
       ${simStory(R)}
       ${adviceHtml(R)}
-      ${R.days > 1 ? `<div class="sub" style="margin-top:12px"><h3>Day by day</h3><div class="muted" style="font-size:11.5px;margin-bottom:4px">Tap a column name to sort (tap again to reverse).</div><div class="scroll"><table class="sortable">
-        <thead><tr><th>Day</th><th class="r">Your rules</th><th class="r">Missed (would be)</th><th class="r">Every signal</th><th class="r">Taken / missed</th><th class="r">Running: your rules</th><th class="r">Running: every signal</th></tr></thead><tbody>
+      ${R.days > 1 ? `<div class="sub">${H("04", "Daily performance")}<div class="muted" style="font-size:11.5px;margin-bottom:4px">Tap a column name to sort (tap again to reverse).</div><div class="scroll"><table class="sortable">
+        <thead><tr><th>Day</th><th class="r">Your rules</th><th class="r">Skipped</th><th class="r">Every signal</th><th class="r">Taken / skipped</th><th class="r">Cumulative: yours</th><th class="r">Cumulative: all</th></tr></thead><tbody>
         ${R.daily.map(d => `<tr><td class="num">${esc(d.day)}</td><td class="r num"><b>${money(d.taken.net)}</b></td><td class="r num">${money(d.missed.net)}</td><td class="r num">${money(d.all.net)}</td>
           <td class="r num dim" data-v="${d.taken.count}">${d.taken.count} / ${d.missed.count}</td><td class="r num">${money(d.cum_taken)}</td><td class="r num">${money(d.cum_all)}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
-      <div class="sub" style="margin-top:12px"><h3>${R.days > 1 ? "Running total across the days" : "Running P&amp;L through the day"}</h3>
-        <div class="legend2"><span><i style="background:var(--accent)"></i>Your rules (taken)</span><span><i style="background:var(--warn)"></i>Missed signals</span><span><i style="background:var(--text-3)"></i>Every signal</span></div>
+      <div class="sub">${H(R.days > 1 ? "05" : "04", R.days > 1 ? "Cumulative P&amp;L" : "Intraday P&amp;L")}
+        <div class="legend2"><span><i style="background:var(--accent)"></i>Your rules (taken)</span><span><i style="background:var(--warn)"></i>Skipped signals</span><span><i style="background:var(--text-3)"></i>Every signal</span></div>
         <div class="chart-box" id="simBox"><svg id="simChart" viewBox="0 0 600 240"></svg><div class="tip" id="simTip"></div></div></div>
-      <div class="sub" style="margin-top:12px"><h3>Missed signals, by reason</h3>
-        <div class="scroll"><table class="brk"><thead><tr><th>Why your rules skipped it</th><th class="r">Signals</th><th class="r">Would win / lose</th><th class="barcell hide-sm"></th><th class="r">Would-be net</th><th class="hide-sm">Verdict</th></tr></thead>
+      <div class="sub">${H(R.days > 1 ? "06" : "05", "Skipped signals by reason")}
+        <div class="scroll"><table class="brk"><thead><tr><th>Reason</th><th class="r">Signals</th><th class="r">Win / loss</th><th class="barcell hide-sm"></th><th class="r">Net if taken</th><th class="hide-sm">Effect of rule</th></tr></thead>
         <tbody>${reasonRows}</tbody></table></div></div>
-      <div class="sub" style="margin-top:12px"><h3>${R.days > 1 ? "Every signal on these days" : "Every signal of the day"}</h3>
+      <div class="sub">${H(R.days > 1 ? "07" : "06", "Signal log")}
         <div class="presets" id="simFilters" style="margin-bottom:8px">
           ${[["all", "All"], ["taken", "Taken"], ["missed", "Missed"], ["mwin", "Missed winners"], ["mlose", "Missed losers"]].map(([k, l]) => `<button type="button" data-f="${k}" aria-pressed="${simFilter === k}">${l}</button>`).join("")}
         </div>
@@ -1086,7 +1116,7 @@
         <div class="muted num" id="oppCount" style="font-size:12px;margin-bottom:6px"></div>
         <div class="scroll" style="max-height:520px;overflow:auto"><table><thead id="oppHead">${oppHead(R)}</thead>
         <tbody id="oppBody"></tbody></table></div></div>
-      <details class="trades"><summary>Your rules: the decision on every alert (${R.decisions.length})</summary>
+      <details class="trades"><summary>Appendix: decision on every alert (${R.decisions.length})</summary>
         <div class="scroll" style="max-height:520px;overflow:auto"><table><thead><tr>${R.days > 1 ? "<th>Day</th>" : ""}<th>Time</th><th>Scan</th><th>Stocks in alert</th><th>Decision</th></tr></thead><tbody>
         ${R.decisions.map(d => `<tr>${R.days > 1 ? `<td class="num">${esc(d.day.slice(8))}/${esc(d.day.slice(5, 7))}</td>` : ""}<td class="num">${esc(d.time)}</td><td>${sideTag(d.book === "long" ? "BUY" : "SELL")}</td><td style="white-space:normal">${esc(d.stocks) || '<span class="muted">(empty)</span>'}</td>
           <td class="dec ${/entered/.test(d.result) ? "entered" : ""}" style="white-space:normal">${esc(d.result)}</td></tr>`).join("")}</tbody></table></div></details>`;
