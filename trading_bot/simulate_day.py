@@ -268,6 +268,8 @@ class HistoryPrices:
         d = self._load(sym)
         prev, price = d.get("prev_close"), self._price_at(d, self.clock[0])
         if not (band and prev and price):
+            self._note(f"{sym}: circuit not checked ("
+                       + ("Groww's quote gave no circuit limits" if not band else "no previous close") + ")")
             return None
         import bisect
         minute = self.clock[0].replace(second=0, microsecond=0)
