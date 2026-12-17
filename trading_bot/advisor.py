@@ -36,9 +36,7 @@ def rules_of(cfg, books):
     for name, b in books.items():
         r["sides"][name] = dict(start=b.start or cfg.entry_start, end=b.end or cfg.entry_end, open=b.max_open,
                                 day=b.max_per_day, stop=bool(getattr(b, "stop_after_loss", False)),
-                                initial=getattr(b, "initial", 1), on=True, own=bool(getattr(b, "own_slots", False)),
-                                own_window=name == "long" and bool(getattr(cfg, "long_entry_start", None)
-                                                                   or getattr(cfg, "long_entry_end", None)))
+                                initial=getattr(b, "initial", 1), on=True)
     return r
 
 
@@ -77,8 +75,7 @@ def replay(opps, rules):
                 continue
             if side["stop"] and (lost[o["book"]] or (taken[o["book"]] >= side["initial"] and mine)):
                 continue
-            if rules["total_open"] and not side.get("own") and len(
-                    [x for x in open_ if not rules["sides"].get(x["book"], {}).get("own")]) >= rules["total_open"]:
+            if rules["total_open"] and len(open_) >= rules["total_open"]:
                 continue
             if rules["total_day"] and taken["all"] >= rules["total_day"]:
                 continue
@@ -143,24 +140,16 @@ def _variants(rules):
 
     sides = rules["sides"]
     word = {"main": "short", "long": "long"}
-    own_window = bool(sides.get("long", {}).get("own_window"))
-
-    def shared(r, **kw):   # ENTRY_START / ENTRY_END move the long side too, unless it has its own window
-        for n, side in r["sides"].items():
-            if n == "main" or not own_window:
-                side.update(**kw)
-
-    def long_only(r, **kw):
-        r["sides"]["long"].update(**kw)
+    def shared(r, **kw):   # long and short share the window
+        for side in r["sides"].values():
+            side.update(**kw)
 
     for name, s in sides.items():
-        if name == "main":
-            start_key, end_key, fn = "ENTRY_START", "ENTRY_END", shared
-            label = "Trades" if "long" in sides and not own_window else "Short trades"
-        else:
-            start_key, end_key, fn = "LONG_ENTRY_START", "LONG_ENTRY_END", long_only
-            label = "Long trades"
+        if name != "main":
+            continue
+        start_key, end_key = "ENTRY_START", "ENTRY_END"
         keep_long = {}
+        label = "Trades" if "long" in sides else "Short trades"
         for m in (-30, 30, -60, 60, 90):
             end = _shift(s["end"], m)
             if not (time(10, 0) < end <= time(15, 0)) or end <= s["start"]:
@@ -168,7 +157,7 @@ def _variants(rules):
             v(f"{label} until {_hm(end)}",
               f"window ends at {_hm(end)} instead of {_hm(s['end'])}",
               {end_key: _hm(end), **keep_long},
-              lambda r, e=end, fn=fn: fn(r, end=e))
+              lambda r, e=end: shared(r, end=e))
         for m in (-15, 15, -30, 30, 60):
             st = _shift(s["start"], m)
             if not (time(9, 15) <= st < s["end"]):
@@ -176,7 +165,7 @@ def _variants(rules):
             v(f"{label} from {_hm(st)}",
               f"window starts at {_hm(st)} instead of {_hm(s['start'])}",
               {start_key: _hm(st), **keep_long},
-              lambda r, st=st, fn=fn: fn(r, start=st))
+              lambda r, st=st: shared(r, start=st))
     flag = rules.get("no_reentry", False)
     v("Allow a second trade in a stock that lost" if flag else "No second trade in a stock that lost today",
       "allow trading a stock again after it lost today" if flag else "skip a stock for the rest of the day once its trade lost",
@@ -186,12 +175,6 @@ def _variants(rules):
             if n >= 1:
                 v(f"Max {n} trades open at a time", f"{n} open at once (long + short) instead of {rules['total_open']}",
                   {"TOTAL_MAX_OPEN": str(n)}, lambda r, n=n: r.update(total_open=n))
-    if "long" in sides:
-        now_lo = sides["long"]["open"] if sides["long"].get("own") else 0
-        for n in (2, 3, 4):
-            if n != now_lo:
-                v(f"Longs: max {n} open in their own slots", f"up to {n} longs open at once, not counted in TOTAL_MAX_OPEN",
-                  {"LONG_MAX_OPEN": str(n)}, lambda r, n=n: r["sides"]["long"].update(open=n, own=True))
     if rules["stop"]:
         for n in (rules["losses"] - 1, rules["losses"] + 1, rules["losses"] + 2):
             if n >= 1:
@@ -257,23 +240,6 @@ def entry_exit_variants(cfg, books):
       "enter a stock even if it was already in the alert before" if cfg.fresh_signal_only
       else "enter only stocks that weren't in the alert before",
       {"FRESH_SIGNAL_ONLY": "false" if cfg.fresh_signal_only else "true"}, fresh_signal_only=not cfg.fresh_signal_only)
-    if "long" in books:
-        now_rise = getattr(cfg, "long_max_5day_rise_pct", 0) or 0
-        for p in (5, 10, 15, 0):
-            if p != now_rise:
-                v(f"rise5={p:g}", f"Longs: skip stocks up more than {p:g}% in 5 days" if p else "Longs: no 5-day rise limit",
-                  f"skip a long whose stock rose more than {p:g}% over the last 5 trading days" if p
-                  else f"take longs even if the stock rose more than {now_rise:g}% in 5 days",
-                  {"LONG_MAX_5DAY_RISE_PCT": f"{p:g}"}, long_max_5day_rise_pct=p)
-    now_skip = int(getattr(cfg, "skip_after_losses", 0) or 0)
-    days = int(getattr(cfg, "skip_after_losses_days", 10) or 10)
-    for n in (1, 2, 3, 0):
-        if n != now_skip:
-            v(f"skip_losses={n}", f"Skip a stock after {n} loss{'es' if n > 1 else ''} in a row" if n
-              else "Don't skip stocks after losses",
-              f"skip a stock whose last {n} trade{'s' if n > 1 else ''} (last {days} days) lost" if n
-              else f"trade a stock even if its last {now_skip} trades lost",
-              {"SKIP_AFTER_LOSSES": str(n)}, skip_after_losses=n)
     titles = {"list": "Pick in Chartink's order", "fallen_most": "Pick the stock that moved most our way today",
               "fallen_least": "Pick the stock that moved least our way today", "volume": "Pick the biggest volume surge",
               "day_volume": "Pick the highest volume today"}
@@ -563,13 +529,12 @@ def _ideas(cfg, taken, opps, need, exit_tests):
     bad = sorted(((k, v) for k, v in by.items() if len(v) >= 4 and sum(x["net"] > 0 for x in v) <= len(v) // 4),
                  key=lambda kv: sum(o["net"] for o in kv[1]))[:3]
     rows = [o for _, v in bad for o in v]
-    if bad and not getattr(cfg, "skip_after_losses", 0):
+    if bad:
         add("A few stocks keep losing",
             "; ".join(f"{k}: {len(v)} trades, {sum(x['net'] > 0 for x in v)} won, ₹{sum(x['net'] for x in v):,.0f}"
                       for k, v in bad) + ".",
-            "Set SKIP_AFTER_LOSSES=2 (tested above as 'Skip a stock after 2 losses in a row'): it skips a stock only "
-            "after it has lost, so it isn't hindsight like a fixed list.",
-            rows, kind="setting", settings={"SKIP_AFTER_LOSSES": "2"})
+            "A list of stocks to skip. Careful: this is hindsight, so test it on a later period before trusting it.",
+            rows)
     out.sort(key=lambda x: x["lost"])
     return out[:5]
 

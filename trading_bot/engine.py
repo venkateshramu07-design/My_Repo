@@ -48,7 +48,6 @@ class Book:
     initial: int = 1
     start: object = None   # entry window of this side (None = the shared ENTRY_START / ENTRY_END)
     end: object = None
-    own_slots: bool = False   # LONG_MAX_OPEN: this side has its own open limit, outside TOTAL_MAX_OPEN
 
 
 class Engine:
@@ -63,7 +62,6 @@ class Engine:
         self.cfg = cfg
         self.broker = broker
         self.store = store
-        self.prior_trades = []   # simulator: closed trades of the earlier simulated days (SKIP_AFTER_LOSSES)
         self.lock = threading.RLock()  # alerts and the timer never act at the same moment
         self._warned_exit_fail = set()
         self._warned_stop_fail = set()
@@ -84,11 +82,8 @@ class Engine:
                                    start=cfg.entry_start, end=cfg.entry_end)}
         if cfg.long_enabled:   # the long side follows exactly the short side's rules
             m = self.books["main"]
-            own = int(getattr(cfg, "long_max_open", 0) or 0)
-            self.books["long"] = Book("long", "BUY", own or m.max_open, m.max_per_day, m.confirm, m.second_only_after_win,
-                                      stop_after_loss=m.stop_after_loss, initial=m.initial,
-                                      start=getattr(cfg, "long_entry_start", None) or m.start,
-                                      end=getattr(cfg, "long_entry_end", None) or m.end, own_slots=bool(own))
+            self.books["long"] = Book("long", "BUY", m.max_open, m.max_per_day, m.confirm, m.second_only_after_win,
+                                      stop_after_loss=m.stop_after_loss, initial=m.initial, start=m.start, end=m.end)
 
     def last_alert_price(self, book, symbol, before=None):
         """The most recent Chartink trigger price of a stock in this book's alerts (optionally before a time)."""
@@ -265,14 +260,6 @@ class Engine:
                     candidates = [(s, p) for s, p in candidates if s not in lost]
                     if not candidates:
                         return done("no entry: every signal is a stock that lost earlier today")
-            streak = self.losing_streaks(now)
-            again = [s for s, _ in candidates if s in streak]
-            if again:
-                n = self.cfg.skip_after_losses
-                results.append(f"skipped {', '.join(again)}: lost its last {n} trade{'s' if n > 1 else ''}")
-                candidates = [(s, p) for s, p in candidates if s not in streak]
-                if not candidates:
-                    return done(f"no entry: every signal is a stock that lost its last {n} trade{'s' if n > 1 else ''}")
             order = getattr(self.cfg, "pick_order", "list") or "list"
             if order != "list" and len(candidates) > 1:
                 candidates, note = self.rank(candidates, order, B.side, now)
@@ -293,7 +280,7 @@ class Engine:
                 run5 = self.run5(symbol) if B.side == "BUY" else None
                 candle = self.signal_candle(symbol, now) if B.side == "BUY" else None
                 reason = (self._too_stretched(symbol, st) or self._already_moved(symbol, B.side)
-                          or self._risen_too_much(symbol, B.side, run5) or self._near_circuit(symbol, B.side))
+                          or self._near_circuit(symbol, B.side))
                 if reason:
                     skipped.append(f"{symbol} ({reason})")
                     continue
@@ -397,13 +384,9 @@ class Engine:
             return (f"first trades: 1 short + 1 long, so the 2nd {word} waits until a trade of the day has closed"
                     if during else f"1 {word} trade already open (1 per side until a trade of the day has closed)")
         total = getattr(self.cfg, "total_max_open", 0)
-        if total and not B.own_slots:
-            pooled = [t for t in self.store.active_trades()
-                      if not getattr(self.books.get(t.get("book") or "main"), "own_slots", False)]
-            if len(pooled) >= total:
-                word = "short" if any(b.own_slots for b in self.books.values()) else "long + short"
-                return (f"max {total} open trades reached, {word}" if during
-                        else f"{len(pooled)} trade(s) already open, {word} (max {total})")
+        if total and len(self.store.active_trades()) >= total:
+            return (f"max {total} open trades reached, long + short" if during
+                    else f"{len(self.store.active_trades())} trade(s) already open, long + short (max {total})")
         return None
 
     def _one_each_side_now(self):
@@ -468,19 +451,6 @@ class Engine:
                 return f"previous {'long' if B.name == 'long' else 'short'} trade today did not close in profit"
         return None
 
-    def losing_streaks(self, now):
-        """SKIP_AFTER_LOSSES=N: the stocks whose last N closed trades (either side, within SKIP_AFTER_LOSSES_DAYS
-        calendar days) all lost. A win resets the count; older trades drop out of the window."""
-        n = int(getattr(self.cfg, "skip_after_losses", 0) or 0)
-        if n <= 0:
-            return set()
-        since = (now.date() - timedelta(days=int(getattr(self.cfg, "skip_after_losses_days", 10) or 10))).isoformat()
-        trades = [t for t in self.prior_trades if t.get("day", "") >= since] + self.store.closed_since(since)
-        last = {}
-        for t in trades:
-            last.setdefault(t["symbol"], []).append(self._won(t))
-        return {s for s, w in last.items() if len(w) >= n and not any(w[-n:])}
-
     @staticmethod
     def _won(trade):
         if not trade.get("exit_price") or not trade.get("entry_price"):
@@ -502,17 +472,6 @@ class Engine:
             return None
         change = (price / d["prev_close"] - 1) * 100
         return round((-change if side == "SELL" else change) / d["range"], 2)
-
-    def _risen_too_much(self, symbol, side, run5):
-        """LONG_MAX_5DAY_RISE_PCT: why a long is skipped because its stock already rose too much over the last 5
-        trading days, or None. Without daily candles the stock is traded (and a warning logged)."""
-        cap = getattr(self.cfg, "long_max_5day_rise_pct", 0) or 0
-        if side != "BUY" or not cap:
-            return None
-        if run5 is None:
-            self.log.warning("Can't check the 5-day rise for %s (no daily candles); trading it anyway", symbol)
-            return None
-        return f"up {run5:.1f}% in 5 days, max {cap:g}%" if run5 > cap else None
 
     def run5(self, symbol):
         """The stock's % change over the last 5 trading days (to yesterday's close), or None without daily candles."""
@@ -1035,8 +994,7 @@ class Engine:
         at = getattr(self.cfg, "ready_time", None)
         if at:
             return at
-        first = min(b.start or self.cfg.entry_start for b in self.books.values())   # the earlier side's window
-        return (datetime.combine(datetime(2000, 1, 3), first) - timedelta(minutes=10)).time()
+        return (datetime.combine(datetime(2000, 1, 3), self.cfg.entry_start) - timedelta(minutes=10)).time()
 
     def readiness_text(self, now=None):
         """The morning check: (all good?, message)."""

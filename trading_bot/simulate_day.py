@@ -32,9 +32,8 @@ _candles_lock = threading.Lock()
 
 class SimBroker(PaperBroker):
     """Paper broker that doesn't write to the bot's log. `rejects`: {(symbol, "HH:MM"): reason} of entry orders Groww
-    really rejected that day (live alerts only): the replay rejects that stock from that minute on for the rest of the
-    day (Groww's RMS blocks, e.g. "Assigned basket", stay all day), so it frees the slot for the next stock just like
-    the bot did live and doesn't count trades Groww would have refused."""
+    really rejected that day (live alerts only): the replay rejects them at the same minute too, so it frees the slot
+    for the next stock just like the bot did live."""
 
     def __init__(self, cfg, data=None, rejects=None, clock=None):
         super().__init__(cfg, data=data)
@@ -42,8 +41,7 @@ class SimBroker(PaperBroker):
 
     def market_order(self, symbol, side, qty, ref):
         if self.rejects and self.clock and not self.positions.get(symbol):   # an entry, not an exit
-            now = self.clock[0].strftime("%H:%M")
-            why = next((v for (s, t), v in sorted(self.rejects.items()) if s == symbol and t <= now), None)
+            why = self.rejects.get((symbol, self.clock[0].strftime("%H:%M")))
             if why:
                 raise RuntimeError(f"rejected by Groww live: {why}")
         oid = f"SIM-{len(self.orders) + 1}"
@@ -379,13 +377,9 @@ class Stopped(Exception):
 _stop = threading.Event()
 
 
-def run_variant(cfg, alerts, prices, clock, day, rejects=None, history=None):
-    """history: a list of the closed trades of the earlier simulated days (for SKIP_AFTER_LOSSES); this day's
-    closed trades are added to it at the end."""
+def run_variant(cfg, alerts, prices, clock, day, rejects=None):
     store = Store(":memory:")
     eng = Engine(cfg, SimBroker(cfg, data=prices, rejects=rejects, clock=clock), store, clock=lambda: clock[0], quiet=True)
-    if history is not None:
-        eng.prior_trades = list(history)
     t = datetime.combine(day, time(9, 15), tzinfo=IST)
     end = datetime.combine(day, time(15, 20), tzinfo=IST)
     i, decisions = 0, []
@@ -406,11 +400,7 @@ def run_variant(cfg, alerts, prices, clock, day, rejects=None, history=None):
         eng._last_stop_check.clear()  # check stops every simulated minute
         eng.tick()
         t += timedelta(minutes=1)
-    raw = store.trades_on(day.isoformat())
-    if history is not None:
-        history.extend({k: x.get(k) for k in ("day", "symbol", "side", "entry_price", "exit_price")}
-                       for x in raw if x["status"] == "CLOSED")
-    rows = [dashboard._trade_row(x) for x in raw if x["status"] != "FAILED"]
+    rows = [dashboard._trade_row(x) for x in store.trades_on(day.isoformat()) if x["status"] != "FAILED"]
     return rows, decisions
 
 
@@ -473,12 +463,6 @@ def miss_reason(decision, entry_at, cfg, symbol=None):
                 return "Stock lost earlier today"
         if "every signal is a stock that lost" in text:
             return "Stock lost earlier today"
-    if symbol and "lost its last" in text:
-        for part in text.split(";"):
-            if "lost its last" in part and f" {symbol.lower()} " in f" {part.replace(',', ' ').replace(':', ' ')} ":
-                return "Stock lost its last trades"
-        if "every signal is a stock that lost its last" in text:
-            return "Stock lost its last trades"
     if symbol and "stretch " in text:
         for part in text.split(";"):
             for piece in part.split("), "):
@@ -498,8 +482,6 @@ def miss_reason(decision, entry_at, cfg, symbol=None):
                 if piece.strip().split(" ")[0] == symbol.lower():
                     if "already fallen" in piece or "already risen" in piece:
                         return "Already moved more than MAX_PRIOR_MOVE_PCT"
-    if symbol and "in 5 days" in text and re.search(rf"(^|[ ,]){re.escape(symbol.lower())} \(up [-\d.]+% in 5 days", text):
-        return "Up too much over 5 days"
     if symbol and "circuit" in text:
         for w in ("at lower circuit", "at upper circuit", "touched lower circuit", "touched upper circuit"):
             if re.search(rf"(^|[ ,]){re.escape(symbol.lower())} \({w}", text):
@@ -540,7 +522,7 @@ def real_rejects(store, day):
     return out
 
 
-def simulate(base, alerts, client, day, start=None, stop=None, progress=None, tests=None, rejects=None, histories=None):
+def simulate(base, alerts, client, day, start=None, stop=None, progress=None, tests=None, rejects=None):
     """Your rules vs every signal of the day: which signals you took, which you missed and why, and what the
     missed ones would have made. Returns a dict for the dashboard."""
     quiet = dict(dry_run=True, trading_enabled=True, telegram_bot_token="", telegram_chat_id="", db_path=":memory:")
@@ -550,19 +532,18 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
                                  max_trades_per_day=999,
                                  total_max_open=0, total_max_per_day=0, total_stop_after_loss=False,
                                  first_one_each_side=False, profit_lock=0,
-                                 no_reentry_after_loss=False, skip_after_losses=0,
+                                 no_reentry_after_loss=False,
                                  second_only_after_win=False, daily_loss_limit=0,
                                  stop_after_loss=False,   # every signal, even after a loss
                                  max_prior_move_pct=0,                                 # even ones that already moved,
                                  stop_after_profit=0,                                  # even after the day's target,
-                                 max_stretch=0, long_max_5day_rise_pct=0,              # even too-stretched ones,
+                                 max_stretch=0,                                        # even too-stretched ones,
                                  paper_capital=0)                                 # and no capital limit
     clock = [datetime.combine(day, time(9, 15), tzinfo=IST)]
     prices = HistoryPrices(client, day.isoformat(), clock, progress)
     if progress:
         progress("Replaying with your rules…")
-    hist = histories if histories is not None else {}   # closed trades of the earlier days, per variant
-    a = summarize(run_variant(current, alerts, prices, clock, day, rejects, hist.setdefault("current", [])), base)
+    a = summarize(run_variant(current, alerts, prices, clock, day, rejects), base)
     if progress:
         progress("Replaying every signal of the day…")
     all_rows, _ = run_variant(shadow, alerts, prices, clock, day, rejects)
@@ -577,7 +558,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
             if progress:
                 progress(f"Testing other entry/exit rules ({n} of {len(tests)})…")
             tested[t["key"]] = day_total(run_variant(dataclasses.replace(current, **t["over"]), alerts, prices, clock, day,
-                                                     rejects, hist.setdefault(t["key"], []))[0])
+                                                     rejects)[0])
     # a trade your rules took counts as it ended in YOUR run: e.g. the daily loss limit can close it early,
     # which the every-signal run (no loss limit) doesn't do
     taken = {(r["book"], r["symbol"], r["entry_at"]): r for r in a["trades_list"]}
@@ -643,13 +624,13 @@ def _add(a, b):
 def simulate_range(base, alerts_by_day, client, progress=None, tests=None, rejects_by_day=None):
     """simulate() for each day with logged alerts, plus totals across the days. alerts_by_day: {date: [alerts]}."""
     days = sorted(alerts_by_day)
-    per, histories = [], {}
+    per = []
     for n, d in enumerate(days, 1):
         if _stop.is_set():
             raise Stopped()
         say = (lambda msg, n=n, d=d: progress(f"Day {n} of {len(days)} ({d:%d %b}): {msg}")) if progress else None
         per.append(simulate(base, alerts_by_day[d], client, d, progress=say, tests=tests,
-                            rejects=(rejects_by_day or {}).get(d), histories=histories))
+                            rejects=(rejects_by_day or {}).get(d)))
         if len(days) > 1:
             drop_day(d.isoformat())     # keep memory flat on long runs
     zero = dict(count=0, wins=0, losses=0, net=0.0, win_rate=None)
