@@ -208,6 +208,12 @@ If your scan has 1-minute conditions, Chartink exports its backtest on 1-minute 
 only the candles that end at your live alert times (every `ALERT_INTERVAL_MINUTES`, e.g. 10:00, 10:05 ...), so the
 replay sees the same alerts as the bot.
 
+## Past lower circuit (SKIP_LOWER_CIRCUIT_DAYS)
+`SKIP_LOWER_CIRCUIT_DAYS=10` skips a stock (short or long) that hit its lower circuit on any of the last 10 trading
+days, yesterday included. Groww's history has no circuit limits, so each day's limit is estimated as that day's
+previous close minus the stock's circuit band today (2/5/10/20%). If the band changed in between, the estimate can be
+off. Without daily candles or a band the stock is traded and a warning is logged. 0 = off (default).
+
 ## Max stretch (MAX_STRETCH)
 Skip a stock that has already fallen MAX_STRETCH or more of its normal daily range today (stretch = today's fall
 / the average daily high-low range of the last 14 days). Example: `MAX_STRETCH=0.6`. 0 = off. A stock without Groww

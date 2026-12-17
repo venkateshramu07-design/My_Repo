@@ -252,6 +252,14 @@ def entry_exit_variants(cfg, books):
             v(f"missed={n}", f"Exit after {n} missed alert{'s' if n > 1 else ''}",
               f"close a trade once its stock is missing from {n} alert{'s' if n > 1 else ''} in a row instead of {now_missed}",
               {"EXIT_AFTER_MISSED_ALERTS": str(n)}, exit_after_missed=n)
+    now_lc = int(getattr(cfg, "skip_lower_circuit_days", 0) or 0)
+    for d in (5, 10, 0):
+        if d != now_lc:
+            v(f"lower_circuit_days={d}",
+              f"Skip stocks that hit lower circuit in the last {d} days" if d else "Don't check past lower circuits",
+              f"skip a stock that hit its lower circuit on any of the last {d} trading days" if d
+              else f"trade stocks even if they hit their lower circuit in the last {now_lc} days",
+              {"SKIP_LOWER_CIRCUIT_DAYS": str(d)}, skip_lower_circuit_days=d)
     v(f"fresh={not cfg.fresh_signal_only}",
       "Also enter stocks already in the earlier alert" if cfg.fresh_signal_only else "Only fresh signals",
       "enter a stock even if it was already in the alert before" if cfg.fresh_signal_only

@@ -93,6 +93,7 @@ class Config:
     max_stretch: float = 0.0   # skip a stock that already moved this many normal daily ranges our way today (0 = off)
     circuit_gap_pct: float = 1.0   # skip a stock within this % of the circuit we'd trade into (lower for shorts)
     skip_circuit_touched: bool = False   # also skip a stock whose price touched that circuit at any time today
+    skip_lower_circuit_days: int = 0     # skip a stock that hit its lower circuit on any of the last N trading days (0 = off)
     # long side only: its own entry window (None = ENTRY_START / ENTRY_END) and its own open-trade limit
     # (0 = shares TOTAL_MAX_OPEN with the shorts; >0 = up to this many longs open, not counted in TOTAL_MAX_OPEN)
     long_entry_start: object = None
@@ -165,6 +166,7 @@ class Config:
         raw = os.getenv("CIRCUIT_GAP_PCT", "").strip()
         cfg.circuit_gap_pct = float(raw) if raw else 1.0
         cfg.skip_circuit_touched = _bool("SKIP_CIRCUIT_TOUCHED", False)
+        cfg.skip_lower_circuit_days = int(os.getenv("SKIP_LOWER_CIRCUIT_DAYS", "0").strip() or 0)
         cfg.long_entry_start = _time("LONG_ENTRY_START", "09:15") if os.getenv("LONG_ENTRY_START", "").strip() else None
         cfg.long_entry_end = _time("LONG_ENTRY_END", "15:00") if os.getenv("LONG_ENTRY_END", "").strip() else None
         cfg.long_max_open = int(os.getenv("LONG_MAX_OPEN", "0").strip() or 0)
@@ -209,6 +211,8 @@ class Config:
             raise ValueError("DAILY_LOSS_LIMIT can't be negative (0 turns it off)")
         if self.profit_lock < 0:
             raise ValueError("PROFIT_LOCK can't be negative (0 turns it off)")
+        if not 0 <= self.skip_lower_circuit_days <= 20:
+            raise ValueError("SKIP_LOWER_CIRCUIT_DAYS must be 0 (off) to 20")
         if not 0 <= self.target_pct < 100:
             raise ValueError("TARGET_PCT must be between 0 and 100 (0 turns it off)")
         if not 0 <= self.long_max_open <= 20:

@@ -470,12 +470,14 @@ def daily_range_from(response, day, days=14):
             continue
         t = _ts(c[0])
         if t and t.date() < day and float(c[4]):
-            rows[t.date()] = ((float(c[2]) - float(c[3])) / float(c[4]) * 100, float(c[4]))
+            rows[t.date()] = ((float(c[2]) - float(c[3])) / float(c[4]) * 100, float(c[4]), float(c[3]), float(c[2]))
     ordered = [rows[d] for d in sorted(rows)]
     last = ordered[-days:]
     if len(last) < days // 2:
         return None
-    out = dict(prev_close=last[-1][1], range=sum(r for r, _ in last) / len(last))
+    out = dict(prev_close=last[-1][1], range=sum(r[0] for r in last) / len(last))
+    # the last daily bars before `day`: (date, low, high, close), for the past-circuit check
+    out["bars"] = [(d.isoformat(), rows[d][2], rows[d][3], rows[d][1]) for d in sorted(rows)[-21:]]
     if len(ordered) >= 6 and ordered[-6][1]:
         out["run5"] = (ordered[-1][1] / ordered[-6][1] - 1) * 100   # % change over the last 5 trading days
     return out

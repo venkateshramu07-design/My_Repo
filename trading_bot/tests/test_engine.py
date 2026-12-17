@@ -1688,7 +1688,10 @@ def test_daily_range_from_groww_candles():
     from datetime import date as _date, datetime as _dt
     rows = [[int(_dt(2026, 11, d, 9, 15, tzinfo=IST).timestamp()), 100, 102, 98, 100, 1] for d in range(2, 27) if _dt(2026, 11, d).weekday() < 5]
     rows.append([int(_dt(2026, 11, 27, 9, 15, tzinfo=IST).timestamp()), 100, 120, 80, 100, 1])   # the day itself: not used
-    assert daily_range_from({"candles": rows}, _date(2026, 11, 27)) == dict(prev_close=100.0, range=4.0, run5=0.0)
+    got = daily_range_from({"candles": rows}, _date(2026, 11, 27))
+    assert got["bars"][-1] == ("2026-11-26", 98.0, 102.0, 100.0) and len(got["bars"]) == 19
+    got.pop("bars")
+    assert got == dict(prev_close=100.0, range=4.0, run5=0.0)
     assert daily_range_from({"candles": rows[:3]}, _date(2026, 11, 27)) is None
 
 
@@ -2998,3 +3001,36 @@ def test_two_short_slots_and_one_long_slot(monkeypatch):
     r = b.alert("S1,S2,S3")
     assert "entered SELL S1" in r and "entered SELL S2" in r and "entered SELL S3" not in r
     assert len(b.store.active_trades()) == 3
+
+
+class _CircuitPast(_StretchData):
+    """Groww stand-in: FELL hit its 5% lower circuit 3 trading days ago; SAFE fell 4% (not the circuit)."""
+    def daily_stats(self, s, day, days=14):
+        bars = [("2026-11-%02d" % d, 99.0, 101.0, 100.0) for d in (16, 17, 18, 19, 20, 23)]
+        if s == "FELL":
+            bars[3] = ("2026-11-19", 95.0, 100.0, 95.0)     # prev close 100, 5% band -> limit 95: hit
+        if s == "SAFE":
+            bars[3] = ("2026-11-19", 96.0, 100.0, 96.0)     # fell 4%: not the circuit
+        return dict(prev_close=100.0, range=2.0, bars=bars)
+
+
+def test_skip_stock_that_hit_lower_circuit_in_last_days(monkeypatch):
+    b = Bot(monkeypatch, skip_lower_circuit_days=10, max_open_trades=3)
+    b.broker.data = _CircuitPast()
+    for s in ("FELL", "SAFE", "NODATA"):
+        b.broker.circuits[s] = (95.0, 105.0, 100.0)
+    b.at("11:00")
+    r = b.alert("FELL,SAFE,NODATA")
+    assert "FELL (hit lower circuit on 19 Nov" in r and "entered SELL FELL" not in r
+    assert "entered SELL SAFE" in r and "entered SELL NODATA" in r      # no daily candles: traded anyway
+    from simulate_day import miss_reason
+    assert miss_reason(r, None, b.app.engine.cfg, "FELL") == "Hit lower circuit in last days"
+    assert b.client.get(f"/api/dashboard/{SECRET}").get_json()["rules"]["skip_lower_circuit_days"] == 10
+
+
+def test_past_circuit_only_counts_the_last_n_days(monkeypatch):
+    b = Bot(monkeypatch, skip_lower_circuit_days=2, max_open_trades=3)
+    b.broker.data = _CircuitPast()
+    b.broker.circuits["FELL"] = (95.0, 105.0, 100.0)
+    b.at("11:00")
+    assert "entered SELL FELL" in b.alert("FELL")                         # 19 Nov is 3 trading days back

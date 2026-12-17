@@ -284,7 +284,7 @@ class Engine:
                 run5 = self.run5(symbol) if B.side == "BUY" else None
                 candle = self.signal_candle(symbol, now) if B.side == "BUY" else None
                 reason = (self._too_stretched(symbol, st) or self._already_moved(symbol, B.side)
-                          or self._near_circuit(symbol, B.side))
+                          or self._near_circuit(symbol, B.side) or self._past_lower_circuit(symbol, now))
                 if reason:
                     skipped.append(f"{symbol} ({reason})")
                     continue
@@ -573,6 +573,37 @@ class Engine:
                 return f"at upper circuit (₹{last:,.2f}, limit ₹{hi:,.2f}{est})"
             if touched and day_hi and day_hi >= hi * 0.9995:
                 return f"touched upper circuit today (high ₹{day_hi:,.2f}, limit ₹{hi:,.2f}{est})"
+        return None
+
+    BANDS = (0.02, 0.05, 0.10, 0.20)   # NSE's price bands
+
+    def _past_lower_circuit(self, symbol, now):
+        """SKIP_LOWER_CIRCUIT_DAYS: reason to skip a stock (either side) that hit its lower circuit on any of the last
+        N trading days, else None. Groww's history has no circuit limits, so each day's limit is ESTIMATED as that day's
+        previous close minus the stock's band today. Without daily candles or a band the stock is traded (logged)."""
+        n = int(getattr(self.cfg, "skip_lower_circuit_days", 0) or 0)
+        if not n:
+            return None
+        try:
+            stats = self.broker.daily_stats(symbol, now.date())
+            c = self.broker.circuit_limits(symbol) if hasattr(self.broker, "circuit_limits") else None
+        except Exception as e:
+            self.log.warning("Past circuit check failed for %s: %s; trading it anyway", symbol, e)
+            return None
+        bars = (stats or {}).get("bars") or []
+        if len(bars) < 2 or not c or not (c[1] > c[0] > 0):
+            self.log.warning("Can't check past lower circuits for %s (no daily candles or circuit band); trading it anyway",
+                             symbol)
+            return None
+        raw = (c[1] - c[0]) / (c[1] + c[0])
+        near = min(self.BANDS, key=lambda b: abs(b - raw))
+        band = near if abs(near - raw) < 0.006 else raw
+        for i in range(max(1, len(bars) - n), len(bars)):
+            day, low = bars[i][0], bars[i][1]
+            limit = bars[i - 1][3] * (1 - band)
+            if low <= limit * 1.001 + 0.05:
+                d = datetime.strptime(day, "%Y-%m-%d")
+                return f"hit lower circuit on {d:%d %b} (low ₹{low:,.2f}, limit about ₹{limit:,.2f})"
         return None
 
     def quantity(self, price):
