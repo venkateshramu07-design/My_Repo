@@ -48,8 +48,11 @@ def _hms(iso):
 
 # ---------- session ----------
 def span(cfg):
-    """Start and end of entries (long and short share the window)."""
-    return cfg.entry_start, cfg.entry_end
+    """Start and end of entries: the earliest start and latest end of the two sides."""
+    if not cfg.long_enabled:
+        return cfg.entry_start, cfg.entry_end
+    return (min(cfg.entry_start, getattr(cfg, "long_entry_start", None) or cfg.entry_start),
+            max(cfg.entry_end, getattr(cfg, "long_entry_end", None) or cfg.entry_end))
 
 
 def phase(cfg, now):
@@ -539,6 +542,7 @@ def build(engine, store, cfg):
                            second_only_after_win=b.second_only_after_win,
                            stop_after_loss=getattr(b, "stop_after_loss", False), initial=getattr(b, "initial", 1),
                            window=f"{(b.start or cfg.entry_start):%H:%M}–{(b.end or cfg.entry_end):%H:%M}",
+                           own_slots=bool(getattr(b, "own_slots", False)),
                            pick=getattr(cfg, "pick_order", "list") or "list")
                    for n, b in engine.books.items()},
         ),
@@ -579,10 +583,10 @@ def report_text(engine, store, cfg, day=None):
     done = [r for r in rows if r["net"] is not None]
     net = sum(r["net"] for r in done)
     wins = sum(1 for r in done if r["net"] > 0)
-    cap = lambda v, total: min(v, total) if total else v   # the long + short limit caps each side
+    cap = lambda v, total, own=False: min(v, total) if total and not own else v   # the long + short limit caps each side
     o = lambda v: "no limit open" if v >= NO_LIMIT else f"max {v} open"
     a = lambda v: "no daily limit" if v >= NO_LIMIT else f"{v} a day"
-    books = ", ".join(f"{'long' if n == 'long' else 'short'}: {o(cap(b.max_open, getattr(cfg, 'total_max_open', 0)))}"
+    books = ", ".join(f"{'long' if n == 'long' else 'short'}: {o(cap(b.max_open, getattr(cfg, 'total_max_open', 0), getattr(b, 'own_slots', False)))}"
                       f" / {a(cap(b.max_per_day, getattr(cfg, 'total_max_per_day', 0)))}"
                       + (f" / {b.confirm} alerts in a row" if b.confirm > 1 else "")
                       + (f" / only {b.start:%H:%M}-{b.end:%H:%M}" if b.start and b.end and (b.start, b.end) != (cfg.entry_start, cfg.entry_end) else "")

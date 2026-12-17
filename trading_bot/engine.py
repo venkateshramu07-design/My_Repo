@@ -48,6 +48,7 @@ class Book:
     initial: int = 1
     start: object = None   # entry window of this side (None = the shared ENTRY_START / ENTRY_END)
     end: object = None
+    own_slots: bool = False   # LONG_MAX_OPEN: this side has its own open limit, outside TOTAL_MAX_OPEN
 
 
 class Engine:
@@ -82,8 +83,11 @@ class Engine:
                                    start=cfg.entry_start, end=cfg.entry_end)}
         if cfg.long_enabled:   # the long side follows exactly the short side's rules
             m = self.books["main"]
-            self.books["long"] = Book("long", "BUY", m.max_open, m.max_per_day, m.confirm, m.second_only_after_win,
-                                      stop_after_loss=m.stop_after_loss, initial=m.initial, start=m.start, end=m.end)
+            own = int(getattr(cfg, "long_max_open", 0) or 0)
+            self.books["long"] = Book("long", "BUY", own or m.max_open, m.max_per_day, m.confirm, m.second_only_after_win,
+                                      stop_after_loss=m.stop_after_loss, initial=m.initial,
+                                      start=getattr(cfg, "long_entry_start", None) or m.start,
+                                      end=getattr(cfg, "long_entry_end", None) or m.end, own_slots=bool(own))
 
     def last_alert_price(self, book, symbol, before=None):
         """The most recent Chartink trigger price of a stock in this book's alerts (optionally before a time)."""
@@ -384,9 +388,13 @@ class Engine:
             return (f"first trades: 1 short + 1 long, so the 2nd {word} waits until a trade of the day has closed"
                     if during else f"1 {word} trade already open (1 per side until a trade of the day has closed)")
         total = getattr(self.cfg, "total_max_open", 0)
-        if total and len(self.store.active_trades()) >= total:
-            return (f"max {total} open trades reached, long + short" if during
-                    else f"{len(self.store.active_trades())} trade(s) already open, long + short (max {total})")
+        if total and not B.own_slots:
+            pooled = [t for t in self.store.active_trades()
+                      if not getattr(self.books.get(t.get("book") or "main"), "own_slots", False)]
+            if len(pooled) >= total:
+                word = "short" if any(b.own_slots for b in self.books.values()) else "long + short"
+                return (f"max {total} open trades reached, {word}" if during
+                        else f"{len(pooled)} trade(s) already open, {word} (max {total})")
         return None
 
     def _one_each_side_now(self):
@@ -994,7 +1002,8 @@ class Engine:
         at = getattr(self.cfg, "ready_time", None)
         if at:
             return at
-        return (datetime.combine(datetime(2000, 1, 3), self.cfg.entry_start) - timedelta(minutes=10)).time()
+        first = min(b.start or self.cfg.entry_start for b in self.books.values())   # the earlier side's window
+        return (datetime.combine(datetime(2000, 1, 3), first) - timedelta(minutes=10)).time()
 
     def readiness_text(self, now=None):
         """The morning check: (all good?, message)."""
