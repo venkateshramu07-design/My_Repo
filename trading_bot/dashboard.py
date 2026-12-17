@@ -531,6 +531,8 @@ def build(engine, store, cfg):
             circuit_gap_pct=getattr(cfg, "circuit_gap_pct", 1.0),
             skip_circuit_touched=bool(getattr(cfg, "skip_circuit_touched", False)),
             skip_lower_circuit_days=int(getattr(cfg, "skip_lower_circuit_days", 0) or 0),
+            short_nifty_below=getattr(cfg, "short_nifty_below", None),
+            max_alert_stocks=int(getattr(cfg, "max_alert_stocks", 0) or 0),
             profit_lock=getattr(cfg, "profit_lock", 0) or 0,
             target_pct=getattr(cfg, "target_pct", 0) or 0,
             first_one_each_side=bool(getattr(cfg, "first_one_each_side", False) and len(engine.books) > 1),

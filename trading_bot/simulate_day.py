@@ -446,6 +446,8 @@ REASONS = [  # (text in the bot's decision, reason shown to you) — checked in 
     ("open trades reached", "A trade was already open"),
     ("trading disabled", "Trading switched off"),
     ("weekend", "Weekend"),
+    ("shorts paused below", "Nifty down: shorts paused"),
+    ("market-wide move", "Too many stocks in the alert"),
 ]
 
 
@@ -541,6 +543,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
                                  max_prior_move_pct=0,                                 # even ones that already moved,
                                  stop_after_profit=0,                                  # even after the day's target,
                                  max_stretch=0, skip_lower_circuit_days=0,             # even too-stretched ones,
+                                 short_nifty_below=None, max_alert_stocks=0,
                                  paper_capital=0)                                 # and no capital limit
     clock = [datetime.combine(day, time(9, 15), tzinfo=IST)]
     prices = HistoryPrices(client, day.isoformat(), clock, progress)

@@ -208,6 +208,13 @@ If your scan has 1-minute conditions, Chartink exports its backtest on 1-minute 
 only the candles that end at your live alert times (every `ALERT_INTERVAL_MINUTES`, e.g. 10:00, 10:05 ...), so the
 replay sees the same alerts as the bot.
 
+## Nifty filter for shorts (SHORT_NIFTY_BELOW) and crowded alerts (MAX_ALERT_STOCKS)
+`SHORT_NIFTY_BELOW=-0.5` takes no new shorts while Nifty 50 is down more than 0.5% today (open shorts still exit
+normally). If Nifty's change can't be read, shorts are not paused. Empty = off.
+`MAX_ALERT_STOCKS=10` takes no new entries from an alert that lists more than 10 stocks (a market-wide move); open
+trades are still managed by it. 0 = off. On the 26-day X_Short CSV (11 Nov – 17 Dec), signals with Nifty below -0.5%
+and alerts with 11+ stocks lost money in both halves.
+
 ## Past lower circuit (SKIP_LOWER_CIRCUIT_DAYS)
 `SKIP_LOWER_CIRCUIT_DAYS=10` skips a stock (short or long) that hit its lower circuit on any of the last 10 trading
 days, yesterday included. Groww's history has no circuit limits, so each day's limit is estimated as that day's

@@ -235,6 +235,20 @@ class Engine:
                 return done(f"no entry: {reason}")
             if not signals:
                 return done("no stocks in alert")
+            crowd = int(getattr(self.cfg, "max_alert_stocks", 0) or 0)
+            if crowd and len(signals) > crowd:
+                return done(f"no entry: alert lists {len(signals)} stocks, more than {crowd} (market-wide move)")
+            floor = getattr(self.cfg, "short_nifty_below", None)
+            if floor is not None and B.side == "SELL":
+                try:
+                    nifty = self.broker.index_day_change() if hasattr(self.broker, "index_day_change") else None
+                except Exception as e:
+                    self.log.warning("Nifty change unavailable: %s", e)
+                    nifty = None
+                if nifty is None:
+                    self.log.warning("Can't read Nifty's change today; shorts not paused")
+                elif nifty < floor:
+                    return done(f"no entry: Nifty down {nifty:.2f}% today, shorts paused below {floor:g}%")
             held = {t["symbol"] for t in self.store.active_trades()}
             candidates = [(s, p) for s, p in signals if s not in held]
             if self.cfg.fresh_signal_only or B.confirm > 1:

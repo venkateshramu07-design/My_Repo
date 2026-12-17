@@ -3034,3 +3034,40 @@ def test_past_circuit_only_counts_the_last_n_days(monkeypatch):
     b.broker.circuits["FELL"] = (95.0, 105.0, 100.0)
     b.at("11:00")
     assert "entered SELL FELL" in b.alert("FELL")                         # 19 Nov is 3 trading days back
+
+
+def test_short_nifty_filter_pauses_shorts(monkeypatch):
+    b = Bot(monkeypatch, short_nifty_below=-0.5, max_open_trades=3)
+    b.broker.index_day_change = lambda: -0.8
+    b.at("11:00")
+    r = b.alert("AAA")
+    assert "Nifty down -0.80% today, shorts paused below -0.5%" in r and not b.store.active_trades()
+    from simulate_day import miss_reason
+    assert miss_reason(r, "2026-11-27T11:00:00+05:30", b.app.engine.cfg, "AAA") == "Nifty down: shorts paused"
+    b.broker.index_day_change = lambda: -0.2
+    b.at("11:05")
+    assert "entered SELL AAA" in b.alert("AAA")
+    b.broker.index_day_change = lambda: None                     # unknown: not paused
+    b.at("11:10")
+    assert "entered SELL BBB" in b.alert("AAA,BBB")
+
+
+def test_max_alert_stocks_skips_crowded_alerts_but_manages_exits(monkeypatch):
+    b = Bot(monkeypatch, max_alert_stocks=3, max_open_trades=3)
+    b.at("11:00")
+    assert "entered SELL AAA" in b.alert("AAA")
+    b.at("11:05")
+    r = b.alert("BBB,CCC,DDD,EEE")
+    assert "alert lists 4 stocks, more than 3" in r and "exited AAA" in r
+    assert b.client.get(f"/api/dashboard/{SECRET}").get_json()["rules"]["max_alert_stocks"] == 3
+
+
+def test_new_filters_from_env(monkeypatch):
+    from config import Config
+    monkeypatch.setenv("WEBHOOK_SECRET", "x" * 20)
+    monkeypatch.setenv("SHORT_NIFTY_BELOW", "-0.5")
+    monkeypatch.setenv("MAX_ALERT_STOCKS", "10")
+    c = Config.from_env()
+    assert c.short_nifty_below == -0.5 and c.max_alert_stocks == 10
+    monkeypatch.setenv("SHORT_NIFTY_BELOW", "")
+    assert Config.from_env().short_nifty_below is None

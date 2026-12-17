@@ -252,6 +252,19 @@ def entry_exit_variants(cfg, books):
             v(f"missed={n}", f"Exit after {n} missed alert{'s' if n > 1 else ''}",
               f"close a trade once its stock is missing from {n} alert{'s' if n > 1 else ''} in a row instead of {now_missed}",
               {"EXIT_AFTER_MISSED_ALERTS": str(n)}, exit_after_missed=n)
+    now_nb = getattr(cfg, "short_nifty_below", None)
+    for p in (-0.3, -0.5, -1.0, None):
+        if p != now_nb:
+            v(f"nifty_below={p}", f"Shorts: pause while Nifty is below {p:g}%" if p is not None else "Shorts: no Nifty filter",
+              f"no new shorts while Nifty is down more than {abs(p):g}% today" if p is not None
+              else "take shorts whatever Nifty does", {"SHORT_NIFTY_BELOW": f"{p:g}" if p is not None else ""},
+              short_nifty_below=p)
+    now_ms = int(getattr(cfg, "max_alert_stocks", 0) or 0)
+    for n in (6, 10, 15, 0):
+        if n != now_ms:
+            v(f"max_alert_stocks={n}", f"Skip alerts with more than {n} stocks" if n else "No limit on stocks in an alert",
+              f"no new entries from an alert listing more than {n} stocks" if n else "enter from any alert, however many stocks",
+              {"MAX_ALERT_STOCKS": str(n)}, max_alert_stocks=n)
     now_lc = int(getattr(cfg, "skip_lower_circuit_days", 0) or 0)
     for d in (5, 10, 0):
         if d != now_lc:
