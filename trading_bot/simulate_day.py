@@ -498,6 +498,8 @@ def miss_reason(decision, entry_at, cfg, symbol=None):
                 if piece.strip().split(" ")[0] == symbol.lower():
                     if "already fallen" in piece or "already risen" in piece:
                         return "Already moved more than MAX_PRIOR_MOVE_PCT"
+    if symbol and "in 5 days" in text and re.search(rf"(^|[ ,]){re.escape(symbol.lower())} \(up [-\d.]+% in 5 days", text):
+        return "Up too much over 5 days"
     if symbol and "circuit" in text:
         for w in ("at lower circuit", "at upper circuit", "touched lower circuit", "touched upper circuit"):
             if re.search(rf"(^|[ ,]){re.escape(symbol.lower())} \({w}", text):
@@ -553,7 +555,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
                                  stop_after_loss=False,   # every signal, even after a loss
                                  max_prior_move_pct=0,                                 # even ones that already moved,
                                  stop_after_profit=0,                                  # even after the day's target,
-                                 max_stretch=0,                                        # even too-stretched ones,
+                                 max_stretch=0, long_max_5day_rise_pct=0,              # even too-stretched ones,
                                  paper_capital=0)                                 # and no capital limit
     clock = [datetime.combine(day, time(9, 15), tzinfo=IST)]
     prices = HistoryPrices(client, day.isoformat(), clock, progress)

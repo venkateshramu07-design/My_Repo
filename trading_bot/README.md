@@ -203,6 +203,10 @@ window (empty = ENTRY_START / ENTRY_END). `LONG_MAX_OPEN=3` lets up to 3 longs b
 longs then don't count toward TOTAL_MAX_OPEN, which keeps limiting the shorts (e.g. 2 shorts + 3 longs = 5 trades,
 5 × MARGIN_PER_TRADE of margin at once). 0 = longs share TOTAL_MAX_OPEN with the shorts (default).
 
+## Long: skip stocks that already ran up (LONG_MAX_5DAY_RISE_PCT)
+`LONG_MAX_5DAY_RISE_PCT=10` skips a long whose stock rose more than 10% over the last 5 trading days (to yesterday's
+close, from Groww's daily candles). Without daily candles the stock is traded and a warning is logged. 0 = off.
+
 ## Skip a stock after losses (SKIP_AFTER_LOSSES, SKIP_AFTER_LOSSES_DAYS)
 `SKIP_AFTER_LOSSES=2` skips a stock whose last 2 closed trades (either side) both lost, counting only trades from
 the last SKIP_AFTER_LOSSES_DAYS calendar days (default 10). A win resets the count, and once the losses are older

@@ -1786,6 +1786,26 @@ def test_long_5_day_run_off_records_it(monkeypatch):
     assert {x["symbol"]: x["run5"] for x in b.store.active_trades()}["HOT"] == 12.0
 
 
+def test_long_max_5day_rise_skips_hot_stock(monkeypatch):
+    b = Bot(monkeypatch, long_enabled=True, max_open_trades=2, max_prior_move_pct=0, long_max_5day_rise_pct=10)
+    b.broker.data = _RunData()
+    r = _long_alert(b, "11:00", "HOT,CALM,NODATA")
+    assert "entered BUY CALM" in r and "entered BUY HOT" not in r
+    assert "HOT (up 12.0% in 5 days, max 10%)" in r
+    assert "entered BUY NODATA" in r                       # no daily candles: traded anyway
+    from simulate_day import miss_reason
+    assert miss_reason(r, None, b.app.engine.cfg, "HOT") == "Up too much over 5 days"
+    rules = b.client.get(f"/api/dashboard/{SECRET}").get_json()["rules"]
+    assert rules["long_max_5day_rise_pct"] == 10
+
+
+def test_long_max_5day_rise_from_env(monkeypatch):
+    from config import Config
+    monkeypatch.setenv("WEBHOOK_SECRET", "x" * 20)
+    monkeypatch.setenv("LONG_MAX_5DAY_RISE_PCT", "10")
+    assert Config.from_env().long_max_5day_rise_pct == 10
+
+
 class _MovingData(_StretchData):
     def __init__(self): self.px = 100.0
     def ltp(self, s): return self.px

@@ -293,7 +293,7 @@ class Engine:
                 run5 = self.run5(symbol) if B.side == "BUY" else None
                 candle = self.signal_candle(symbol, now) if B.side == "BUY" else None
                 reason = (self._too_stretched(symbol, st) or self._already_moved(symbol, B.side)
-                          or self._near_circuit(symbol, B.side))
+                          or self._risen_too_much(symbol, B.side, run5) or self._near_circuit(symbol, B.side))
                 if reason:
                     skipped.append(f"{symbol} ({reason})")
                     continue
@@ -502,6 +502,17 @@ class Engine:
             return None
         change = (price / d["prev_close"] - 1) * 100
         return round((-change if side == "SELL" else change) / d["range"], 2)
+
+    def _risen_too_much(self, symbol, side, run5):
+        """LONG_MAX_5DAY_RISE_PCT: why a long is skipped because its stock already rose too much over the last 5
+        trading days, or None. Without daily candles the stock is traded (and a warning logged)."""
+        cap = getattr(self.cfg, "long_max_5day_rise_pct", 0) or 0
+        if side != "BUY" or not cap:
+            return None
+        if run5 is None:
+            self.log.warning("Can't check the 5-day rise for %s (no daily candles); trading it anyway", symbol)
+            return None
+        return f"up {run5:.1f}% in 5 days, max {cap:g}%" if run5 > cap else None
 
     def run5(self, symbol):
         """The stock's % change over the last 5 trading days (to yesterday's close), or None without daily candles."""

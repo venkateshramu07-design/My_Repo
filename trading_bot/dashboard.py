@@ -531,6 +531,7 @@ def build(engine, store, cfg):
             circuit_gap_pct=getattr(cfg, "circuit_gap_pct", 1.0),
             skip_circuit_touched=bool(getattr(cfg, "skip_circuit_touched", False)),
             skip_after_losses=int(getattr(cfg, "skip_after_losses", 0) or 0),
+            long_max_5day_rise_pct=getattr(cfg, "long_max_5day_rise_pct", 0) or 0,
             skip_after_losses_days=int(getattr(cfg, "skip_after_losses_days", 10) or 10),
             profit_lock=getattr(cfg, "profit_lock", 0) or 0,
             target_pct=getattr(cfg, "target_pct", 0) or 0,

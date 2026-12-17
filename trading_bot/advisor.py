@@ -257,6 +257,14 @@ def entry_exit_variants(cfg, books):
       "enter a stock even if it was already in the alert before" if cfg.fresh_signal_only
       else "enter only stocks that weren't in the alert before",
       {"FRESH_SIGNAL_ONLY": "false" if cfg.fresh_signal_only else "true"}, fresh_signal_only=not cfg.fresh_signal_only)
+    if "long" in books:
+        now_rise = getattr(cfg, "long_max_5day_rise_pct", 0) or 0
+        for p in (5, 10, 15, 0):
+            if p != now_rise:
+                v(f"rise5={p:g}", f"Longs: skip stocks up more than {p:g}% in 5 days" if p else "Longs: no 5-day rise limit",
+                  f"skip a long whose stock rose more than {p:g}% over the last 5 trading days" if p
+                  else f"take longs even if the stock rose more than {now_rise:g}% in 5 days",
+                  {"LONG_MAX_5DAY_RISE_PCT": f"{p:g}"}, long_max_5day_rise_pct=p)
     now_skip = int(getattr(cfg, "skip_after_losses", 0) or 0)
     days = int(getattr(cfg, "skip_after_losses_days", 10) or 10)
     for n in (1, 2, 3, 0):

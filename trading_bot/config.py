@@ -100,6 +100,7 @@ class Config:
     long_entry_start: object = None
     long_entry_end: object = None
     long_max_open: int = 0
+    long_max_5day_rise_pct: float = 0.0   # skip a long whose stock rose more than this % over the last 5 days (0 = off)
     skip_after_losses_days: int = 10
     total_max_open: int = 0       # long + short open at the same time; 0 = only the per-side limits
     total_max_per_day: int = 0    # long + short trades a day; 0 = only the per-side limits
@@ -172,6 +173,7 @@ class Config:
         cfg.long_entry_start = _time("LONG_ENTRY_START", "09:15") if os.getenv("LONG_ENTRY_START", "").strip() else None
         cfg.long_entry_end = _time("LONG_ENTRY_END", "15:00") if os.getenv("LONG_ENTRY_END", "").strip() else None
         cfg.long_max_open = int(os.getenv("LONG_MAX_OPEN", "0").strip() or 0)
+        cfg.long_max_5day_rise_pct = float(os.getenv("LONG_MAX_5DAY_RISE_PCT", "0").strip() or 0)
         cfg.skip_after_losses_days = int(os.getenv("SKIP_AFTER_LOSSES_DAYS", "10").strip() or 10)
         raw = os.getenv("MAX_STRETCH", "").strip()
         cfg.max_stretch = float(raw) if raw else 0.0   # 0 = off
@@ -216,6 +218,8 @@ class Config:
             raise ValueError("PROFIT_LOCK can't be negative (0 turns it off)")
         if not 0 <= self.target_pct < 100:
             raise ValueError("TARGET_PCT must be between 0 and 100 (0 turns it off)")
+        if not 0 <= self.long_max_5day_rise_pct <= 100:
+            raise ValueError("LONG_MAX_5DAY_RISE_PCT must be 0 (off) to 100")
         if not 0 <= self.long_max_open <= 20:
             raise ValueError("LONG_MAX_OPEN must be 0 (share TOTAL_MAX_OPEN) to 20")
         if (self.long_entry_start or self.entry_start) >= (self.long_entry_end or self.entry_end):
