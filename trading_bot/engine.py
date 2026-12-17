@@ -62,6 +62,7 @@ class Engine:
         self.cfg = cfg
         self.broker = broker
         self.store = store
+        self.prior_trades = []   # simulator: closed trades of the earlier simulated days (SKIP_AFTER_LOSSES)
         self.lock = threading.RLock()  # alerts and the timer never act at the same moment
         self._warned_exit_fail = set()
         self._warned_stop_fail = set()
@@ -260,6 +261,14 @@ class Engine:
                     candidates = [(s, p) for s, p in candidates if s not in lost]
                     if not candidates:
                         return done("no entry: every signal is a stock that lost earlier today")
+            streak = self.losing_streaks(now)
+            again = [s for s, _ in candidates if s in streak]
+            if again:
+                n = self.cfg.skip_after_losses
+                results.append(f"skipped {', '.join(again)}: lost its last {n} trade{'s' if n > 1 else ''}")
+                candidates = [(s, p) for s, p in candidates if s not in streak]
+                if not candidates:
+                    return done(f"no entry: every signal is a stock that lost its last {n} trade{'s' if n > 1 else ''}")
             order = getattr(self.cfg, "pick_order", "list") or "list"
             if order != "list" and len(candidates) > 1:
                 candidates, note = self.rank(candidates, order, B.side, now)
@@ -450,6 +459,19 @@ class Engine:
             if not last or not self._won(last):
                 return f"previous {'long' if B.name == 'long' else 'short'} trade today did not close in profit"
         return None
+
+    def losing_streaks(self, now):
+        """SKIP_AFTER_LOSSES=N: the stocks whose last N closed trades (either side, within SKIP_AFTER_LOSSES_DAYS
+        calendar days) all lost. A win resets the count; older trades drop out of the window."""
+        n = int(getattr(self.cfg, "skip_after_losses", 0) or 0)
+        if n <= 0:
+            return set()
+        since = (now.date() - timedelta(days=int(getattr(self.cfg, "skip_after_losses_days", 10) or 10))).isoformat()
+        trades = [t for t in self.prior_trades if t.get("day", "") >= since] + self.store.closed_since(since)
+        last = {}
+        for t in trades:
+            last.setdefault(t["symbol"], []).append(self._won(t))
+        return {s for s, w in last.items() if len(w) >= n and not any(w[-n:])}
 
     @staticmethod
     def _won(trade):

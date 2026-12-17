@@ -2923,3 +2923,107 @@ def test_advisor_no_longer_tests_stretch_limits():
     cfg = make_cfg()
     e = Engine(cfg, SimBroker(cfg), Store(":memory:"), quiet=True)
     assert not [x for x in advisor.entry_exit_variants(cfg, e.books) if "stretch" in x["key"]]
+
+
+# ---------- SKIP_AFTER_LOSSES: skip a stock whose last N trades lost ----------
+def _closed(store, day, symbol, won, side="SELL"):
+    entry = 100.0
+    exit_ = entry - 1 if (won == (side == "SELL")) else entry + 1
+    store.add_trade(day=day, symbol=symbol, side=side, qty=10, entry_time=f"{day}T10:00:00+05:30", entry_price=entry,
+                    last_signal_at=f"{day}T10:00:00+05:30", exit_time=f"{day}T10:30:00+05:30", exit_price=exit_,
+                    exit_reason="no signal for 11 min", status="CLOSED")
+
+
+def test_skip_after_losses_skips_a_stock_that_lost_its_last_two_trades(monkeypatch):
+    """STYLEBAAZAR lost on 2 earlier days: with SKIP_AFTER_LOSSES=2 it is skipped today, the other stock is traded."""
+    b = Bot(monkeypatch, skip_after_losses=2)
+    _closed(b.store, "2026-11-24", "STYLEBAAZAR", won=False)
+    _closed(b.store, "2026-11-26", "STYLEBAAZAR", won=False)
+    _closed(b.store, "2026-11-26", "PNB", won=False)          # only 1 loss: still traded
+    b.at("11:00")
+    r = b.alert("STYLEBAAZAR,PNB")
+    assert "skipped STYLEBAAZAR: lost its last 2 trades" in r and "entered SELL PNB" in r
+    assert [t["symbol"] for t in b.store.active_trades()] == ["PNB"]
+
+
+def test_skip_after_losses_a_win_resets_and_old_losses_expire(monkeypatch):
+    b = Bot(monkeypatch, skip_after_losses=2, skip_after_losses_days=10)
+    _closed(b.store, "2026-11-20", "AAA", won=False)
+    _closed(b.store, "2026-11-23", "AAA", won=False)
+    _closed(b.store, "2026-11-25", "AAA", won=True)           # last trade won: not skipped
+    _closed(b.store, "2026-11-10", "BBB", won=False)          # 17 days ago: outside the 10-day window
+    _closed(b.store, "2026-11-26", "BBB", won=False)
+    _closed(b.store, "2026-11-25", "CCC", won=False, side="BUY")   # either side counts
+    _closed(b.store, "2026-11-26", "CCC", won=False)
+    assert b.app.engine.losing_streaks(datetime(2026, 11, 27, 11, 0, tzinfo=IST)) == {"CCC"}
+    b.at("11:00")
+    r = b.alert("CCC")
+    assert "no entry: every signal is a stock that lost its last 2 trades" in r and not b.store.active_trades()
+
+
+def test_skip_after_losses_off_by_default_and_settings(monkeypatch):
+    b = Bot(monkeypatch)
+    _closed(b.store, "2026-11-26", "AAA", won=False)
+    _closed(b.store, "2026-11-26", "AAA", won=False)
+    b.at("11:00")
+    assert "entered SELL AAA" in b.alert("AAA")
+    monkeypatch.setenv("WEBHOOK_SECRET", "x" * 20)
+    monkeypatch.delenv("SKIP_AFTER_LOSSES", raising=False)
+    monkeypatch.delenv("SKIP_AFTER_LOSSES_DAYS", raising=False)
+    c = Config.from_env()
+    assert c.skip_after_losses == 0 and c.skip_after_losses_days == 10
+    monkeypatch.setenv("SKIP_AFTER_LOSSES", "2")
+    monkeypatch.setenv("SKIP_AFTER_LOSSES_DAYS", "15")
+    c = Config.from_env()
+    assert c.skip_after_losses == 2 and c.skip_after_losses_days == 15
+    monkeypatch.setenv("SKIP_AFTER_LOSSES", "-1")
+    with pytest.raises(ValueError):
+        Config.from_env()
+    b2 = Bot(monkeypatch, skip_after_losses=2, skip_after_losses_days=15)
+    rules = b2.client.get(f"/api/dashboard/{SECRET}").get_json()["rules"]
+    assert rules["skip_after_losses"] == 2 and rules["skip_after_losses_days"] == 15
+
+
+def _sim_two_days(monkeypatch, **over):
+    """Short export: SSS on 25 and 26 Nov; its price rises all day, so each short loses."""
+    import time as _t
+    import simulate_day
+    from datetime import datetime as _dt
+    b = Bot(monkeypatch, entry_start=t("10:00"), entry_end=t("12:00"), total_max_open=2, max_open_trades=999,
+            max_trades_per_day=999, max_prior_move_pct=0, **over)
+
+    class Client:
+        EXCHANGE_NSE, SEGMENT_CASH = "NSE", "CASH"
+        def get_historical_candle_data(self, trading_symbol, start_time, end_time, **k):
+            d = _dt.strptime(end_time[:10], "%Y-%m-%d")
+            start = int(_dt(d.year, d.month, d.day, 9, 15, tzinfo=IST).timestamp())
+            return {"candles": [[start + 60 * i, 1000 * (1 + 0.0002 * min(i, 135)), 0, 0, 1000, 1] for i in range(375)]}
+
+    class Data:
+        def ltp(self, s): return None
+        def client(self): return Client()
+    b.broker.data = Data()
+    simulate_day._candles.clear()
+    csv = '"Date","Symbol","Marketcapname","Sector"\n' + "".join(
+        f'"{d}-11-2026 {x}","SSS","Largecap","X"\n' for d in ("25", "26") for x in ("10:00 am", "10:15 am"))
+    r = b.client.post(f"/api/simulate/{SECRET}", json={"from": "2026-11-20", "to": "2026-11-30", "short_csv": csv}).get_json()
+    for _ in range(600):
+        if r["state"] != "running":
+            break
+        _t.sleep(0.05)
+        r = b.client.get(f"/api/simulate/{SECRET}").get_json()
+    assert r["state"] == "done", r
+    return r["result"]
+
+
+def test_simulator_carries_losses_across_days_for_skip_after_losses(monkeypatch):
+    """The Simulator replays each day on its own: SKIP_AFTER_LOSSES must still see the earlier days' trades."""
+    res = _sim_two_days(monkeypatch)
+    taken = sorted((o["day"], o["symbol"]) for o in res["opportunities"] if o["taken"])
+    assert taken == [("2026-11-25", "SSS"), ("2026-11-26", "SSS")]
+    assert all(o["net"] < 0 for o in res["opportunities"] if o["taken"])
+    res = _sim_two_days(monkeypatch, skip_after_losses=1)
+    taken = [(o["day"], o["symbol"]) for o in res["opportunities"] if o["taken"]]
+    assert taken == [("2026-11-25", "SSS")]
+    missed = [o for o in res["opportunities"] if not o["taken"]]
+    assert [(o["day"], o["reason"]) for o in missed] == [("2026-11-26", "Stock lost its last trades")]

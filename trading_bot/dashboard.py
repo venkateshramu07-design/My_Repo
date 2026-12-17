@@ -527,6 +527,8 @@ def build(engine, store, cfg):
             max_stretch=getattr(cfg, "max_stretch", 0) or 0,
             circuit_gap_pct=getattr(cfg, "circuit_gap_pct", 1.0),
             skip_circuit_touched=bool(getattr(cfg, "skip_circuit_touched", False)),
+            skip_after_losses=int(getattr(cfg, "skip_after_losses", 0) or 0),
+            skip_after_losses_days=int(getattr(cfg, "skip_after_losses_days", 10) or 10),
             profit_lock=getattr(cfg, "profit_lock", 0) or 0,
             target_pct=getattr(cfg, "target_pct", 0) or 0,
             first_one_each_side=bool(getattr(cfg, "first_one_each_side", False) and len(engine.books) > 1),

@@ -93,6 +93,9 @@ class Config:
     max_stretch: float = 0.0   # skip a stock that already moved this many normal daily ranges our way today (0 = off)
     circuit_gap_pct: float = 1.0   # skip a stock within this % of the circuit we'd trade into (lower for shorts)
     skip_circuit_touched: bool = False   # also skip a stock whose price touched that circuit at any time today
+    # skip a stock whose last N closed trades (within SKIP_AFTER_LOSSES_DAYS calendar days) all lost (0 = off)
+    skip_after_losses: int = 0
+    skip_after_losses_days: int = 10
     total_max_open: int = 0       # long + short open at the same time; 0 = only the per-side limits
     total_max_per_day: int = 0    # long + short trades a day; 0 = only the per-side limits
     # "keep going until a loss" for long + short together: the first TOTAL_INITIAL_TRADES of the day freely, then
@@ -160,6 +163,8 @@ class Config:
         raw = os.getenv("CIRCUIT_GAP_PCT", "").strip()
         cfg.circuit_gap_pct = float(raw) if raw else 1.0
         cfg.skip_circuit_touched = _bool("SKIP_CIRCUIT_TOUCHED", False)
+        cfg.skip_after_losses = int(os.getenv("SKIP_AFTER_LOSSES", "0").strip() or 0)
+        cfg.skip_after_losses_days = int(os.getenv("SKIP_AFTER_LOSSES_DAYS", "10").strip() or 10)
         raw = os.getenv("MAX_STRETCH", "").strip()
         cfg.max_stretch = float(raw) if raw else 0.0   # 0 = off
         cfg.ready_time = _time("READY_TIME", "00:00") if os.getenv("READY_TIME", "").strip() else None
@@ -203,6 +208,10 @@ class Config:
             raise ValueError("PROFIT_LOCK can't be negative (0 turns it off)")
         if not 0 <= self.target_pct < 100:
             raise ValueError("TARGET_PCT must be between 0 and 100 (0 turns it off)")
+        if not 0 <= self.skip_after_losses <= 10:
+            raise ValueError("SKIP_AFTER_LOSSES must be 0 (off) to 10")
+        if not 1 <= self.skip_after_losses_days <= 90:
+            raise ValueError("SKIP_AFTER_LOSSES_DAYS must be 1 to 90")
         if not 0 <= self.circuit_gap_pct < 20:
             raise ValueError("CIRCUIT_GAP_PCT must be between 0 and 20")
         if self.max_stretch < 0:

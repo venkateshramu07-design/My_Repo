@@ -197,6 +197,12 @@ previous close ± the stock's band today (2/5/10/20%, read once a day from Groww
 1-minute lows / highs for "touched". Skips show "estimated"; a stock whose band changed since (or an F&O stock,
 whose band NSE widens during the day) can be off.
 
+## Skip a stock after losses (SKIP_AFTER_LOSSES, SKIP_AFTER_LOSSES_DAYS)
+`SKIP_AFTER_LOSSES=2` skips a stock whose last 2 closed trades (either side) both lost, counting only trades from
+the last SKIP_AFTER_LOSSES_DAYS calendar days (default 10). A win resets the count, and once the losses are older
+than the window the stock can be traded again. 0 = off (default). The Simulator carries the trades of the earlier
+days in a run, so a multi-day replay tests it properly (the first days of a run don't know earlier trades).
+
 ## Simulator: 1-minute Chartink exports
 If your scan has 1-minute conditions, Chartink exports its backtest on 1-minute candles. The Simulator then replays
 only the candles that end at your live alert times (every `ALERT_INTERVAL_MINUTES`, e.g. 10:00, 10:05 ...), so the

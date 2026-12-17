@@ -229,6 +229,12 @@ class Store:
                 "ORDER BY exit_time DESC, id DESC LIMIT 1", (day, book)).fetchone()
             return dict(row) if row else None
 
+    def closed_since(self, day):
+        """Closed trades from that day (YYYY-MM-DD) on, oldest first."""
+        with self.lock:
+            return [dict(r) for r in self.db.execute(
+                "SELECT * FROM trades WHERE status = 'CLOSED' AND day >= ? ORDER BY id", (day,))]
+
     def trades_on(self, day):
         with self.lock:
             return [dict(r) for r in self.db.execute("SELECT * FROM trades WHERE day = ? ORDER BY id", (day,))]

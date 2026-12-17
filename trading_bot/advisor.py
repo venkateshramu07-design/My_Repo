@@ -240,6 +240,15 @@ def entry_exit_variants(cfg, books):
       "enter a stock even if it was already in the alert before" if cfg.fresh_signal_only
       else "enter only stocks that weren't in the alert before",
       {"FRESH_SIGNAL_ONLY": "false" if cfg.fresh_signal_only else "true"}, fresh_signal_only=not cfg.fresh_signal_only)
+    now_skip = int(getattr(cfg, "skip_after_losses", 0) or 0)
+    days = int(getattr(cfg, "skip_after_losses_days", 10) or 10)
+    for n in (1, 2, 3, 0):
+        if n != now_skip:
+            v(f"skip_losses={n}", f"Skip a stock after {n} loss{'es' if n > 1 else ''} in a row" if n
+              else "Don't skip stocks after losses",
+              f"skip a stock whose last {n} trade{'s' if n > 1 else ''} (last {days} days) lost" if n
+              else f"trade a stock even if its last {now_skip} trades lost",
+              {"SKIP_AFTER_LOSSES": str(n)}, skip_after_losses=n)
     titles = {"list": "Pick in Chartink's order", "fallen_most": "Pick the stock that moved most our way today",
               "fallen_least": "Pick the stock that moved least our way today", "volume": "Pick the biggest volume surge",
               "day_volume": "Pick the highest volume today"}
@@ -529,12 +538,13 @@ def _ideas(cfg, taken, opps, need, exit_tests):
     bad = sorted(((k, v) for k, v in by.items() if len(v) >= 4 and sum(x["net"] > 0 for x in v) <= len(v) // 4),
                  key=lambda kv: sum(o["net"] for o in kv[1]))[:3]
     rows = [o for _, v in bad for o in v]
-    if bad:
+    if bad and not getattr(cfg, "skip_after_losses", 0):
         add("A few stocks keep losing",
             "; ".join(f"{k}: {len(v)} trades, {sum(x['net'] > 0 for x in v)} won, ₹{sum(x['net'] for x in v):,.0f}"
                       for k, v in bad) + ".",
-            "A list of stocks to skip. Careful: this is hindsight, so test it on a later period before trusting it.",
-            rows)
+            "Set SKIP_AFTER_LOSSES=2 (tested above as 'Skip a stock after 2 losses in a row'): it skips a stock only "
+            "after it has lost, so it isn't hindsight like a fixed list.",
+            rows, kind="setting", settings={"SKIP_AFTER_LOSSES": "2"})
     out.sort(key=lambda x: x["lost"])
     return out[:5]
 
