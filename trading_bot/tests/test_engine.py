@@ -2632,6 +2632,11 @@ def test_simulator_replays_groww_rejections(monkeypatch):
     assert sorted(x["symbol"] for x in r["rejected"]) == ["E2E", "ESDS"]
     r = sd.simulate(cfg, alerts, Flat(), day)              # without the real rejections: the old, wrong replay
     assert sorted(o["symbol"] for o in r["opportunities"] if o["taken"]) == ["ESDS", "TONBO"]
+    # 17 Dec: Groww's RMS refused LALITHAA at 09:55; the replay must not let it in at 10:00 either
+    later = [(at, "main", {"stocks": "ESDS", "trigger_prices": "100"}),
+             (at.replace(minute=5), "main", {"stocks": "ESDS,TONBO", "trigger_prices": "100,100"})]
+    r = sd.simulate(cfg, later, Flat(), day, rejects={("ESDS", "10:00"): "RMS:Rule: Assigned basket"})
+    assert [o["symbol"] for o in r["opportunities"] if o["taken"]] == ["TONBO"]
 
 
 def test_real_rejects_read_from_the_bot_store():

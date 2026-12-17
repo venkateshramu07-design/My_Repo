@@ -32,8 +32,9 @@ _candles_lock = threading.Lock()
 
 class SimBroker(PaperBroker):
     """Paper broker that doesn't write to the bot's log. `rejects`: {(symbol, "HH:MM"): reason} of entry orders Groww
-    really rejected that day (live alerts only): the replay rejects them at the same minute too, so it frees the slot
-    for the next stock just like the bot did live."""
+    really rejected that day (live alerts only): the replay rejects that stock from that minute on for the rest of the
+    day (Groww's RMS blocks, e.g. "Assigned basket", stay all day), so it frees the slot for the next stock just like
+    the bot did live and doesn't count trades Groww would have refused."""
 
     def __init__(self, cfg, data=None, rejects=None, clock=None):
         super().__init__(cfg, data=data)
@@ -41,7 +42,8 @@ class SimBroker(PaperBroker):
 
     def market_order(self, symbol, side, qty, ref):
         if self.rejects and self.clock and not self.positions.get(symbol):   # an entry, not an exit
-            why = self.rejects.get((symbol, self.clock[0].strftime("%H:%M")))
+            now = self.clock[0].strftime("%H:%M")
+            why = next((v for (s, t), v in sorted(self.rejects.items()) if s == symbol and t <= now), None)
             if why:
                 raise RuntimeError(f"rejected by Groww live: {why}")
         oid = f"SIM-{len(self.orders) + 1}"
