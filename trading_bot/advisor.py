@@ -36,7 +36,9 @@ def rules_of(cfg, books):
     for name, b in books.items():
         r["sides"][name] = dict(start=b.start or cfg.entry_start, end=b.end or cfg.entry_end, open=b.max_open,
                                 day=b.max_per_day, stop=bool(getattr(b, "stop_after_loss", False)),
-                                initial=getattr(b, "initial", 1), on=True)
+                                initial=getattr(b, "initial", 1), on=True, own=bool(getattr(b, "own_slots", False)),
+                                own_window=name == "long" and bool(getattr(cfg, "long_entry_start", None)
+                                                                   or getattr(cfg, "long_entry_end", None)))
     return r
 
 
@@ -75,7 +77,8 @@ def replay(opps, rules):
                 continue
             if side["stop"] and (lost[o["book"]] or (taken[o["book"]] >= side["initial"] and mine)):
                 continue
-            if rules["total_open"] and len(open_) >= rules["total_open"]:
+            if rules["total_open"] and not side.get("own") and len(
+                    [x for x in open_ if not rules["sides"].get(x["book"], {}).get("own")]) >= rules["total_open"]:
                 continue
             if rules["total_day"] and taken["all"] >= rules["total_day"]:
                 continue
@@ -140,16 +143,24 @@ def _variants(rules):
 
     sides = rules["sides"]
     word = {"main": "short", "long": "long"}
-    def shared(r, **kw):   # long and short share the window
-        for side in r["sides"].values():
-            side.update(**kw)
+    own_window = bool(sides.get("long", {}).get("own_window"))
+
+    def shared(r, **kw):   # ENTRY_START / ENTRY_END move the long side too, unless it has its own window
+        for n, side in r["sides"].items():
+            if n == "main" or not own_window:
+                side.update(**kw)
+
+    def long_only(r, **kw):
+        r["sides"]["long"].update(**kw)
 
     for name, s in sides.items():
-        if name != "main":
-            continue
-        start_key, end_key = "ENTRY_START", "ENTRY_END"
+        if name == "main":
+            start_key, end_key, fn = "ENTRY_START", "ENTRY_END", shared
+            label = "Trades" if "long" in sides and not own_window else "Short trades"
+        else:
+            start_key, end_key, fn = "LONG_ENTRY_START", "LONG_ENTRY_END", long_only
+            label = "Long trades"
         keep_long = {}
-        label = "Trades" if "long" in sides else "Short trades"
         for m in (-30, 30, -60, 60, 90):
             end = _shift(s["end"], m)
             if not (time(10, 0) < end <= time(15, 0)) or end <= s["start"]:
@@ -157,7 +168,7 @@ def _variants(rules):
             v(f"{label} until {_hm(end)}",
               f"window ends at {_hm(end)} instead of {_hm(s['end'])}",
               {end_key: _hm(end), **keep_long},
-              lambda r, e=end: shared(r, end=e))
+              lambda r, e=end, fn=fn: fn(r, end=e))
         for m in (-15, 15, -30, 30, 60):
             st = _shift(s["start"], m)
             if not (time(9, 15) <= st < s["end"]):
@@ -165,7 +176,7 @@ def _variants(rules):
             v(f"{label} from {_hm(st)}",
               f"window starts at {_hm(st)} instead of {_hm(s['start'])}",
               {start_key: _hm(st), **keep_long},
-              lambda r, st=st: shared(r, start=st))
+              lambda r, st=st, fn=fn: fn(r, start=st))
     flag = rules.get("no_reentry", False)
     v("Allow a second trade in a stock that lost" if flag else "No second trade in a stock that lost today",
       "allow trading a stock again after it lost today" if flag else "skip a stock for the rest of the day once its trade lost",
@@ -175,6 +186,12 @@ def _variants(rules):
             if n >= 1:
                 v(f"Max {n} trades open at a time", f"{n} open at once (long + short) instead of {rules['total_open']}",
                   {"TOTAL_MAX_OPEN": str(n)}, lambda r, n=n: r.update(total_open=n))
+    if "long" in sides:
+        now_lo = sides["long"]["open"] if sides["long"].get("own") else 0
+        for n in (2, 3, 4):
+            if n != now_lo:
+                v(f"Longs: max {n} open in their own slots", f"up to {n} longs open at once, not counted in TOTAL_MAX_OPEN",
+                  {"LONG_MAX_OPEN": str(n)}, lambda r, n=n: r["sides"]["long"].update(open=n, own=True))
     if rules["stop"]:
         for n in (rules["losses"] - 1, rules["losses"] + 1, rules["losses"] + 2):
             if n >= 1:

@@ -95,6 +95,11 @@ class Config:
     skip_circuit_touched: bool = False   # also skip a stock whose price touched that circuit at any time today
     # skip a stock whose last N closed trades (within SKIP_AFTER_LOSSES_DAYS calendar days) all lost (0 = off)
     skip_after_losses: int = 0
+    # long side only: its own entry window (None = ENTRY_START / ENTRY_END) and its own open-trade limit
+    # (0 = shares TOTAL_MAX_OPEN with the shorts; >0 = up to this many longs open, not counted in TOTAL_MAX_OPEN)
+    long_entry_start: object = None
+    long_entry_end: object = None
+    long_max_open: int = 0
     skip_after_losses_days: int = 10
     total_max_open: int = 0       # long + short open at the same time; 0 = only the per-side limits
     total_max_per_day: int = 0    # long + short trades a day; 0 = only the per-side limits
@@ -164,6 +169,9 @@ class Config:
         cfg.circuit_gap_pct = float(raw) if raw else 1.0
         cfg.skip_circuit_touched = _bool("SKIP_CIRCUIT_TOUCHED", False)
         cfg.skip_after_losses = int(os.getenv("SKIP_AFTER_LOSSES", "0").strip() or 0)
+        cfg.long_entry_start = _time("LONG_ENTRY_START", "09:15") if os.getenv("LONG_ENTRY_START", "").strip() else None
+        cfg.long_entry_end = _time("LONG_ENTRY_END", "15:00") if os.getenv("LONG_ENTRY_END", "").strip() else None
+        cfg.long_max_open = int(os.getenv("LONG_MAX_OPEN", "0").strip() or 0)
         cfg.skip_after_losses_days = int(os.getenv("SKIP_AFTER_LOSSES_DAYS", "10").strip() or 10)
         raw = os.getenv("MAX_STRETCH", "").strip()
         cfg.max_stretch = float(raw) if raw else 0.0   # 0 = off
@@ -208,6 +216,10 @@ class Config:
             raise ValueError("PROFIT_LOCK can't be negative (0 turns it off)")
         if not 0 <= self.target_pct < 100:
             raise ValueError("TARGET_PCT must be between 0 and 100 (0 turns it off)")
+        if not 0 <= self.long_max_open <= 20:
+            raise ValueError("LONG_MAX_OPEN must be 0 (share TOTAL_MAX_OPEN) to 20")
+        if (self.long_entry_start or self.entry_start) >= (self.long_entry_end or self.entry_end):
+            raise ValueError("LONG_ENTRY_START must be before LONG_ENTRY_END")
         if not 0 <= self.skip_after_losses <= 10:
             raise ValueError("SKIP_AFTER_LOSSES must be 0 (off) to 10")
         if not 1 <= self.skip_after_losses_days <= 90:

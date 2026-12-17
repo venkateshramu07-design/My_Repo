@@ -3027,3 +3027,67 @@ def test_simulator_carries_losses_across_days_for_skip_after_losses(monkeypatch)
     assert taken == [("2026-11-25", "SSS")]
     missed = [o for o in res["opportunities"] if not o["taken"]]
     assert [(o["day"], o["reason"]) for o in missed] == [("2026-11-26", "Stock lost its last trades")]
+
+
+# ---------- long side's own window and slots ----------
+def _long(b, stocks):
+    return b.client.post(f"/webhook-long/{SECRET}", json={"stocks": stocks, "trigger_prices": ",".join(
+        "100" for _ in stocks.split(",")), "scan_name": "Long scan"}).get_json()["result"]
+
+
+def test_long_own_window_and_slots(monkeypatch):
+    """LONG_ENTRY_START=09:15 + LONG_MAX_OPEN=3: longs enter from 09:15, up to 3 at once, outside the shorts' 2."""
+    b = Bot(monkeypatch, long_enabled=True, entry_start=t("09:30"), entry_end=t("13:00"), total_max_open=2,
+            max_open_trades=999, max_trades_per_day=999, long_entry_start=t("09:15"), long_max_open=3)
+    e = b.app.engine
+    assert e.books["long"].start == t("09:15") and e.books["main"].start == t("09:30")
+    assert e.books["long"].max_open == 3 and e.books["long"].own_slots
+    b.at("09:20")
+    assert "outside entry window" in b.alert("SSS")                   # shorts still wait for 09:30
+    r = _long(b, "L1,L2,L3,L4")
+    assert all(f"entered BUY L{i}" in r for i in (1, 2, 3)) and "max 3 open trades reached" in r
+    b.at("09:35")
+    r = b.alert("S1,S2,S3")
+    assert "entered SELL S1" in r and "entered SELL S2" in r and "max 2 open trades reached, short" in r
+    assert len(b.store.active_trades()) == 5
+    assert e.ready_time() == t("09:05")
+    rules = b.client.get(f"/api/dashboard/{SECRET}").get_json()["rules"]
+    assert rules["books"]["long"]["window"] == "09:15–13:00" and rules["books"]["long"]["own_slots"] is True
+    assert rules["books"]["long"]["max_open"] == 3
+
+
+def test_long_shares_total_by_default(monkeypatch):
+    b = Bot(monkeypatch, long_enabled=True, entry_start=t("09:30"), entry_end=t("13:00"), total_max_open=2,
+            max_open_trades=999, max_trades_per_day=999)
+    b.at("10:00")
+    b.alert("S1")
+    r = _long(b, "L1,L2")
+    assert "entered BUY L1" in r and "max 2 open trades reached, long + short" in r
+
+
+def test_long_window_settings_from_env(monkeypatch):
+    monkeypatch.setenv("WEBHOOK_SECRET", "x" * 20)
+    for k in ("LONG_ENTRY_START", "LONG_ENTRY_END", "LONG_MAX_OPEN"):
+        monkeypatch.delenv(k, raising=False)
+    c = Config.from_env()
+    assert c.long_entry_start is None and c.long_entry_end is None and c.long_max_open == 0
+    monkeypatch.setenv("LONG_ENTRY_START", "09:15")
+    monkeypatch.setenv("LONG_MAX_OPEN", "3")
+    c = Config.from_env()
+    assert c.long_entry_start == t("09:15") and c.long_max_open == 3
+    monkeypatch.setenv("LONG_ENTRY_END", "09:10")
+    with pytest.raises(ValueError):
+        Config.from_env()
+
+
+def test_advisor_tests_long_only_window_and_slots(monkeypatch):
+    import advisor
+    b = Bot(monkeypatch, long_enabled=True, entry_start=t("09:30"), entry_end=t("13:00"), total_max_open=2,
+            max_open_trades=999, max_trades_per_day=999)
+    rules = advisor.rules_of(b.app.engine.cfg, b.app.engine.books)
+    vs = {title: (settings, r) for title, _, settings, r, _ in advisor._variants(rules)}
+    s, r = vs["Long trades from 09:15"]
+    assert s == {"LONG_ENTRY_START": "09:15"}
+    assert r["sides"]["long"]["start"] == t("09:15") and r["sides"]["main"]["start"] == t("09:30")
+    s, r = vs["Longs: max 3 open in their own slots"]
+    assert s == {"LONG_MAX_OPEN": "3"} and r["sides"]["long"]["own"] and r["sides"]["long"]["open"] == 3

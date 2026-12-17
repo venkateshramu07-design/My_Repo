@@ -197,6 +197,12 @@ previous close ± the stock's band today (2/5/10/20%, read once a day from Groww
 1-minute lows / highs for "touched". Skips show "estimated"; a stock whose band changed since (or an F&O stock,
 whose band NSE widens during the day) can be off.
 
+## Long side window and slots (LONG_ENTRY_START, LONG_ENTRY_END, LONG_MAX_OPEN)
+The long side normally copies the short side. `LONG_ENTRY_START=09:15` / `LONG_ENTRY_END` give longs their own entry
+window (empty = ENTRY_START / ENTRY_END). `LONG_MAX_OPEN=3` lets up to 3 longs be open at once in their own slots:
+longs then don't count toward TOTAL_MAX_OPEN, which keeps limiting the shorts (e.g. 2 shorts + 3 longs = 5 trades,
+5 × MARGIN_PER_TRADE of margin at once). 0 = longs share TOTAL_MAX_OPEN with the shorts (default).
+
 ## Skip a stock after losses (SKIP_AFTER_LOSSES, SKIP_AFTER_LOSSES_DAYS)
 `SKIP_AFTER_LOSSES=2` skips a stock whose last 2 closed trades (either side) both lost, counting only trades from
 the last SKIP_AFTER_LOSSES_DAYS calendar days (default 10). A win resets the count, and once the losses are older
