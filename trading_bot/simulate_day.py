@@ -512,6 +512,7 @@ REASONS = [  # (text in the bot's decision, reason shown to you) — checked in 
     ("trading disabled", "Trading switched off"),
     ("weekend", "Weekend"),
     ("shorts paused below", "Nifty down: shorts paused"),
+    ("longs paused above", "Nifty up: longs paused"),
     ("scan is cold", "Scan cold: its recent signals lost"),
     ("market-wide move", "Too many stocks in the alert"),
 ]
@@ -553,6 +554,9 @@ def miss_reason(decision, entry_at, cfg, symbol=None):
     if symbol and "hit lower circuit on" in text and re.search(
             rf"(^|[ ,]){re.escape(symbol.lower())} \(hit lower circuit on", text):
         return "Hit lower circuit in last days"
+    if symbol and "hit upper circuit on" in text and re.search(
+            rf"(^|[ ,]){re.escape(symbol.lower())} \(hit upper circuit on", text):
+        return "Hit upper circuit in last days"
     if symbol and "circuit" in text:
         for w in ("at lower circuit", "at upper circuit", "touched lower circuit", "touched upper circuit"):
             if re.search(rf"(^|[ ,]){re.escape(symbol.lower())} \({w}", text):

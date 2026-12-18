@@ -99,6 +99,10 @@ class Engine:
         self.paper_books, self.paper_broker = set(), None
         if getattr(cfg, "long_paper", False) and "long" in self.books:
             self.paper_books = {"long"}
+            if not own:   # mirror the shorts: as many longs open as shorts may be open
+                cap = self.books["main"].max_open
+                tot = int(getattr(cfg, "total_max_open", 0) or 0)
+                self.books["long"].max_open = min(cap, tot) if tot else cap
             self.books["long"].own_slots = True
             if not cfg.dry_run:
                 from broker import PaperBroker
@@ -291,16 +295,18 @@ class Engine:
             if crowd and len(signals) > crowd:
                 return done(f"no entry: alert lists {len(signals)} stocks, more than {crowd} (market-wide move)")
             floor = getattr(self.cfg, "short_nifty_below", None)
-            if floor is not None and B.side == "SELL":
+            if floor is not None:   # shorts pause while Nifty is down more than this; longs (mirror) while it is up more
                 try:
                     nifty = self.broker.index_day_change() if hasattr(self.broker, "index_day_change") else None
                 except Exception as e:
                     self.log.warning("Nifty change unavailable: %s", e)
                     nifty = None
                 if nifty is None:
-                    self.log.warning("Can't read Nifty's change today; shorts not paused")
-                elif nifty < floor:
+                    self.log.warning("Can't read Nifty's change today; %s not paused", "shorts" if B.side == "SELL" else "longs")
+                elif B.side == "SELL" and nifty < floor:
                     return done(f"no entry: Nifty down {nifty:.2f}% today, shorts paused below {floor:g}%")
+                elif B.side == "BUY" and nifty > -floor:
+                    return done(f"no entry: Nifty up {nifty:.2f}% today, longs paused above {-floor:+g}%")
             held = {t["symbol"] for t in self.store.active_trades()}
             candidates = [(s, p) for s, p in signals if s not in held]
             if self.cfg.fresh_signal_only or B.confirm > 1:
@@ -365,7 +371,7 @@ class Engine:
                 run5 = self.run5(symbol) if B.side == "BUY" else None
                 candle = self.signal_candle(symbol, now) if B.side == "BUY" else None
                 reason = (self._too_stretched(symbol, st) or self._already_moved(symbol, B.side)
-                          or self._near_circuit(symbol, B.side) or self._past_lower_circuit(symbol, now))
+                          or self._near_circuit(symbol, B.side) or self._past_lower_circuit(symbol, now, B.side))
                 if reason:
                     skipped.append(f"{symbol} ({reason})")
                     continue
@@ -707,9 +713,8 @@ class Engine:
         if taken >= B.max_per_day:
             return f"already took {B.max_per_day} trade(s) today"
         total = getattr(self.cfg, "total_max_per_day", 0)
-        if total and grp == "live" and self.store.count_trades(day) - sum(
-                self.store.count_trades(day, b) for b in self.paper_books) >= total:
-            return f"already took {total} trade(s) today, long + short"
+        if total and self._group_count(day, grp) >= total:
+            return f"already took {total} trade(s) today" + (" (paper longs)" if grp == "paper" else ", long + short")
         if getattr(self.cfg, "total_stop_after_loss", False):
             closed = [t for t in self._in_group(self.store.trades_on(day), grp) if t["status"] == "CLOSED"]
             allowed = getattr(self.cfg, "total_losses_allowed", 1) or 1
@@ -718,7 +723,7 @@ class Engine:
                 return ("a trade lost today: no more trades (long + short)" if allowed == 1
                         else f"{lost} trades lost today: no more trades (long + short)")
             first = self.cfg.total_initial_trades
-            if first and self.store.count_trades(day) >= first and self.store.active_trades():
+            if first and self._group_count(day, grp) >= first and self._in_group(self.store.active_trades(), grp):
                 return f"first {first} trades taken: the next one waits until the open trade closes in profit (long + short)"
         if B.stop_after_loss:
             word = "long" if B.name == "long" else "short"
@@ -732,6 +737,10 @@ class Engine:
             if not last or not self._won(last):
                 return f"previous {'long' if B.name == 'long' else 'short'} trade today did not close in profit"
         return None
+
+    def _group_count(self, day, grp):
+        """Trades taken today by the books of this group (paper longs and live trades count apart)."""
+        return sum(self.store.count_trades(day, b) for b in self.books if self.group(b) == grp)
 
     @staticmethod
     def _won(trade):
@@ -863,8 +872,9 @@ class Engine:
         except Exception as e:
             self.log.warning("Could not keep circuit limits of %s: %s", symbol, e)
 
-    def _past_lower_circuit(self, symbol, now):
-        """SKIP_LOWER_CIRCUIT_DAYS: reason to skip a stock (either side) that hit its lower circuit on any of the last
+    def _past_lower_circuit(self, symbol, now, side="SELL"):
+        """SKIP_LOWER_CIRCUIT_DAYS: reason to skip a short that hit its lower circuit (a long: its upper circuit, the
+        mirror) on any of the last
         N trading days, else None. Groww's history has no circuit limits, so each day's limit is ESTIMATED as that day's
         previous close minus the stock's band today. Without daily candles or a band the stock is traded (logged)."""
         n = int(getattr(self.cfg, "skip_lower_circuit_days", 0) or 0)
@@ -886,6 +896,13 @@ class Engine:
         near = min(self.BANDS, key=lambda b: abs(b - raw))
         band = near if abs(near - raw) < 0.006 else raw
         for i in range(max(1, len(bars) - n), len(bars)):
+            if side == "BUY":
+                day, high = bars[i][0], bars[i][2]
+                limit = bars[i - 1][3] * (1 + band)
+                if high >= limit * 0.999 - 0.05:
+                    d = datetime.strptime(day, "%Y-%m-%d")
+                    return f"hit upper circuit on {d:%d %b} (high ₹{high:,.2f}, limit about ₹{limit:,.2f})"
+                continue
             day, low = bars[i][0], bars[i][1]
             limit = bars[i - 1][3] * (1 - band)
             if low <= limit * 1.001 + 0.05:

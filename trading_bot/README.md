@@ -227,6 +227,12 @@ the daily loss limit count them separately, and `TOTAL_MAX_PER_DAY` counts only 
 them PAPER, the day summary shows them on their own line, the paper trial and weekly summary count only the shorts,
 and every evening "📈 Long paper" on Telegram gives the day and the total since they started.
 
+The long side mirrors the short side's rules: same window, stop-loss %, target, exits, confirm/fresh checks,
+trades per day, stop-after-loss and the long + short day caps (counted for the paper longs on their own). Without
+`LONG_MAX_OPEN` the paper longs may hold as many open trades as the shorts. Where a rule points one way it is
+turned around: `SHORT_NIFTY_BELOW=-0.5` also pauses new longs while Nifty is up more than +0.5%, and
+`SKIP_LOWER_CIRCUIT_DAYS` skips a long that hit its upper circuit (a short: its lower circuit).
+
 ## Long paper replay (LONG_ENABLED=false)
 While the long side is off, alerts sent to `/webhook-long/<secret>` are logged but never traded. Every evening
 (with the paper-trial check) the bot replays that day's long alerts in the Simulator with Groww prices and the long

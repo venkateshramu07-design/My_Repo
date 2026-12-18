@@ -3331,3 +3331,41 @@ def test_long_paper_has_its_own_day_limits(monkeypatch):
     b.broker.ltp = lambda s: 1000.0
     assert "entered SELL INFY" in b.alert("INFY")        # shorts are not blocked, and the long didn't use the 1 a day
     assert "daily loss limit hit" in b.along("ITC")      # the paper longs are stopped for the day
+
+
+class _CircuitPastUp(_CircuitPast):
+    def daily_stats(self, s, day, days=14):
+        bars = [("2026-11-%02d" % d, 99.0, 101.0, 100.0) for d in (16, 17, 18, 19, 20, 23)]
+        if s == "ROSE":
+            bars[3] = ("2026-11-19", 100.0, 105.0, 105.0)   # prev close 100, 5% band -> upper limit 105: hit
+        if s == "FELL":
+            bars[3] = ("2026-11-19", 94.5, 100.0, 99.0)     # touched the lower circuit: no reason to skip a long
+        return dict(prev_close=100.0, range=2.0, bars=bars)
+
+
+def test_long_side_mirrors_the_short_rules(monkeypatch):
+    """Mirror: past upper circuit for longs, Nifty filter the other way, shorts' open cap, own daily caps."""
+    b = both(monkeypatch, long_paper=True, fresh_signal_only=False, max_open_trades=3, total_max_open=2,
+             skip_lower_circuit_days=10, short_nifty_below=-0.5, total_max_per_day=2, stop_loss_pct=0)
+    e = b.app.engine
+    assert e.books["long"].max_open == 2 and e.books["long"].own_slots     # same cap as the shorts (2)
+    b.broker.data = _CircuitPastUp()
+    for s in ("ROSE", "FELL", "SAFE"):
+        b.broker.circuits[s] = (95.0, 105.0, 100.0)
+    b.broker.index_day_change = lambda: 0.8
+    b.at("11:00")
+    r = b.along("ROSE")
+    assert "Nifty up 0.80% today, longs paused above +0.5%" in r and not b.store.active_trades("long")
+    from simulate_day import miss_reason
+    assert miss_reason(r, None, e.cfg, "ROSE") == "Nifty up: longs paused"
+    b.broker.index_day_change = lambda: 0.2
+    b.at("11:05")
+    r = b.along("ROSE,FELL")
+    assert "ROSE (hit upper circuit on 19 Nov" in r and "entered BUY FELL" in r
+    assert miss_reason(r, None, e.cfg, "ROSE") == "Hit upper circuit in last days"
+    b.at("11:10")
+    assert "entered BUY SAFE" in b.along("FELL,SAFE")
+    assert len(b.store.active_trades("long")) == 2
+    b.broker.index_day_change = lambda: 0.0
+    b.at("11:15")
+    assert "entered SELL INFY" in b.alert("INFY")   # paper longs don't use the shorts' 2 trades a day
