@@ -253,7 +253,7 @@ def entry_exit_variants(cfg, books, long_only=False):
         if t != timeout:
             v(f"timeout={t:g}", title, change, {"SIGNAL_TIMEOUT_MINUTES": f"{t:g}" if t else "off"}, signal_timeout_minutes=t)
     now_missed = getattr(cfg, "exit_after_missed", 1)
-    for n in (1, 2, 3):
+    for n in (1, 2, 3, 4, 5):
         if n != now_missed:
             v(f"missed={n}", f"Exit after {n} missed alert{'s' if n > 1 else ''}",
               f"close a trade once its stock is missing from {n} alert{'s' if n > 1 else ''} in a row instead of {now_missed}",
@@ -273,6 +273,20 @@ def entry_exit_variants(cfg, books, long_only=False):
             v(f"regime={n}", f"Trade only while the scan's last {n} signals made money" if n else "Trade whatever the scan's recent signals did",
               f"no new trades while the scan's last {n} finished signals (each tracked as if traded on its own) lost money together"
               if n else "ignore how the scan's recent signals did", {"REGIME_LOOKBACK": str(n)}, regime_lookback=n)
+    if "long" in books:
+        import datetime as _dt
+        cur = getattr(cfg, "long_entry_start", None) or cfg.entry_start
+        for hhmm in ("09:15", "09:30", "09:45", "10:00"):
+            t = _dt.time(int(hhmm[:2]), int(hhmm[3:]))
+            if t != cur and t < (getattr(cfg, "long_entry_end", None) or cfg.entry_end):
+                v(f"lstart={hhmm}", f"Longs from {hhmm}", f"long window starts at {hhmm} instead of {cur:%H:%M}",
+                  {"LONG_ENTRY_START": hhmm}, long_entry_start=t)
+    now_ll = getattr(cfg, "daily_loss_limit", 0) or 0
+    for amt in (3000, 4800, 6000, 0):
+        if amt != now_ll:
+            v(f"loss_limit={amt}", f"Daily loss limit ₹{amt:,}" if amt else "No daily loss limit",
+              f"close all and stop for the day at a ₹{amt:,} loss instead of ₹{now_ll:,.0f}" if amt
+              else f"no daily loss limit instead of ₹{now_ll:,.0f}", {"DAILY_LOSS_LIMIT": str(amt)}, daily_loss_limit=amt)
     if "long" in books:
         now_r5 = getattr(cfg, "long_max_rise5", 0) or 0
         for p in (5, 7, 10, 0):
