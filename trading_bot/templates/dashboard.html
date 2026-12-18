@@ -735,6 +735,8 @@
       ${r.stop_after_profit ? `<dt>Stop after profit</dt><dd>No new trades once today's booked profit reaches ₹${Number(r.stop_after_profit).toLocaleString("en-IN")} (open trades keep their normal exits)</dd>` : ""}
       ${r.target_pct ? `<dt>Profit target</dt><dd>Each trade closes once its price moves ${r.target_pct}% your way from the entry (before charges)</dd>` : ""}
       ${r.profit_lock ? `<dt>Profit lock</dt><dd>Close every open trade and stop for the day once today's P&L (booked + open, after charges) reaches ₹${Number(r.profit_lock).toLocaleString("en-IN")}</dd>` : ""}
+      ${r.long_breakeven_at ? `<dt>Long breakeven</dt><dd>Once a long was up ${r.long_breakeven_at}%, close it if it falls back to the entry</dd>` : ""}
+      ${r.long_trail_pct ? `<dt>Long trailing stop</dt><dd>Once a long was up ${r.long_trail_pct}%, close it ${r.long_trail_pct}% below its best price</dd>` : ""}
       ${r.long_max_rise5 ? `<dt>Long 5-day rise</dt><dd>Skip a long whose stock rose ${r.long_max_rise5}% or more over the last 5 trading days</dd>` : ""}
       ${r.long_profit_lock != null ? `<dt>Long profit lock</dt><dd>${r.long_profit_lock ? `Paper longs: close and stop for the day at ₹${Number(r.long_profit_lock).toLocaleString("en-IN")} profit` : "Paper longs: no profit lock (they keep trading after a good start)"}</dd>` : ""}
       ${r.first_one_each_side ? `<dt>First trades</dt><dd>1 short + 1 long: each side holds at most 1 trade until a trade of the day has closed; after that a free slot goes to whichever side signals first</dd>` : ""}

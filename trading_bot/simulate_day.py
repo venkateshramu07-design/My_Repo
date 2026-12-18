@@ -657,6 +657,8 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
         if (r["book"], r["symbol"], r["entry_at"]) not in opp_keys:
             opps.append(dict(r, exit_reason=r["reason"], taken=True, reason=""))
     opps.sort(key=lambda r: (r["entry_at"] or "", r["symbol"]))
+    for o in opps:   # how far each trade went for and against you while it was open (1-minute highs and lows)
+        o.update(excursion(prices, o))
     missed = [o for o in opps if not o["taken"]]
     by_reason = defaultdict(list)
     for o in missed:
@@ -677,6 +679,28 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
         price_method=dict(prices.method), price_notes=list(prices.notes), tests=tested,
         rejected=[dict(symbol=k[0], time=k[1], reason=v) for k, v in sorted((rejects or {}).items(), key=lambda x: x[0][1])],
     )
+
+
+def excursion(prices, o):
+    """{best_pct, worst_pct}: the best and worst price reached between entry and exit, in % from the entry
+    (positive = your way), from Groww's 1-minute candles. Empty when unknown."""
+    import bisect
+    try:
+        if not (o.get("entry_at") and o.get("exit_at") and o.get("entry_price")):
+            return {}
+        data = prices._load(o["symbol"])
+        ts = data.get("times") or []
+        a = datetime.fromisoformat(o["entry_at"]).replace(second=0, microsecond=0)
+        b = datetime.fromisoformat(o["exit_at"])
+        i, j = bisect.bisect_left(ts, a), bisect.bisect_right(ts, b)
+        if i >= j:
+            return {}
+        hi, lo, e = max(data["highs"][i:j]), min(data["lows"][i:j]), o["entry_price"]
+        if o.get("side") == "SELL":
+            return dict(best_pct=round((e / lo - 1) * 100, 2), worst_pct=round((e / hi - 1) * 100, 2))
+        return dict(best_pct=round((hi / e - 1) * 100, 2), worst_pct=round((lo / e - 1) * 100, 2))
+    except Exception:
+        return {}
 
 
 def parse_alerts(rows):

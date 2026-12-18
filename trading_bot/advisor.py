@@ -274,6 +274,19 @@ def entry_exit_variants(cfg, books, long_only=False):
               f"no new trades while the scan's last {n} finished signals (each tracked as if traded on its own) lost money together"
               if n else "ignore how the scan's recent signals did", {"REGIME_LOOKBACK": str(n)}, regime_lookback=n)
     if "long" in books:
+        now_be = getattr(cfg, "long_breakeven_at", 0) or 0
+        for p in (0.5, 1, 1.5, 0):
+            if p != now_be:
+                v(f"breakeven={p}", f"Longs: back to entry after +{p:g}% = exit" if p else "Longs: no breakeven exit",
+                  f"once a long was up {p:g}%, close it if it falls back to the entry" if p
+                  else "no breakeven exit", {"LONG_BREAKEVEN_AT": f"{p:g}"}, long_breakeven_at=p)
+        now_tr = getattr(cfg, "long_trail_pct", 0) or 0
+        for p in (0.75, 1, 1.5, 2, 0):
+            if p != now_tr:
+                v(f"trail={p}", f"Longs: {p:g}% trailing stop" if p else "Longs: no trailing stop",
+                  f"once a long was up {p:g}%, close it {p:g}% below its best price" if p
+                  else "no trailing stop", {"LONG_TRAIL_PCT": f"{p:g}"}, long_trail_pct=p)
+    if "long" in books:
         import datetime as _dt
         cur = getattr(cfg, "long_entry_start", None) or cfg.entry_start
         for hhmm in ("09:15", "09:30", "09:45", "10:00"):
@@ -429,7 +442,8 @@ def _perspectives(taken, everything):
             ("Time of entry (every signal)", everything, hour, None, "entry time"),
             ("How long the trade lasted (your trades)", taken, _held,
              ["up to 30 min", "30 min – 1 hour", "1 – 2 hours", "over 2 hours"], "how long a trade lasted"),
-            ("How the trade ended (your trades)", taken, lambda o: o.get("exit_reason") or "?", None, "exit"),
+            ("How the trade ended (your trades)", taken,
+             lambda o: (o.get("exit_reason") or "?").split(" (")[0], None, "exit"),
             ("Day of the week (your trades)", taken, day, WEEKDAYS[:5], "weekday"),
             ("Order in the day (your trades)", taken, lambda o: seq.get(id(o)), None, "order in the day")):
         t = _bucket_table(rows, key, order)

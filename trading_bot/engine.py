@@ -79,6 +79,7 @@ class Engine:
         self._loss_hit = None  # (day, P&L) once today's loss limit was hit
         self._last_pos_check = {}   # trade id -> monotonic seconds of the last Groww position check
         self._last_stop_check = {}  # trade id -> monotonic seconds of the last stop-loss check
+        self._peak = {}  # trade id -> best price seen since entry (LONG_BREAKEVEN_AT / LONG_TRAIL_PCT; kept in memory)
         if hasattr(broker, "restore"):  # paper mode: rebuild pretend orders after a restart
             broker.restore(store.active_trades())
         self.books = {"main": Book("main", cfg.side, cfg.max_open_trades, cfg.max_trades_per_day,
@@ -1736,6 +1737,36 @@ class Engine:
         sign = -1 if trade["side"] == "SELL" else 1
         return trade["entry_price"] * (1 + sign * pct / 100)
 
+    def _protect_hit(self, trade):
+        """Longs only. LONG_BREAKEVEN_AT: once the price has been this % above the entry, close the trade if it falls
+        back to the entry (+0.1% for charges). LONG_TRAIL_PCT: once the price has been this % above the entry, close
+        the trade when it falls this % below the best price since entry. The best price is kept in memory (a restart
+        starts it again from the current price)."""
+        if trade["side"] != "BUY" or not trade.get("entry_price"):
+            return False
+        be = getattr(self.cfg, "long_breakeven_at", 0) or 0
+        trail = getattr(self.cfg, "long_trail_pct", 0) or 0
+        if not (be or trail):
+            return False
+        try:
+            price = self.broker.ltp(trade["symbol"])
+        except Exception as e:
+            self.log.warning("Price for the breakeven / trailing check of %s failed: %s", trade["symbol"], e)
+            return False
+        if not price:
+            return False
+        entry = trade["entry_price"]
+        peak = max(self._peak.get(trade["id"], entry), price)
+        self._peak[trade["id"]] = peak
+        up = (peak / entry - 1) * 100
+        if be and up >= be and price <= entry * 1.001:
+            self.exit(trade, f"breakeven (was up {up:.1f}%, back to ₹{price:,.2f})")
+            return True
+        if trail and up >= trail and price <= peak * (1 - trail / 100):
+            self.exit(trade, f"{trail:g}% trailing stop (best ₹{peak:,.2f}, now ₹{price:,.2f})")
+            return True
+        return False
+
     def _target_hit(self, trade):
         """Close the trade at a market price once Groww's live price reaches its TARGET_PCT gain."""
         target = self.target_price(trade)
@@ -1786,6 +1817,8 @@ class Engine:
             self.exit(active, f"{self.cfg.square_off_time:%H:%M} square-off")
             return
         if self._target_hit(active):
+            return
+        if self._protect_hit(active):
             return
         last = datetime.fromisoformat(active["last_signal_at"])
         timeout = self.cfg.timeout_minutes

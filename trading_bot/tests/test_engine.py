@@ -3416,3 +3416,39 @@ def test_long_skips_stocks_that_rose_too_much_in_5_days(monkeypatch):
     from simulate_day import miss_reason
     assert miss_reason(r, None, b.app.engine.cfg, "HOT") == "Rose too much in the last 5 days"
     assert "entered SELL HOT" in b.alert("HOT")          # shorts are not affected
+
+
+def test_long_breakeven_and_trailing_exits(monkeypatch):
+    b = both(monkeypatch, long_paper=True, fresh_signal_only=False, max_open_trades=3, long_breakeven_at=1,
+             stop_loss_pct=0, daily_loss_limit=0)
+    b.broker.ltp = lambda s: 1000.0
+    b.at("10:00")
+    assert "entered BUY DABUR" in b.along("DABUR")
+    b.broker.ltp = lambda s: 1012.0; b.at("10:01"); b.tick()
+    assert b.store.active_trades("long")                         # up 1.2%: still open
+    b.broker.ltp = lambda s: 1000.5; b.at("10:02"); b.tick()
+    t = b.store.trades_on(b.app.engine.now().date().isoformat())[0]
+    assert t["status"] == "CLOSED" and t["exit_reason"].startswith("breakeven")
+    e = b.app.engine
+    e.cfg.long_breakeven_at, e.cfg.long_trail_pct = 0, 1
+    b.broker.ltp = lambda s: 1000.0
+    b.at("10:10")
+    assert "entered BUY ITC" in b.along("ITC")
+    b.broker.ltp = lambda s: 1030.0; b.at("10:11"); b.tick()
+    b.broker.ltp = lambda s: 1021.0; b.at("10:12"); b.tick()
+    assert b.store.active_trades("long")                         # 0.9% below the best: still open
+    b.broker.ltp = lambda s: 1019.0; b.at("10:13"); b.tick()
+    assert not b.store.active_trades("long")
+
+
+def test_excursion_from_candles():
+    from datetime import datetime as _dt
+    from simulate_day import excursion
+    t0 = _dt(2026, 11, 27, 10, 0, tzinfo=IST)
+    from datetime import timedelta as _td
+    class P:
+        def _load(self, s):
+            ts = [t0 + _td(minutes=i) for i in range(4)]
+            return dict(times=ts, highs=[101, 103, 102, 100], lows=[99, 100, 98, 97])
+    o = dict(symbol="X", side="BUY", entry_price=100.0, entry_at=t0.isoformat(), exit_at=(t0 + _td(minutes=2)).isoformat())
+    assert excursion(P(), o) == dict(best_pct=3.0, worst_pct=-2.0)

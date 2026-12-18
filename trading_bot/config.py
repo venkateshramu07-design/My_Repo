@@ -99,6 +99,8 @@ class Config:
     regime_lookback: int = 0             # trade only while the scan's last N finished signals made money together (0 = off)
     model_min_score: object = None       # PICK_ORDER=model: skip signals the model expects to make less than this ₹ (None = off)
     long_max_rise5: float = 0.0          # LONG_MAX_5DAY_RISE: skip a long whose stock rose this % or more over the last 5 days (0 = off)
+    long_breakeven_at: float = 0.0       # LONG_BREAKEVEN_AT: once a long was up this %, close it if it falls back to the entry
+    long_trail_pct: float = 0.0          # LONG_TRAIL_PCT: once a long was up this %, close it this % below its best price
     long_profit_lock: object = None      # LONG_PROFIT_LOCK: the paper longs' own profit lock (None = PROFIT_LOCK, 0 = off)
     long_paper: bool = False             # LONG_PAPER: the long side trades on paper only, beside the short side
     paper_trial_start: str = ""          # PAPER_TRIAL_START=YYYY-MM-DD: automatic paper-trial checks from that day ("" = off)
@@ -185,6 +187,8 @@ class Config:
         cfg.model_min_score = float(raw) if raw not in ("", "off", "none") else None
         cfg.long_paper = _bool("LONG_PAPER", False)
         cfg.long_max_rise5 = float(os.getenv("LONG_MAX_5DAY_RISE", "0").strip() or 0)
+        cfg.long_breakeven_at = float(os.getenv("LONG_BREAKEVEN_AT", "0").strip() or 0)
+        cfg.long_trail_pct = float(os.getenv("LONG_TRAIL_PCT", "0").strip() or 0)
         raw = os.getenv("LONG_PROFIT_LOCK", "").strip()
         cfg.long_profit_lock = float(raw) if raw else None
         cfg.paper_trial_start = os.getenv("PAPER_TRIAL_START", "").strip()
@@ -231,6 +235,8 @@ class Config:
             raise ValueError("MAX_TRADES_PER_DAY must be at least 1")
         if self.daily_loss_limit < 0:
             raise ValueError("DAILY_LOSS_LIMIT can't be negative (0 turns it off)")
+        if not (0 <= self.long_breakeven_at <= 20 and 0 <= self.long_trail_pct <= 20):
+            raise ValueError("LONG_BREAKEVEN_AT and LONG_TRAIL_PCT must be between 0 (off) and 20, e.g. 1")
         if not 0 <= self.long_max_rise5 <= 100:
             raise ValueError("LONG_MAX_5DAY_RISE must be between 0 (off) and 100, e.g. 7")
         if self.long_profit_lock is not None and self.long_profit_lock < 0:
