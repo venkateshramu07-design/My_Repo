@@ -3400,3 +3400,19 @@ def test_paper_longs_never_block_real_shorts(monkeypatch):
     b.at("10:10")
     assert e.paper_free_margin("live") == 100000 - 1000 * b.store.active_trades("main")[0]["qty"] / e.cfg.leverage
     assert e.paper_free_margin("paper") == 100000            # paper longs have their own capital
+
+
+class _Run5Data(_CircuitPast):
+    def daily_stats(self, s, day, days=14):
+        return dict(prev_close=100.0, range=2.0, run5={"HOT": 9.0, "OK": 3.0}.get(s))
+
+
+def test_long_skips_stocks_that_rose_too_much_in_5_days(monkeypatch):
+    b = both(monkeypatch, long_paper=True, fresh_signal_only=False, max_open_trades=3, long_max_rise5=7)
+    b.broker.data = _Run5Data()
+    b.at("10:00")
+    r = b.along("HOT,OK,NODATA")
+    assert "HOT (rose 9.0% in the last 5 days (limit 7%))" in r and "entered BUY OK" in r and "entered BUY NODATA" in r
+    from simulate_day import miss_reason
+    assert miss_reason(r, None, b.app.engine.cfg, "HOT") == "Rose too much in the last 5 days"
+    assert "entered SELL HOT" in b.alert("HOT")          # shorts are not affected

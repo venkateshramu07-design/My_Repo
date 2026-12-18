@@ -370,7 +370,8 @@ class Engine:
                 st = self.stretch(symbol, B.side, price)    # recorded with the trade, for analysis
                 run5 = self.run5(symbol) if B.side == "BUY" else None
                 candle = self.signal_candle(symbol, now) if B.side == "BUY" else None
-                reason = (self._too_stretched(symbol, st) or self._already_moved(symbol, B.side)
+                reason = (self._too_stretched(symbol, st) or self._risen_5days(symbol, run5)
+                          or self._already_moved(symbol, B.side)
                           or self._near_circuit(symbol, B.side) or self._past_lower_circuit(symbol, now, B.side))
                 if reason:
                     skipped.append(f"{symbol} ({reason})")
@@ -772,6 +773,16 @@ class Engine:
             self.log.warning("5-day change unavailable for %s: %s", symbol, e)
             return None
         return d.get("run5") if d else None
+
+    def _risen_5days(self, symbol, run5):
+        """LONG_MAX_5DAY_RISE: reason to skip a long whose stock already rose that % or more over the last 5 trading
+        days, else None. Without daily candles (run5 None) it is traded, as the other price checks do."""
+        limit = getattr(self.cfg, "long_max_rise5", 0) or 0
+        if not limit or run5 is None:
+            if limit:
+                self.log.warning("Can't check the 5-day rise of %s (no daily candles); trading it anyway", symbol)
+            return None
+        return f"rose {run5:.1f}% in the last 5 days (limit {limit:g}%)" if run5 >= limit else None
 
     def nifty_now(self):
         """(Nifty's % change today, Nifty's % move since today's open) at this moment, for the record; None when

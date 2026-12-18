@@ -513,6 +513,7 @@ REASONS = [  # (text in the bot's decision, reason shown to you) — checked in 
     ("weekend", "Weekend"),
     ("shorts paused below", "Nifty down: shorts paused"),
     ("longs paused above", "Nifty up: longs paused"),
+    ("in the last 5 days (limit", "Rose too much in the last 5 days"),
     ("scan is cold", "Scan cold: its recent signals lost"),
     ("market-wide move", "Too many stocks in the alert"),
 ]
@@ -923,7 +924,8 @@ def start_job(engine, store, day_from, day_to=None, uploads=None, only_books=Non
             _stop.clear()
             import advisor
             try:
-                tests = advisor.entry_exit_variants(cfg, books) if len(by_day) >= 5 else None
+                tests = advisor.entry_exit_variants(
+                    cfg, books, long_only=not any(x[1] == "main" for v in by_day.values() for x in v)) if len(by_day) >= 5 else None
             except Exception:
                 tests = None
             res = simulate_range(cfg, by_day, g.client(), progress=lambda msg: _job.update(progress=msg), tests=tests,

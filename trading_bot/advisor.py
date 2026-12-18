@@ -217,7 +217,7 @@ def _variants(rules):
     return out
 
 
-def entry_exit_variants(cfg, books):
+def entry_exit_variants(cfg, books, long_only=False):
     """Changes to how trades enter and exit. These change how each trade ends, so each needs a full replay of the
     day (the Simulator runs them with the prices it already loaded): [dict(key, title, change, settings, over)]."""
     out = []
@@ -273,10 +273,19 @@ def entry_exit_variants(cfg, books):
             v(f"regime={n}", f"Trade only while the scan's last {n} signals made money" if n else "Trade whatever the scan's recent signals did",
               f"no new trades while the scan's last {n} finished signals (each tracked as if traded on its own) lost money together"
               if n else "ignore how the scan's recent signals did", {"REGIME_LOOKBACK": str(n)}, regime_lookback=n)
+    if "long" in books:
+        now_r5 = getattr(cfg, "long_max_rise5", 0) or 0
+        for p in (5, 7, 10, 0):
+            if p != now_r5:
+                v(f"rise5={p}", f"Longs: skip stocks up {p}%+ in the last 5 days" if p else "Longs: no 5-day rise check",
+                  f"skip a long whose stock rose {p}% or more over the last 5 trading days" if p
+                  else "take longs however far the stock rose in the last 5 days", {"LONG_MAX_5DAY_RISE": str(p)},
+                  long_max_rise5=p)
     now_nb = getattr(cfg, "short_nifty_below", None)
     for p in (-0.3, -0.5, -1.0, None):
         if p != now_nb:
-            v(f"nifty_below={p}", f"Shorts: pause while Nifty is below {p:g}%" if p is not None else "Shorts: no Nifty filter",
+            v(f"nifty_below={p}", (f"Shorts: pause while Nifty is below {p:g}%" + (f" (longs: above +{abs(p):g}%)" if "long" in books else ""))
+              if p is not None else "No Nifty filter",
               f"no new shorts while Nifty is down more than {abs(p):g}% today" if p is not None
               else "take shorts whatever Nifty does", {"SHORT_NIFTY_BELOW": f"{p:g}" if p is not None else ""},
               short_nifty_below=p)
@@ -314,11 +323,14 @@ def entry_exit_variants(cfg, books):
               f"no new trades once the day's booked profit reaches ₹{amt:,}" if amt
               else f"keep trading after ₹{now_target:,.0f} profit", {"STOP_AFTER_PROFIT": str(amt)}, stop_after_profit=amt)
     now_lock = getattr(cfg, "profit_lock", 0) or 0
+    own = getattr(cfg, "long_profit_lock", None)
+    if long_only and own is not None:
+        now_lock = own   # a long-only run: the paper longs' own lock is the one in use
     for amt in (3000, 4000, 6000, 0):
         if amt != now_lock:
             v(f"profit_lock={amt}", f"Close all at ₹{amt:,} day profit" if amt else "No profit lock",
               f"close every trade and stop once the day's P&L (booked + open) reaches ₹{amt:,}" if amt
-              else f"keep trading after ₹{now_lock:,.0f} day profit", {"PROFIT_LOCK": str(amt)}, profit_lock=amt,
+              else f"keep trading after ₹{now_lock:,.0f} day profit", {("LONG_PROFIT_LOCK" if long_only else "PROFIT_LOCK"): str(amt)}, profit_lock=amt,
               long_profit_lock=None)
     now_tp = getattr(cfg, "target_pct", 0) or 0
     for pct in (0.5, 1, 1.5, 0):
