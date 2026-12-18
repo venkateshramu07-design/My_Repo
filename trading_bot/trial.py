@@ -183,6 +183,12 @@ def weekly_message(res, start, end):
     m = next((x for x in A.get("exit_tests") or [] if x.get("title", "").startswith("Pick by the signal model")), None)
     if m:
         lines.append(f"Signal model vs your picking: {money(m['delta'])}")
+    sm = res.get("short_model") or {}
+    s0 = next((x for x in A.get("exit_tests") or [] if x.get("title", "").startswith("Short model: skip shorts it expects below ₹0")), None)
+    if sm.get("memory") or s0:
+        lines.append(f"Short model: {sm.get('memory') or sm.get('signals') or 0} remembered short signals"
+                     + (", retrained and saved" if sm.get("saved") else " (needs 100 to train)")
+                     + (f"; skip below ₹0 vs now: {money(s0['delta'])}" if s0 else ""))
     lines.append("Full results: dashboard → Simulator tab (Export to send to Claude).")
     return "\n".join(lines)
 

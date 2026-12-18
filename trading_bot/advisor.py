@@ -273,6 +273,15 @@ def entry_exit_variants(cfg, books, long_only=False):
             v(f"regime={n}", f"Trade only while the scan's last {n} signals made money" if n else "Trade whatever the scan's recent signals did",
               f"no new trades while the scan's last {n} finished signals (each tracked as if traded on its own) lost money together"
               if n else "ignore how the scan's recent signals did", {"REGIME_LOOKBACK": str(n)}, regime_lookback=n)
+    if not long_only:
+        now_sm = getattr(cfg, "short_model_min", None)
+        for floor in (-300, 0, 300, None):
+            if floor != now_sm:
+                v(f"smodel={floor}", f"Short model: skip shorts it expects below ₹{floor}" if floor is not None
+                  else "No short model filter",
+                  f"skip a short the short trade model (trained only on earlier days) expects to make less than ₹{floor}"
+                  if floor is not None else "take shorts whatever the short model expects",
+                  {"SHORT_MODEL_MIN": "" if floor is None else str(floor)}, short_model_min=floor)
     if "long" in books:
         now_lm = getattr(cfg, "long_model_min", None)
         for floor in (-300, 0, 300, None):

@@ -308,3 +308,8 @@ replaces that day), so it keeps learning run after run. Every Friday evening, wi
 runs the Simulator by itself on the last 28 days of logged long alerts, retrains and saves the long model, and sends
 "🔬📈 Weekly long check" on Telegram: the long rules' result, the model's test, and any change that beat the rules
 in both halves.
+
+## Short trade model (SHORT_MODEL_MIN)
+The same skip-losers model for the short side, with its own memory (data/short_signals.json) and model file
+(data/model_short.json). Off unless SHORT_MODEL_MIN is set; every Simulator run with shorts (CSV or live, including
+the Friday trial check) remembers the short signals, retrains it and tests ₹-300 / ₹0 / ₹300 as full replays.

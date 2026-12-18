@@ -69,6 +69,8 @@ class Engine:
         self.model = None          # signal model (scorer.py): the Simulator sets it, the live bot reads data/model.json
         self.long_model = None     # long trade model (LONG_MODEL_MIN): the Simulator sets it, live reads data/model_long.json
         self._long_model_seen = None
+        self.short_model = None    # short trade model (SHORT_MODEL_MIN): the Simulator sets it, live reads data/model_short.json
+        self._short_model_seen = None
         self._model_seen = None
         self._feat = {}
         self.lock = threading.RLock()  # alerts and the timer never act at the same moment
@@ -341,7 +343,7 @@ class Engine:
                         return done("no entry: every signal is a stock that lost earlier today")
             order = getattr(self.cfg, "pick_order", "list") or "list"
             self._feat, self._scores = {}, {}
-            use_long_model = B.side == "BUY" and getattr(self.cfg, "long_model_min", None) is not None
+            use_long_model = getattr(self.cfg, "long_model_min" if B.side == "BUY" else "short_model_min", None) is not None
             if order == "model" or use_long_model or getattr(self.cfg, "record_features", False):
                 prev = self.earlier_alerts(alert_id, book, scan, now, 1)
                 for s, p in candidates:
@@ -350,13 +352,13 @@ class Engine:
                     except Exception as e:
                         self.log.warning("Signal numbers unavailable for %s: %s", s, e)
             if use_long_model:
-                candidates, note, low = self.long_model_filter(candidates)
+                candidates, note, low = self.long_model_filter(candidates, B.side)
                 if note:
                     results.append(note)
                 if low:
                     results.append("skipped " + ", ".join(low))
                     if not candidates:
-                        return done("no entry: the long model expects every signal to lose")
+                        return done(f"no entry: the {'long' if B.side == 'BUY' else 'short'} model expects every signal to lose")
             if order == "model":
                 candidates, note, low = self.model_pick(candidates)
                 results.append(note)
@@ -578,23 +580,38 @@ class Engine:
                 self.long_model = scorer.load(path) if stamp else None
         return self.long_model
 
-    def long_model_filter(self, candidates):
-        """LONG_MODEL_MIN: skip longs the long trade model expects to make less than that ₹ (trained only on earlier
-        days' long signals, each as if traded on its own). Without a model yet: nothing skipped.
-        Returns (kept candidates, note or None, skipped texts)."""
-        floor = getattr(self.cfg, "long_model_min", None)
+    def current_short_model(self):
+        """The short trade model: set by the Simulator, or (live) data/model_short.json, re-read when the file changes."""
+        path = self.model_path()
+        if path:
+            path = path.replace("model.json", "model_short.json")
+            try:
+                stamp = os.path.getmtime(path)
+            except OSError:
+                stamp = None
+            if stamp != self._short_model_seen:
+                self._short_model_seen = stamp
+                self.short_model = scorer.load(path) if stamp else None
+        return self.short_model
+
+    def long_model_filter(self, candidates, side="BUY"):
+        """LONG_MODEL_MIN / SHORT_MODEL_MIN: skip trades that side's trade model expects to make less than that ₹
+        (trained only on earlier days' signals of that side, each as if traded on its own). Without a model yet:
+        nothing skipped. Returns (kept candidates, note or None, skipped texts)."""
+        word = "long" if side == "BUY" else "short"
+        floor = getattr(self.cfg, f"{word}_model_min", None)
         if floor is None:
             return list(candidates), None, []
-        model = self.current_long_model()
+        model = self.current_long_model() if side == "BUY" else self.current_short_model()
         if not model:
-            return list(candidates), "no long trade model yet (it needs a Simulator run with enough long signals)", []
+            return list(candidates), f"no {word} trade model yet (it needs a Simulator run with enough {word} signals)", []
         keep, low = [], []
         for s, p in candidates:
             sc = scorer.score(model, self._feat.get(s))
             if sc is not None:
                 self._scores[s] = sc
             if sc is not None and sc < floor:
-                low.append(f"{s} (long model expects ₹{sc:,.0f}, below ₹{floor:g})")
+                low.append(f"{s} ({word} model expects ₹{sc:,.0f}, below ₹{floor:g})")
             else:
                 keep.append((s, p))
         return keep, None, low

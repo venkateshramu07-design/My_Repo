@@ -599,6 +599,7 @@ def build(engine, store, cfg):
             long_breakeven_at=getattr(cfg, "long_breakeven_at", 0) or 0,
             long_trail_pct=getattr(cfg, "long_trail_pct", 0) or 0,
             long_model_min=getattr(cfg, "long_model_min", None),
+            short_model_min=getattr(cfg, "short_model_min", None),
             target_pct=getattr(cfg, "target_pct", 0) or 0,
             first_one_each_side=bool(getattr(cfg, "first_one_each_side", False) and len(engine.books) > 1),
             decision_start=f"{cfg.decision_start:%H:%M}" if cfg.decision_start else None,

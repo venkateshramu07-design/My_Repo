@@ -264,3 +264,13 @@ def test_long_weekly_check_runs_on_fridays_with_paper_longs(monkeypatch):
     assert "Long model (skip below ₹0) vs now: −₹500" in text or "Long model (skip below ₹0) vs now:" in text
     e.paper_books = set()
     assert trial.long_weekly(e, "2026-11-27") is None         # long side not on paper: no long check
+
+
+def test_short_memory_is_kept_apart_from_long(tmp_path):
+    import simulate_day
+    opps = [dict(book="long", day="2026-11-27", features={"moved": 1.0}, net=100.0),
+            dict(book="main", day="2026-11-27", features={"moved": 2.0}, net=50.0),
+            dict(day="2026-11-27", features={"moved": 3.0}, net=-20.0)]          # no book = the short side
+    p = str(tmp_path / "short_signals.json")
+    assert simulate_day.save_long_memory(p, {}, opps, "main") == 2
+    assert [y for _, y in simulate_day.load_long_memory(p)["2026-11-27"]] == [50.0, -20.0]

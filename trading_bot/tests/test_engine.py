@@ -3473,3 +3473,22 @@ def test_long_model_skips_longs_it_expects_to_lose(monkeypatch):
     assert miss_reason(r, None, e.cfg, "TOP") == "Long model expects a loss"
     b.at("10:10")
     assert "entered SELL TOP" in b.alert("TOP")                           # shorts never use the long model
+
+
+def test_short_model_skips_shorts_it_expects_to_lose(monkeypatch):
+    import scorer
+    b = both(monkeypatch, fresh_signal_only=False, max_open_trades=3, short_model_min=0)
+    e = b.app.engine
+    b.at("10:00")
+    assert "no short trade model yet" in b.alert("AAA")
+    feats = list(scorer.FEATURES)
+    w = [0.0] * (len(feats) + 1)
+    w[1 + feats.index("range_pos")] = -1000.0
+    e.short_model = dict(features=feats, mu=[0.0] * (len(feats) + 1), sd=[1.0] * (len(feats) + 1), w=w)
+    e.signal_features = lambda s, p, sig, now, B, prev=None: dict(range_pos=1.0 if s == "BAD" else 0.0)
+    b.at("10:05")
+    r = b.alert("AAA,BAD,GOOD")
+    assert "BAD (short model expects ₹-1,000, below ₹0)" in r and "entered SELL GOOD" in r
+    from simulate_day import miss_reason
+    assert miss_reason(r, None, e.cfg, "BAD") == "Short model expects a loss"
+    assert "entered BUY BAD" in b.along("BAD")            # longs never use the short model
