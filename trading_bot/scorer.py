@@ -24,6 +24,7 @@ FEATURES = ("t_open30", "t_morning", "t_midday", "t_after1330", "crowd", "list_p
             "moved", "stretch", "rel_nifty", "nifty", "gap", "range_pos", "vwap_dist", "last_body", "mom3", "vol_ratio",
             "day_range")
 MIN_SIGNALS = 150      # fewer finished signals than this: no model yet (the bot uses PICK_ORDER's fallback)
+LONG_MIN_SIGNALS = 100 # the long trade model (LONG_MODEL_MIN) starts after this many long signals
 CAP = 3000.0           # each signal's result is capped at ±₹3,000 for training
 RIDGE = 50.0           # shrinks every weight towards 0: with few signals the model stays cautious
 
@@ -65,7 +66,7 @@ def within_alert(samples):
     return out
 
 
-def fit(samples, ridge=RIDGE):
+def fit(samples, ridge=RIDGE, min_signals=None):
     """samples: [(features dict, net rupees, alert key)] (learned within each alert), or [(features, net)] (learned
     across all signals). Returns a model dict, or None with too few samples."""
     samples = [s for s in samples if s[0] and s[1] is not None]
@@ -74,7 +75,7 @@ def fit(samples, ridge=RIDGE):
         samples = within_alert(samples)
     else:
         samples = [(f, y) for f, y, *_ in samples]
-    if len(samples) < MIN_SIGNALS:
+    if len(samples) < (MIN_SIGNALS if min_signals is None else min_signals):
         return None
     x = [_row(f) for f, _ in samples]
     y = [max(-CAP, min(CAP, float(v))) for _, v in samples]

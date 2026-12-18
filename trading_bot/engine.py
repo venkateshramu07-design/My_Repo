@@ -67,6 +67,8 @@ class Engine:
         self.broker = broker
         self.store = store
         self.model = None          # signal model (scorer.py): the Simulator sets it, the live bot reads data/model.json
+        self.long_model = None     # long trade model (LONG_MODEL_MIN): the Simulator sets it, live reads data/model_long.json
+        self._long_model_seen = None
         self._model_seen = None
         self._feat = {}
         self.lock = threading.RLock()  # alerts and the timer never act at the same moment
@@ -339,13 +341,22 @@ class Engine:
                         return done("no entry: every signal is a stock that lost earlier today")
             order = getattr(self.cfg, "pick_order", "list") or "list"
             self._feat, self._scores = {}, {}
-            if order == "model" or getattr(self.cfg, "record_features", False):
+            use_long_model = B.side == "BUY" and getattr(self.cfg, "long_model_min", None) is not None
+            if order == "model" or use_long_model or getattr(self.cfg, "record_features", False):
                 prev = self.earlier_alerts(alert_id, book, scan, now, 1)
                 for s, p in candidates:
                     try:
                         self._feat[s] = self.signal_features(s, p, signals, now, B, prev)
                     except Exception as e:
                         self.log.warning("Signal numbers unavailable for %s: %s", s, e)
+            if use_long_model:
+                candidates, note, low = self.long_model_filter(candidates)
+                if note:
+                    results.append(note)
+                if low:
+                    results.append("skipped " + ", ".join(low))
+                    if not candidates:
+                        return done("no entry: the long model expects every signal to lose")
             if order == "model":
                 candidates, note, low = self.model_pick(candidates)
                 results.append(note)
@@ -552,6 +563,41 @@ class Engine:
                 self._model_seen = stamp
                 self.model = scorer.load(path) if stamp else None
         return self.model
+
+    def current_long_model(self):
+        """The long trade model: set by the Simulator, or (live) data/model_long.json, re-read when the file changes."""
+        path = self.model_path()
+        if path:
+            path = path.replace("model.json", "model_long.json")
+            try:
+                stamp = os.path.getmtime(path)
+            except OSError:
+                stamp = None
+            if stamp != self._long_model_seen:
+                self._long_model_seen = stamp
+                self.long_model = scorer.load(path) if stamp else None
+        return self.long_model
+
+    def long_model_filter(self, candidates):
+        """LONG_MODEL_MIN: skip longs the long trade model expects to make less than that ₹ (trained only on earlier
+        days' long signals, each as if traded on its own). Without a model yet: nothing skipped.
+        Returns (kept candidates, note or None, skipped texts)."""
+        floor = getattr(self.cfg, "long_model_min", None)
+        if floor is None:
+            return list(candidates), None, []
+        model = self.current_long_model()
+        if not model:
+            return list(candidates), "no long trade model yet (it needs a Simulator run with enough long signals)", []
+        keep, low = [], []
+        for s, p in candidates:
+            sc = scorer.score(model, self._feat.get(s))
+            if sc is not None:
+                self._scores[s] = sc
+            if sc is not None and sc < floor:
+                low.append(f"{s} (long model expects ₹{sc:,.0f}, below ₹{floor:g})")
+            else:
+                keep.append((s, p))
+        return keep, None, low
 
     def model_pick(self, candidates):
         """PICK_ORDER=model: candidates by the signal model, best first (ties keep Chartink's order). The model learns

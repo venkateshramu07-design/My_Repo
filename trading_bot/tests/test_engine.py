@@ -3452,3 +3452,24 @@ def test_excursion_from_candles():
             return dict(times=ts, highs=[101, 103, 102, 100], lows=[99, 100, 98, 97])
     o = dict(symbol="X", side="BUY", entry_price=100.0, entry_at=t0.isoformat(), exit_at=(t0 + _td(minutes=2)).isoformat())
     assert excursion(P(), o) == dict(best_pct=3.0, worst_pct=-2.0)
+
+
+def test_long_model_skips_longs_it_expects_to_lose(monkeypatch):
+    import scorer
+    b = both(monkeypatch, long_paper=True, fresh_signal_only=False, max_open_trades=3, long_model_min=0)
+    e = b.app.engine
+    b.at("10:00")
+    assert "no long trade model yet" in b.along("AAA")                    # no model: nothing skipped
+    # a model that only likes stocks low in today's range (range_pos): everything at the top is expected to lose
+    feats = list(scorer.FEATURES)
+    w = [0.0] * (len(feats) + 1)
+    w[1 + feats.index("range_pos")] = -1000.0
+    e.long_model = dict(features=feats, mu=[0.0] * (len(feats) + 1), sd=[1.0] * (len(feats) + 1), w=w)
+    e.signal_features = lambda s, p, sig, now, B, prev=None: dict(range_pos=1.0 if s == "TOP" else 0.0)
+    b.at("10:05")
+    r = b.along("AAA,TOP,LOW")
+    assert "TOP (long model expects ₹-1,000, below ₹0)" in r and "entered BUY LOW" in r
+    from simulate_day import miss_reason
+    assert miss_reason(r, None, e.cfg, "TOP") == "Long model expects a loss"
+    b.at("10:10")
+    assert "entered SELL TOP" in b.alert("TOP")                           # shorts never use the long model

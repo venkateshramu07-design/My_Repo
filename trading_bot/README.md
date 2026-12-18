@@ -293,3 +293,13 @@ For every pair of stocks in the same alert it checks whether the stock listed fi
 traded more, is bigger, was in the previous alert, and so on (about 50% = not sorted by it). It also checks whether the
 first-listed stock fell more afterwards. Details are saved to `data/alert_order_check.txt`, and the summary and the
 details file are sent to your Telegram.
+
+## Long trade model (LONG_MODEL_MIN)
+A model of its own for the long side. It learns from every long signal (each as if traded alone, after charges,
+capped at ±₹3,000) which kind of long signal makes money: time of day, how crowded the alert is, how far the stock
+already moved, its place in today's range, VWAP, momentum, volume, Nifty. Unlike the short side's model (which only
+ranks stocks within one alert), it predicts each long's own result, so it can skip longs it expects to lose:
+`LONG_MODEL_MIN=0` skips longs it expects to make less than ₹0. The Simulator trains it walk-forward (each day only
+sees earlier days, starting after 100 long signals), tests ₹-300 / ₹0 / ₹300 as full replays, and saves the model
+trained on the whole run to data/model_long.json for the live bot. Without a model nothing is skipped.
+The short side's model now learns from short signals only.

@@ -101,6 +101,7 @@ class Config:
     long_max_rise5: float = 0.0          # LONG_MAX_5DAY_RISE: skip a long whose stock rose this % or more over the last 5 days (0 = off)
     long_breakeven_at: float = 0.0       # LONG_BREAKEVEN_AT: once a long was up this %, close it if it falls back to the entry
     long_trail_pct: float = 0.0          # LONG_TRAIL_PCT: once a long was up this %, close it this % below its best price
+    long_model_min: object = None        # LONG_MODEL_MIN: skip longs the long trade model expects below this ₹ (None = off)
     long_profit_lock: object = None      # LONG_PROFIT_LOCK: the paper longs' own profit lock (None = PROFIT_LOCK, 0 = off)
     long_paper: bool = False             # LONG_PAPER: the long side trades on paper only, beside the short side
     paper_trial_start: str = ""          # PAPER_TRIAL_START=YYYY-MM-DD: automatic paper-trial checks from that day ("" = off)
@@ -189,6 +190,8 @@ class Config:
         cfg.long_max_rise5 = float(os.getenv("LONG_MAX_5DAY_RISE", "0").strip() or 0)
         cfg.long_breakeven_at = float(os.getenv("LONG_BREAKEVEN_AT", "0").strip() or 0)
         cfg.long_trail_pct = float(os.getenv("LONG_TRAIL_PCT", "0").strip() or 0)
+        raw = os.getenv("LONG_MODEL_MIN", "").strip().lower()
+        cfg.long_model_min = float(raw) if raw not in ("", "off", "none") else None
         raw = os.getenv("LONG_PROFIT_LOCK", "").strip()
         cfg.long_profit_lock = float(raw) if raw else None
         cfg.paper_trial_start = os.getenv("PAPER_TRIAL_START", "").strip()
