@@ -98,6 +98,7 @@ class Config:
     max_alert_stocks: int = 0            # no new entries from an alert listing more than this many stocks (0 = off)
     regime_lookback: int = 0             # trade only while the scan's last N finished signals made money together (0 = off)
     model_min_score: object = None       # PICK_ORDER=model: skip signals the model expects to make less than this ₹ (None = off)
+    long_profit_lock: object = None      # LONG_PROFIT_LOCK: the paper longs' own profit lock (None = PROFIT_LOCK, 0 = off)
     long_paper: bool = False             # LONG_PAPER: the long side trades on paper only, beside the short side
     paper_trial_start: str = ""          # PAPER_TRIAL_START=YYYY-MM-DD: automatic paper-trial checks from that day ("" = off)
     paper_trial_days: int = 10           # trading days in the paper trial before the go-live verdict
@@ -182,6 +183,8 @@ class Config:
         raw = os.getenv("MODEL_MIN_SCORE", "").strip().lower()
         cfg.model_min_score = float(raw) if raw not in ("", "off", "none") else None
         cfg.long_paper = _bool("LONG_PAPER", False)
+        raw = os.getenv("LONG_PROFIT_LOCK", "").strip()
+        cfg.long_profit_lock = float(raw) if raw else None
         cfg.paper_trial_start = os.getenv("PAPER_TRIAL_START", "").strip()
         cfg.paper_trial_days = int(os.getenv("PAPER_TRIAL_DAYS", "10").strip() or 10)
         cfg.long_entry_start = _time("LONG_ENTRY_START", "09:15") if os.getenv("LONG_ENTRY_START", "").strip() else None
@@ -226,6 +229,8 @@ class Config:
             raise ValueError("MAX_TRADES_PER_DAY must be at least 1")
         if self.daily_loss_limit < 0:
             raise ValueError("DAILY_LOSS_LIMIT can't be negative (0 turns it off)")
+        if self.long_profit_lock is not None and self.long_profit_lock < 0:
+            raise ValueError("LONG_PROFIT_LOCK can't be negative (0 turns it off)")
         if self.profit_lock < 0:
             raise ValueError("PROFIT_LOCK can't be negative (0 turns it off)")
         if self.short_nifty_below is not None and not -10 <= self.short_nifty_below <= 10:

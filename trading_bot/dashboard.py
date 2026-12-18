@@ -594,6 +594,7 @@ def build(engine, store, cfg):
             long_paper=_long_paper_state(engine),
             model_min_score=getattr(cfg, "model_min_score", None),
             profit_lock=getattr(cfg, "profit_lock", 0) or 0,
+            long_profit_lock=getattr(cfg, "long_profit_lock", None),
             target_pct=getattr(cfg, "target_pct", 0) or 0,
             first_one_each_side=bool(getattr(cfg, "first_one_each_side", False) and len(engine.books) > 1),
             decision_start=f"{cfg.decision_start:%H:%M}" if cfg.decision_start else None,

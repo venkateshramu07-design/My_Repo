@@ -318,7 +318,8 @@ def entry_exit_variants(cfg, books):
         if amt != now_lock:
             v(f"profit_lock={amt}", f"Close all at ₹{amt:,} day profit" if amt else "No profit lock",
               f"close every trade and stop once the day's P&L (booked + open) reaches ₹{amt:,}" if amt
-              else f"keep trading after ₹{now_lock:,.0f} day profit", {"PROFIT_LOCK": str(amt)}, profit_lock=amt)
+              else f"keep trading after ₹{now_lock:,.0f} day profit", {"PROFIT_LOCK": str(amt)}, profit_lock=amt,
+              long_profit_lock=None)
     now_tp = getattr(cfg, "target_pct", 0) or 0
     for pct in (0.5, 1, 1.5, 0):
         if pct != now_tp:

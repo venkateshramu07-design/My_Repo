@@ -3369,3 +3369,17 @@ def test_long_side_mirrors_the_short_rules(monkeypatch):
     b.broker.index_day_change = lambda: 0.0
     b.at("11:15")
     assert "entered SELL INFY" in b.alert("INFY")   # paper longs don't use the shorts' 2 trades a day
+
+
+def test_long_profit_lock_is_separate(monkeypatch):
+    b = both(monkeypatch, long_paper=True, fresh_signal_only=False, max_open_trades=3, total_max_open=3,
+             profit_lock=500, long_profit_lock=0, stop_loss_pct=0, daily_loss_limit=0)
+    e = b.app.engine
+    b.broker.ltp = lambda s: 1000.0
+    b.at("10:00")
+    assert "entered BUY DABUR" in b.along("DABUR")
+    assert "entered SELL INFY" in b.alert("INFY")
+    b.broker.ltp = lambda s: 1010.0 if s == "DABUR" else 990.0     # both up ~₹2,000
+    b.at("10:05"); b.tick()
+    assert b.store.active_trades("long") and not b.store.active_trades("main")   # only the shorts locked
+    assert e._lock_limit("paper") == 0 and e._lock_limit("live") == 500

@@ -704,7 +704,7 @@ class Engine:
                 return f"day profit target reached (booked ₹{booked:,.0f}, target ₹{target:,.0f}): no new trades today"
         locked = self._profit_locked(now, grp)
         if locked is not None:
-            return (f"profit lock reached (today ₹{locked:,.0f}, lock ₹{self.cfg.profit_lock:,.0f}): "
+            return (f"profit lock reached (today ₹{locked:,.0f}, lock ₹{self._lock_limit(grp):,.0f}): "
                     f"no new trades today")
         hit = self._loss_limit_hit(now, grp)
         if hit is not None:
@@ -1557,10 +1557,17 @@ class Engine:
     def _lock_key(group):
         return "profit_lock_hit" if group == "live" else f"profit_lock_hit_{group}"
 
+    def _lock_limit(self, group="live"):
+        """The profit lock of this group: LONG_PROFIT_LOCK for the paper longs when set (0 = off), else PROFIT_LOCK."""
+        own = getattr(self.cfg, "long_profit_lock", None)
+        if group == "paper" and own is not None:
+            return own or 0
+        return getattr(self.cfg, "profit_lock", 0) or 0
+
     def _profit_locked(self, now, group="live"):
         """Today's P&L when the profit lock was reached today, else None. Survives restarts (saved setting; booked
         profit alone at the lock counts too)."""
-        limit = getattr(self.cfg, "profit_lock", 0) or 0
+        limit = self._lock_limit(group)
         if not limit:
             return None
         day = now.date().isoformat()
@@ -1579,7 +1586,7 @@ class Engine:
         return any([self._check_profit_lock(g) for g in self._groups()])
 
     def _check_profit_lock(self, group="live"):
-        limit = getattr(self.cfg, "profit_lock", 0) or 0
+        limit = self._lock_limit(group)
         now = self.now()
         if not limit:
             return False
