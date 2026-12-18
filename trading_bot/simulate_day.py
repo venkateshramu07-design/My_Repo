@@ -377,9 +377,13 @@ class Stopped(Exception):
 _stop = threading.Event()
 
 
-def run_variant(cfg, alerts, prices, clock, day, rejects=None):
+def run_variant(cfg, alerts, prices, clock, day, rejects=None, seed=None):
+    """seed: {book: [nets of the scan's tracked signals on earlier days, oldest first]} for REGIME_LOOKBACK; this
+    day's finished signals are appended to it."""
     store = Store(":memory:")
     eng = Engine(cfg, SimBroker(cfg, data=prices, rejects=rejects, clock=clock), store, clock=lambda: clock[0], quiet=True)
+    if seed is not None:
+        eng.regime_seed = seed
     t = datetime.combine(day, time(9, 15), tzinfo=IST)
     end = datetime.combine(day, time(15, 20), tzinfo=IST)
     i, decisions = 0, []
@@ -401,6 +405,11 @@ def run_variant(cfg, alerts, prices, clock, day, rejects=None):
         eng.tick()
         t += timedelta(minutes=1)
     rows = [dashboard._trade_row(x) for x in store.trades_on(day.isoformat()) if x["status"] != "FAILED"]
+    if seed is not None:
+        for book in eng.books:
+            done = sorted(store.shadow_closed(book, 10000), key=lambda s: (s["exit_time"], s["id"]))
+            seed.setdefault(book, []).extend(s["net"] for s in done)
+            del seed[book][:-50]
     return rows, decisions
 
 
@@ -447,6 +456,7 @@ REASONS = [  # (text in the bot's decision, reason shown to you) — checked in 
     ("trading disabled", "Trading switched off"),
     ("weekend", "Weekend"),
     ("shorts paused below", "Nifty down: shorts paused"),
+    ("scan is cold", "Scan cold: its recent signals lost"),
     ("market-wide move", "Too many stocks in the alert"),
 ]
 
@@ -527,7 +537,7 @@ def real_rejects(store, day):
     return out
 
 
-def simulate(base, alerts, client, day, start=None, stop=None, progress=None, tests=None, rejects=None):
+def simulate(base, alerts, client, day, start=None, stop=None, progress=None, tests=None, rejects=None, seeds=None):
     """Your rules vs every signal of the day: which signals you took, which you missed and why, and what the
     missed ones would have made. Returns a dict for the dashboard."""
     quiet = dict(dry_run=True, trading_enabled=True, telegram_bot_token="", telegram_chat_id="", db_path=":memory:")
@@ -543,13 +553,14 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
                                  max_prior_move_pct=0,                                 # even ones that already moved,
                                  stop_after_profit=0,                                  # even after the day's target,
                                  max_stretch=0, skip_lower_circuit_days=0,             # even too-stretched ones,
-                                 short_nifty_below=None, max_alert_stocks=0,
+                                 short_nifty_below=None, max_alert_stocks=0, regime_lookback=0,
                                  paper_capital=0)                                 # and no capital limit
     clock = [datetime.combine(day, time(9, 15), tzinfo=IST)]
     prices = HistoryPrices(client, day.isoformat(), clock, progress)
     if progress:
         progress("Replaying with your rules…")
-    a = summarize(run_variant(current, alerts, prices, clock, day, rejects), base)
+    seeds = {} if seeds is None else seeds
+    a = summarize(run_variant(current, alerts, prices, clock, day, rejects, seeds.setdefault("current", {})), base)
     if progress:
         progress("Replaying every signal of the day…")
     all_rows, _ = run_variant(shadow, alerts, prices, clock, day, rejects)
@@ -564,7 +575,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
             if progress:
                 progress(f"Testing other entry/exit rules ({n} of {len(tests)})…")
             tested[t["key"]] = day_total(run_variant(dataclasses.replace(current, **t["over"]), alerts, prices, clock, day,
-                                                     rejects)[0])
+                                                     rejects, seeds.setdefault(t["key"], {}))[0])
     # a trade your rules took counts as it ended in YOUR run: e.g. the daily loss limit can close it early,
     # which the every-signal run (no loss limit) doesn't do
     taken = {(r["book"], r["symbol"], r["entry_at"]): r for r in a["trades_list"]}
@@ -631,12 +642,13 @@ def simulate_range(base, alerts_by_day, client, progress=None, tests=None, rejec
     """simulate() for each day with logged alerts, plus totals across the days. alerts_by_day: {date: [alerts]}."""
     days = sorted(alerts_by_day)
     per = []
+    seeds = {}   # each rule set's tracked signals carry over to the next day (REGIME_LOOKBACK)
     for n, d in enumerate(days, 1):
         if _stop.is_set():
             raise Stopped()
         say = (lambda msg, n=n, d=d: progress(f"Day {n} of {len(days)} ({d:%d %b}): {msg}")) if progress else None
         per.append(simulate(base, alerts_by_day[d], client, d, progress=say, tests=tests,
-                            rejects=(rejects_by_day or {}).get(d)))
+                            rejects=(rejects_by_day or {}).get(d), seeds=seeds))
         if len(days) > 1:
             drop_day(d.isoformat())     # keep memory flat on long runs
     zero = dict(count=0, wins=0, losses=0, net=0.0, win_rate=None)

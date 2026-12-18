@@ -96,6 +96,7 @@ class Config:
     skip_lower_circuit_days: int = 0     # skip a stock that hit its lower circuit on any of the last N trading days (0 = off)
     short_nifty_below: object = None     # no new shorts while Nifty is down more than this % today, e.g. -0.5 (None = off)
     max_alert_stocks: int = 0            # no new entries from an alert listing more than this many stocks (0 = off)
+    regime_lookback: int = 0             # trade only while the scan's last N finished signals made money together (0 = off)
     # long side only: its own entry window (None = ENTRY_START / ENTRY_END) and its own open-trade limit
     # (0 = shares TOTAL_MAX_OPEN with the shorts; >0 = up to this many longs open, not counted in TOTAL_MAX_OPEN)
     long_entry_start: object = None
@@ -172,6 +173,7 @@ class Config:
         raw = os.getenv("SHORT_NIFTY_BELOW", "").strip().lower()
         cfg.short_nifty_below = float(raw) if raw not in ("", "off", "none") else None
         cfg.max_alert_stocks = int(os.getenv("MAX_ALERT_STOCKS", "0").strip() or 0)
+        cfg.regime_lookback = int(os.getenv("REGIME_LOOKBACK", "0").strip() or 0)
         cfg.long_entry_start = _time("LONG_ENTRY_START", "09:15") if os.getenv("LONG_ENTRY_START", "").strip() else None
         cfg.long_entry_end = _time("LONG_ENTRY_END", "15:00") if os.getenv("LONG_ENTRY_END", "").strip() else None
         cfg.long_max_open = int(os.getenv("LONG_MAX_OPEN", "0").strip() or 0)
@@ -218,6 +220,8 @@ class Config:
             raise ValueError("PROFIT_LOCK can't be negative (0 turns it off)")
         if self.short_nifty_below is not None and not -10 <= self.short_nifty_below <= 10:
             raise ValueError("SHORT_NIFTY_BELOW must be between -10 and 10 (empty = off), e.g. -0.5")
+        if not 0 <= self.regime_lookback <= 20:
+            raise ValueError("REGIME_LOOKBACK must be 0 (off) to 20")
         if not 0 <= self.max_alert_stocks <= 100:
             raise ValueError("MAX_ALERT_STOCKS must be 0 (off) to 100")
         if not 0 <= self.skip_lower_circuit_days <= 20:

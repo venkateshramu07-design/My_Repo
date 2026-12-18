@@ -3071,3 +3071,84 @@ def test_new_filters_from_env(monkeypatch):
     assert c.short_nifty_below == -0.5 and c.max_alert_stocks == 10
     monkeypatch.setenv("SHORT_NIFTY_BELOW", "")
     assert Config.from_env().short_nifty_below is None
+
+
+class _Px:
+    """Groww stand-in for signal tracking: one price for every stock, settable."""
+    def __init__(self, px=1000.0): self.px = px
+    def ltp(self, s): return self.px
+    def daily_stats(self, s, day, days=14): return None
+
+
+def test_regime_tracks_every_signal_and_pauses_when_the_scan_is_cold(monkeypatch):
+    b = Bot(monkeypatch, regime_lookback=3, max_open_trades=1, exit_after_missed=1, stop_loss_pct=0)
+    b.broker.data = _Px(1000.0)
+    b.at("11:00")
+    r = b.alert("A,B,C")                                    # warming up: trades as usual
+    assert "entered SELL A" in r
+    assert len(b.store.shadow_open("main")) == 3           # all three signals tracked, not only the trade
+    b.broker.data.px = 1010.0                              # the stocks rose: every short signal lost
+    b.at("11:05")
+    r = b.alert("D")
+    closed = b.store.shadow_closed("main")
+    assert len(closed) == 3 and all(s["net"] < 0 for s in closed)
+    assert "scan is cold: its last 3 signals made" in r and "entered SELL D" not in r
+    from simulate_day import miss_reason
+    assert miss_reason(r, "2026-11-27T11:05:00+05:30", b.app.engine.cfg, "D") == "Scan cold: its recent signals lost"
+    rules = b.client.get(f"/api/dashboard/{SECRET}").get_json()["rules"]
+    assert rules["regime_lookback"] == 3 and rules["regime"]["main"]["cold"] is True
+    b.broker.data.px = 950.0                               # D, E, F fall: winners for shorts
+    b.at("11:10")
+    b.alert("E,F")                                         # D left the alert: closed as a winner
+    b.at("11:15")
+    b.alert("G")                                           # E, F closed as winners: last 3 = D, E, F
+    b.at("11:20")
+    r = b.alert("G,H")
+    assert "scan is cold" not in r
+
+
+def test_regime_off_tracks_nothing(monkeypatch):
+    b = Bot(monkeypatch, max_open_trades=1)
+    b.at("11:00")
+    b.alert("A,B")
+    assert b.store.shadow_open("main") == []
+
+
+def test_regime_tracked_signals_close_on_timeout_and_square_off(monkeypatch):
+    b = Bot(monkeypatch, regime_lookback=3, max_open_trades=1)
+    b.broker.data = _Px(1000.0)
+    b.at("11:00")
+    b.alert("A")
+    b.at("11:30")
+    b.tick()                                               # no alert for 30 min: past the timeout
+    assert b.store.shadow_open("main") == [] and len(b.store.shadow_closed("main")) == 1
+
+
+def test_simulator_carries_the_regime_to_the_next_day(monkeypatch):
+    import simulate_day as sd
+    from datetime import date
+    cfg = make_cfg(regime_lookback=3, max_open_trades=1, exit_after_missed=1, stop_loss_pct=0)
+    seed = {}
+    class P(_Px):
+        pass
+    clock = [datetime(2026, 11, 26, 9, 15, tzinfo=IST)]
+    def alerts(day, stocks):
+        out = []
+        for hm, s in stocks:
+            h, m = map(int, hm.split(":"))
+            out.append((datetime(2026, 11, day, h, m, tzinfo=IST), "main",
+                        {"stocks": s, "trigger_prices": ",".join("1000" for _ in s.split(",")), "scan_name": "x"}))
+        return out
+    p = P(1010.0)                                          # every short signal loses on day 1
+    sd.run_variant(cfg, alerts(26, [("11:00", "A,B,C"), ("11:05", "Z")]), p, clock, date(2026, 11, 26), seed=seed)
+    assert len(seed["main"]) >= 3 and all(n < 0 for n in seed["main"][-3:])
+    clock[0] = datetime(2026, 11, 27, 9, 15, tzinfo=IST)
+    rows, decisions = sd.run_variant(cfg, alerts(27, [("11:00", "D")]), P(1000.0), clock, date(2026, 11, 27), seed=seed)
+    assert not rows and "scan is cold" in decisions[0]["result"]   # day 2 starts cold from day 1's signals
+
+
+def test_regime_from_env(monkeypatch):
+    from config import Config
+    monkeypatch.setenv("WEBHOOK_SECRET", "x" * 20)
+    monkeypatch.setenv("REGIME_LOOKBACK", "3")
+    assert Config.from_env().regime_lookback == 3

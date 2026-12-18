@@ -167,6 +167,21 @@ def _trade_row(t, live=None, source="", engine=None, cfg=None):
 
 
 # ---------- live sampling (called by the bot's 5-second timer) ----------
+def _regime_state(engine):
+    """The scan's regime per book: dict(book=dict(net, count, cold)), or None when REGIME_LOOKBACK is off."""
+    if not getattr(engine.cfg, "regime_lookback", 0) or not hasattr(engine, "regime"):
+        return None
+    out = {}
+    for name, B in engine.books.items():
+        try:
+            r = engine.regime(B)
+        except Exception:
+            r = None
+        if r:
+            out[name] = dict(net=round(r[0], 2), count=r[1], cold=bool(engine.regime_cold(B)))
+    return out
+
+
 def sample(engine, force=False):
     """Record each open trade's price and today's total P&L, every SAMPLE_SECONDS, for the live charts."""
     with _lock:
@@ -533,6 +548,8 @@ def build(engine, store, cfg):
             skip_lower_circuit_days=int(getattr(cfg, "skip_lower_circuit_days", 0) or 0),
             short_nifty_below=getattr(cfg, "short_nifty_below", None),
             max_alert_stocks=int(getattr(cfg, "max_alert_stocks", 0) or 0),
+            regime_lookback=int(getattr(cfg, "regime_lookback", 0) or 0),
+            regime=_regime_state(engine),
             profit_lock=getattr(cfg, "profit_lock", 0) or 0,
             target_pct=getattr(cfg, "target_pct", 0) or 0,
             first_one_each_side=bool(getattr(cfg, "first_one_each_side", False) and len(engine.books) > 1),

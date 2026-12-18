@@ -252,6 +252,12 @@ def entry_exit_variants(cfg, books):
             v(f"missed={n}", f"Exit after {n} missed alert{'s' if n > 1 else ''}",
               f"close a trade once its stock is missing from {n} alert{'s' if n > 1 else ''} in a row instead of {now_missed}",
               {"EXIT_AFTER_MISSED_ALERTS": str(n)}, exit_after_missed=n)
+    now_rg = int(getattr(cfg, "regime_lookback", 0) or 0)
+    for n in (3, 5, 0):
+        if n != now_rg:
+            v(f"regime={n}", f"Trade only while the scan's last {n} signals made money" if n else "Trade whatever the scan's recent signals did",
+              f"no new trades while the scan's last {n} finished signals (each tracked as if traded on its own) lost money together"
+              if n else "ignore how the scan's recent signals did", {"REGIME_LOOKBACK": str(n)}, regime_lookback=n)
     now_nb = getattr(cfg, "short_nifty_below", None)
     for p in (-0.3, -0.5, -1.0, None):
         if p != now_nb:

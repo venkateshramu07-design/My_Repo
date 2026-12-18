@@ -40,6 +40,21 @@ CREATE TABLE IF NOT EXISTS recorded_alerts (   -- record-only alerts: never trad
     tag TEXT,
     payload TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS shadow (            -- every signal, tracked as if traded on its own (no orders)
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    day TEXT NOT NULL,
+    book TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    side TEXT NOT NULL,
+    qty INTEGER NOT NULL,
+    entry_time TEXT NOT NULL,
+    entry_price REAL NOT NULL,
+    last_seen TEXT NOT NULL,
+    missed INTEGER DEFAULT 0,
+    exit_time TEXT,
+    exit_price REAL,
+    net REAL
+);
 CREATE TABLE IF NOT EXISTS events (            -- problems for the dashboard's Alerts tab
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     at TEXT NOT NULL,
@@ -180,6 +195,31 @@ class Store:
             return [tuple(r) for r in self.db.execute(
                 "SELECT received_at, payload FROM alerts WHERE id < ? AND COALESCE(book,'main') = ? "
                 "ORDER BY id DESC LIMIT ?", (alert_id, book, limit))]
+
+    # ---------- shadow signals (scan regime) ----------
+    def shadow_open(self, book):
+        with self.lock:
+            return [dict(r) for r in self.db.execute(
+                "SELECT * FROM shadow WHERE book = ? AND exit_time IS NULL ORDER BY id", (book,))]
+
+    def shadow_add(self, **f):
+        with self.lock:
+            cur = self.db.execute(f"INSERT INTO shadow ({', '.join(f)}) VALUES ({', '.join('?' * len(f))})",
+                                  tuple(f.values()))
+            self.db.commit()
+            return cur.lastrowid
+
+    def shadow_update(self, sid, **f):
+        with self.lock:
+            self.db.execute(f"UPDATE shadow SET {', '.join(f'{k} = ?' for k in f)} WHERE id = ?", (*f.values(), sid))
+            self.db.commit()
+
+    def shadow_closed(self, book, limit=20):
+        """The most recently closed shadow signals of a book (any day), newest first."""
+        with self.lock:
+            return [dict(r) for r in self.db.execute(
+                "SELECT * FROM shadow WHERE book = ? AND exit_time IS NOT NULL ORDER BY exit_time DESC, id DESC LIMIT ?",
+                (book, limit))]
 
     def add_trade(self, **f):
         with self.lock:

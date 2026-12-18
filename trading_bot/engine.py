@@ -219,6 +219,12 @@ class Engine:
                 else:
                     results.append(f"exit of {trade['symbol']} failed")
 
+            # 1b) Track every signal as if traded on its own (no orders): the scan's regime
+            try:
+                self.track_signals(B, signals, now)
+            except Exception:
+                self.log.exception("Signal tracking failed")
+
             # 2) New entries, up to MAX_OPEN_TRADES at the same time and MAX_TRADES_PER_DAY a day.
             def done(msg=None):
                 if msg:
@@ -235,6 +241,9 @@ class Engine:
                 return done(f"no entry: {reason}")
             if not signals:
                 return done("no stocks in alert")
+            cold = self.regime_cold(B)
+            if cold:
+                return done(f"no entry: {cold}")
             crowd = int(getattr(self.cfg, "max_alert_stocks", 0) or 0)
             if crowd and len(signals) > crowd:
                 return done(f"no entry: alert lists {len(signals)} stocks, more than {crowd} (market-wide move)")
@@ -308,6 +317,82 @@ class Engine:
             if skipped:
                 results.append(("no entry: " if not entered else "") + "skipped " + ", ".join(skipped))
             return done()
+
+    # ---------- scan regime: every signal tracked as if traded on its own ----------
+    def _shadow_close(self, s, now, price, why=""):
+        from dashboard import charges
+        price = price or s["entry_price"]
+        sign = -1 if s["side"] == "SELL" else 1
+        net = sign * (price - s["entry_price"]) * s["qty"] - charges(s["side"], s["entry_price"], price, s["qty"])
+        self.store.shadow_update(s["id"], exit_time=now.isoformat(timespec="seconds"), exit_price=price, net=round(net, 2))
+
+    def _shadow_price(self, symbol):
+        try:
+            return self.broker.ltp(symbol)
+        except Exception as e:
+            self.log.warning("Price for signal tracking of %s unavailable: %s", symbol, e)
+            return None
+
+    def track_signals(self, B, signals, now):
+        """REGIME_LOOKBACK: follow every stock of the scan from its alert until it leaves the alert (the same
+        EXIT_AFTER_MISSED_ALERTS rule), the no-alert timeout or the square-off, as if it were traded on its own with
+        MARGIN_PER_TRADE. No orders, no stop-loss. Only recorded when the regime is switched on."""
+        if not getattr(self.cfg, "regime_lookback", 0):
+            return
+        if now.time() >= self.cfg.square_off_time:
+            return
+        need = max(1, getattr(self.cfg, "exit_after_missed", 1))
+        price = dict(signals)
+        seen = set()
+        for s in self.store.shadow_open(B.name):
+            seen.add(s["symbol"])
+            if s["symbol"] in price:
+                self.store.shadow_update(s["id"], last_seen=now.isoformat(timespec="seconds"), missed=0)
+            elif (s["missed"] or 0) + 1 >= need:
+                self._shadow_close(s, now, self._shadow_price(s["symbol"]))
+            else:
+                self.store.shadow_update(s["id"], missed=(s["missed"] or 0) + 1)
+        for symbol, p in price.items():
+            if symbol in seen or not p:
+                continue
+            qty = self.quantity(p)
+            if qty > 0:
+                self.store.shadow_add(day=now.date().isoformat(), book=B.name, symbol=symbol, side=B.side, qty=qty,
+                                      entry_time=now.isoformat(timespec="seconds"), entry_price=p,
+                                      last_seen=now.isoformat(timespec="seconds"))
+
+    def tick_signals(self):
+        """Close tracked signals after the no-alert timeout and at the square-off."""
+        if not getattr(self.cfg, "regime_lookback", 0):
+            return
+        now = self.now()
+        timeout = getattr(self.cfg, "timeout_minutes", 0) or 0
+        for B in self.books.values():
+            for s in self.store.shadow_open(B.name):
+                old_day = s["day"] != now.date().isoformat()
+                stale = timeout and now - datetime.fromisoformat(s["last_seen"]) >= timedelta(minutes=timeout)
+                if old_day or now.time() >= self.cfg.square_off_time or stale:
+                    self._shadow_close(s, now, None if old_day else self._shadow_price(s["symbol"]))
+
+    def regime(self, B):
+        """(net of the scan's last REGIME_LOOKBACK finished signals, how many) for this book, or None when off."""
+        n = int(getattr(self.cfg, "regime_lookback", 0) or 0)
+        if not n:
+            return None
+        nets = [s["net"] for s in self.store.shadow_closed(B.name, n)]
+        nets += list(reversed(getattr(self, "regime_seed", {}).get(B.name, [])))[: n - len(nets)]   # Simulator: earlier days
+        return sum(nets), len(nets)
+
+    def regime_cold(self, B):
+        """Why new entries wait (the scan is cold), or None."""
+        r = self.regime(B)
+        if not r:
+            return None
+        total, count = r
+        n = self.cfg.regime_lookback
+        if count >= n and total <= 0:
+            return f"scan is cold: its last {n} signals made ₹{total:,.0f} together (waits until they make money)"
+        return None
 
     def signal_candle(self, symbol, now):
         """% move (close vs open) of the 15-minute candle that just closed, i.e. the one that triggered this alert.
@@ -1326,6 +1411,10 @@ class Engine:
         """Run every few seconds for every open trade: stop-loss, timeout, end-of-day exit, daily loss limit."""
         with self.lock:
             self._watch_groww()
+            try:
+                self.tick_signals()
+            except Exception:
+                self.log.exception("Signal tracking check failed")
             for active in self.store.active_trades():
                 try:   # one trade's error must never stop the checks of the others
                     self._tick_one(active)

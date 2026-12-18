@@ -208,6 +208,14 @@ If your scan has 1-minute conditions, Chartink exports its backtest on 1-minute 
 only the candles that end at your live alert times (every `ALERT_INTERVAL_MINUTES`, e.g. 10:00, 10:05 ...), so the
 replay sees the same alerts as the bot.
 
+## Scan regime (REGIME_LOOKBACK)
+With `REGIME_LOOKBACK=3` the bot follows **every** stock the scan sends, as if each were traded on its own with
+MARGIN_PER_TRADE (no orders, no stop-loss): from its alert until it leaves the alert (EXIT_AFTER_MISSED_ALERTS),
+the no-alert timeout or the square-off, priced with Groww. New trades are taken only while the scan's last 3
+finished signals made money together (after charges); when they lost, the scan is "cold" and new entries wait,
+open trades still exit normally. The count carries over from day to day, and the Simulator replays it the same way
+(each tested rule set keeps its own history across the days of a run). 0 = off. The Rules tab shows HOT / COLD.
+
 ## Nifty filter for shorts (SHORT_NIFTY_BELOW) and crowded alerts (MAX_ALERT_STOCKS)
 `SHORT_NIFTY_BELOW=-0.5` takes no new shorts while Nifty 50 is down more than 0.5% today (open shorts still exit
 normally). If Nifty's change can't be read, shorts are not paused. Empty = off.
