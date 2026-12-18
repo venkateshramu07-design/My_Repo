@@ -1659,6 +1659,17 @@ def test_simulator_gives_each_day_the_same_result_in_a_long_or_short_run(monkeyp
     pick = lambda R: [(o["symbol"], o["entry_at"], o["exit_at"], o["net"], o["taken"]) for o in R["opportunities"]
                       if o["day"] == last.isoformat()]
     assert long_run["days"] == 6 and pick(long_run) and pick(long_run) == pick(short_run)
+    # signal model: every signal is described and learned walk-forward (a day only learns from the days before it)
+    assert all(o.get("features") for o in long_run["opportunities"])
+    days = long_run["model"]["days"]
+    assert days[0]["signals_learned"] == 0 and all(a["signals_learned"] < b["signals_learned"] for a, b in zip(days, days[1:]))
+    import scorer
+    monkeypatch.setattr(scorer, "MIN_SIGNALS", 5)
+    simulate_day._candles.clear()
+    run = simulate_day.simulate_range(make_cfg(entry_start=t("10:00"), entry_end=t("12:00"), max_open_trades=1,
+                                               pick_order="model", max_prior_move_pct=0), by_day, Client())
+    assert run["model"]["active_from"] == sorted(by_day)[1].isoformat() and run["model"]["trained"]
+    assert any("signal model's expected" in d["result"] for d in run["decisions"])
     simulate_day._candles.clear()
 
 
@@ -3165,3 +3176,74 @@ def test_regime_tracks_signals_without_trigger_prices(monkeypatch):
     b.at("11:05")
     r = b.client.post(f"/webhook/{SECRET}", json={"stocks": "D", "trigger_prices": "", "scan_name": "Short scan"}).get_json()["result"]
     assert "scan is cold" in r
+
+
+def test_scorer_learns_a_simple_pattern():
+    import scorer, random
+    random.seed(1)
+    samples = []
+    for _ in range(400):
+        f = {k: random.gauss(0, 1) for k in scorer.FEATURES}
+        samples.append((f, 500 * f["vwap_dist"] + random.gauss(0, 200)))     # money only follows vwap_dist
+    m = scorer.fit(samples)
+    assert m and m["weights"]["vwap_dist"] > 300 and abs(m["weights"]["crowd"]) < 60
+    good, bad = dict.fromkeys(scorer.FEATURES, 0.0), dict.fromkeys(scorer.FEATURES, 0.0)
+    good["vwap_dist"], bad["vwap_dist"] = 2.0, -2.0
+    assert scorer.score(m, good) > 0 > scorer.score(m, bad)
+    assert scorer.fit(samples[:50]) is None                                  # too few signals: no model
+
+
+def test_model_pick_orders_and_skips_by_the_model(monkeypatch, tmp_path):
+    import scorer
+    b = Bot(monkeypatch, pick_order="model", model_min_score=0, max_open_trades=3)
+    feats = {"GOOD": 2.0, "BAD": -2.0, "OK": 0.5}
+    b.app.engine.signal_features = lambda s, p, sig, now, B, prev=None: dict.fromkeys(scorer.FEATURES, 0.0) | {"vwap_dist": feats[s]}
+    m = dict(features=list(scorer.FEATURES), mu=[0.0] * (len(scorer.FEATURES) + 1), sd=[1.0] * (len(scorer.FEATURES) + 1),
+             w=[0.0] + [500.0 if k == "vwap_dist" else 0.0 for k in scorer.FEATURES], n=200)
+    b.app.engine.model = m
+    b.at("11:00")
+    r = b.alert("BAD,OK,GOOD")
+    assert r.index("entered SELL GOOD") < r.index("entered SELL OK")
+    assert "BAD (model expects" in r and "entered SELL BAD" not in r
+    t = {x["symbol"]: x for x in b.store.active_trades()}
+    assert t["GOOD"]["model_score"] == 1000 and '"vwap_dist": 2.0' in t["GOOD"]["features"]
+
+
+def test_model_pick_without_a_model_falls_back(monkeypatch):
+    b = Bot(monkeypatch, pick_order="model", max_open_trades=1)
+    b.at("11:00")
+    r = b.alert("AAA,BBB")
+    assert "no signal model yet" in r and "entered SELL" in r
+
+
+def test_live_bot_reads_the_saved_model(monkeypatch, tmp_path):
+    import scorer
+    b = Bot(monkeypatch, pick_order="model", max_open_trades=1)
+    e = b.app.engine
+    e.cfg.db_path = str(tmp_path / "trades.db")
+    assert e.current_model() is None
+    m = dict(features=list(scorer.FEATURES), mu=[0.0] * 20, sd=[1.0] * 20, w=[1.0] * 20, n=300)
+    scorer.save(m, str(tmp_path / "model.json"), trained_on="x")
+    assert e.current_model()["n"] == 300
+    import dashboard
+    st = dashboard._model_state(e)
+    assert st["ready"] and st["n"] == 300 and st["trained_on"] == "x" and len(st["top"]) == 5
+
+
+def test_signal_features_from_groww_candles(monkeypatch):
+    from datetime import datetime as _dt
+    class D:
+        def ltp(self, s): return 98.0
+        def day_change_pct(self, s): return -2.0
+        def index_day_change(self): return -0.5
+        def daily_stats(self, s, day, days=14): return dict(prev_close=100.0, range=2.0)
+        def candles(self, s, now, minutes=15):
+            t = _dt(2026, 11, 27, 9, 15, tzinfo=IST)
+            return [(t, 100.0, 100.5, 99.0, 99.5, 1000.0), (t, 99.5, 99.6, 98.0, 98.2, 3000.0)]
+    b = Bot(monkeypatch, max_open_trades=1)
+    b.broker.data = D()
+    e = b.app.engine
+    f = e.signal_features("AAA", 98.0, [("AAA", 98.0), ("BBB", 50.0)], _dt(2026, 11, 27, 9, 50, tzinfo=IST), e.books["main"])
+    assert f["moved"] == 2.0 and f["nifty"] == 0.5 and f["rel_nifty"] == 1.5 and f["stretch"] == 1.0
+    assert f["t_morning"] == 1.0 and f["list_pos"] == 0.0 and f["range_pos"] > 0.9 and f["vwap_dist"] > 0
+    assert f["last_body"] > 0 and f["vol_ratio"] > 0

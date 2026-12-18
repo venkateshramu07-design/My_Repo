@@ -140,7 +140,12 @@ def _trade_row(t, live=None, source="", engine=None, cfg=None):
     )
     if t.get("stretch") is not None:
         row["stretch"] = t["stretch"]
-    for k in ("nifty_range", "nifty_day", "nifty_open", "run5", "signal_candle"):
+    if t.get("features"):
+        try:
+            row["features"] = json.loads(t["features"])
+        except (TypeError, ValueError):
+            pass
+    for k in ("nifty_range", "nifty_day", "nifty_open", "run5", "signal_candle", "model_score"):
         if t.get(k) is not None:
             row[k] = t[k]
     note = t.get("note") or ""
@@ -180,6 +185,22 @@ def _regime_state(engine):
         if r:
             out[name] = dict(net=round(r[0], 2), count=r[1], cold=bool(engine.regime_cold(B)))
     return out
+
+
+def _model_state(engine):
+    """The saved signal model for the Rules tab: signals learned, when trained, strongest factors."""
+    if getattr(engine.cfg, "pick_order", "") != "model" or not hasattr(engine, "current_model"):
+        return None
+    try:
+        m = engine.current_model()
+    except Exception:
+        m = None
+    if not m:
+        return dict(ready=False)
+    w = m.get("weights") or {k: round(v, 1) for k, v in zip(["bias"] + list(m.get("features") or []), m.get("w") or [])}
+    w = {k: v for k, v in w.items() if k != "bias"}
+    top = sorted(w.items(), key=lambda kv: -abs(kv[1]))[:5]
+    return dict(ready=True, n=m.get("n"), trained_on=m.get("trained_on"), saved=m.get("saved"), top=top)
 
 
 def sample(engine, force=False):
@@ -550,6 +571,8 @@ def build(engine, store, cfg):
             max_alert_stocks=int(getattr(cfg, "max_alert_stocks", 0) or 0),
             regime_lookback=int(getattr(cfg, "regime_lookback", 0) or 0),
             regime=_regime_state(engine),
+            model=_model_state(engine),
+            model_min_score=getattr(cfg, "model_min_score", None),
             profit_lock=getattr(cfg, "profit_lock", 0) or 0,
             target_pct=getattr(cfg, "target_pct", 0) or 0,
             first_one_each_side=bool(getattr(cfg, "first_one_each_side", False) and len(engine.books) > 1),

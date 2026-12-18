@@ -99,7 +99,7 @@ Then run `sudo systemctl enable --now tradebot`. Logs: `journalctl -u tradebot -
 | `EXCHANGE` | NSE | NSE or BSE (Chartink scans NSE data) |
 | `ENTRY_START` / `ENTRY_END` | 09:40 / 11:30 | New trades only for alerts received in this window (first tradable alert 9:45, last 11:15) |
 | `FRESH_SIGNAL_ONLY` | true | Only enter a stock that wasn't in the previous alert |
-| `PICK_ORDER` | list | Several stocks ready at once: `list` = Chartink's order, `fallen_most` / `fallen_least` = moved most / least our way today, `volume` = biggest volume surge first, `day_volume` = most shares traded today so far (like Chartink's Volume column). The Simulator tests the others on 5+ days |
+| `PICK_ORDER` | list | Several stocks ready at once: `list` = Chartink's order, `fallen_most` / `fallen_least` = moved most / least our way today, `volume` = biggest volume surge first, `day_volume` = most shares traded today so far (like Chartink's Volume column), `model` = the signal model (see below). The Simulator tests the others on 5+ days |
 | `STOP_AFTER_PROFIT` | 0 | No new trades once today's booked P&L (after charges) reaches this, in ₹; open trades keep their normal exits (0 = off) |
 | `MAX_PRIOR_MOVE_PCT` | 0 | Skip a stock already down more than this % since yesterday's close (0 = off) |
 | `MAX_OPEN_TRADES` | 2 | Trades open at the same time |
@@ -207,6 +207,19 @@ longs then don't count toward TOTAL_MAX_OPEN, which keeps limiting the shorts (e
 If your scan has 1-minute conditions, Chartink exports its backtest on 1-minute candles. The Simulator then replays
 only the candles that end at your live alert times (every `ALERT_INTERVAL_MINUTES`, e.g. 10:00, 10:05 ...), so the
 replay sees the same alerts as the bot.
+
+## Signal model (PICK_ORDER=model, MODEL_MIN_SCORE)
+For every signal the bot measures 19 things from the alert and Groww: time of day, how many stocks are in the
+alert and the stock's place in the list, whether it is a fresh signal and how often it fired today, how far it has
+moved our way today and versus Nifty, Nifty's own move, the opening gap, where the price sits in today's range,
+distance from VWAP, the last 15-minute candle's body, the last 3 candles' momentum, volume versus normal, and the
+stock's usual daily range. A ridge regression learns from past signals how these relate to the money each signal
+made after charges (capped at ±₹3,000 so one outlier can't dominate) and ranks new signals by expected net.
+
+The Simulator trains it **walk-forward**: each day is picked with a model trained only on the days before it
+(nothing from the future), starting once 150 signals are learned. A run of 10+ days saves the final model to
+`data/model.json`; the live bot reloads that file automatically. `MODEL_MIN_SCORE=100` also skips signals the model
+expects to make less than ₹100 (empty = rank only). Without a model file the bot ranks by `fallen_least`.
 
 ## Scan regime (REGIME_LOOKBACK)
 With `REGIME_LOOKBACK=3` the bot follows **every** stock the scan sends, as if each were traded on its own with

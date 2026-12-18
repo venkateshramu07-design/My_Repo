@@ -252,6 +252,15 @@ def entry_exit_variants(cfg, books):
             v(f"missed={n}", f"Exit after {n} missed alert{'s' if n > 1 else ''}",
               f"close a trade once its stock is missing from {n} alert{'s' if n > 1 else ''} in a row instead of {now_missed}",
               {"EXIT_AFTER_MISSED_ALERTS": str(n)}, exit_after_missed=n)
+    now_ms_ = getattr(cfg, "model_min_score", None)
+    for floor in (0, 100, None):
+        if floor != now_ms_:
+            v(f"model_min={floor}", f"Signal model: pick by it and skip signals it expects below ₹{floor}" if floor is not None
+              else "Signal model: pick by it, skip nothing",
+              f"pick by the signal model (trained only on earlier days) and skip signals it expects to make less than ₹{floor}"
+              if floor is not None else "pick by the signal model without skipping any signal",
+              {"PICK_ORDER": "model", "MODEL_MIN_SCORE": "" if floor is None else str(floor)},
+              pick_order="model", model_min_score=floor)
     now_rg = int(getattr(cfg, "regime_lookback", 0) or 0)
     for n in (3, 5, 0):
         if n != now_rg:
@@ -286,9 +295,9 @@ def entry_exit_variants(cfg, books):
       {"FRESH_SIGNAL_ONLY": "false" if cfg.fresh_signal_only else "true"}, fresh_signal_only=not cfg.fresh_signal_only)
     titles = {"list": "Pick in Chartink's order", "fallen_most": "Pick the stock that moved most our way today",
               "fallen_least": "Pick the stock that moved least our way today", "volume": "Pick the biggest volume surge",
-              "day_volume": "Pick the highest volume today"}
+              "day_volume": "Pick the highest volume today", "model": "Pick by the signal model (learned from earlier days)"}
     now_pick = getattr(cfg, "pick_order", "list") or "list"
-    for o in ("list", "fallen_most", "fallen_least", "volume", "day_volume"):
+    for o in ("list", "fallen_most", "fallen_least", "volume", "day_volume", "model"):
         if o != now_pick:
             v(f"pick={o}", titles[o], f"when several stocks are ready at once: {titles[o][5:]} first "
               f"instead of {titles[now_pick][5:]}", {"PICK_ORDER": o}, pick_order=o)

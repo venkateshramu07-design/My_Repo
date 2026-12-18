@@ -20,6 +20,7 @@ from collections import defaultdict
 from datetime import datetime, time, timedelta
 
 import dashboard
+import scorer
 from broker import IST, GrowwBroker, PaperBroker, daily_range_from, groww_mis_margin_per_share, now_ist
 from config import Config
 from engine import Engine
@@ -377,13 +378,14 @@ class Stopped(Exception):
 _stop = threading.Event()
 
 
-def run_variant(cfg, alerts, prices, clock, day, rejects=None, seed=None):
+def run_variant(cfg, alerts, prices, clock, day, rejects=None, seed=None, model=None):
     """seed: {book: [nets of the scan's tracked signals on earlier days, oldest first]} for REGIME_LOOKBACK; this
     day's finished signals are appended to it."""
     store = Store(":memory:")
     eng = Engine(cfg, SimBroker(cfg, data=prices, rejects=rejects, clock=clock), store, clock=lambda: clock[0], quiet=True)
     if seed is not None:
         eng.regime_seed = seed
+    eng.model = model
     t = datetime.combine(day, time(9, 15), tzinfo=IST)
     end = datetime.combine(day, time(15, 20), tzinfo=IST)
     i, decisions = 0, []
@@ -537,10 +539,12 @@ def real_rejects(store, day):
     return out
 
 
-def simulate(base, alerts, client, day, start=None, stop=None, progress=None, tests=None, rejects=None, seeds=None):
+def simulate(base, alerts, client, day, start=None, stop=None, progress=None, tests=None, rejects=None, seeds=None,
+             model=None):
     """Your rules vs every signal of the day: which signals you took, which you missed and why, and what the
     missed ones would have made. Returns a dict for the dashboard."""
-    quiet = dict(dry_run=True, trading_enabled=True, telegram_bot_token="", telegram_chat_id="", db_path=":memory:")
+    quiet = dict(dry_run=True, trading_enabled=True, telegram_bot_token="", telegram_chat_id="", db_path=":memory:",
+                 record_features=True)   # every signal described with the model's numbers, to learn from
     current = dataclasses.replace(base, **quiet)   # your rules, incl. the 'already moved' limit
     # shadow: every signal all day, each traded on its own with the same entry and exit rules
     shadow = dataclasses.replace(base, **quiet, entry_start=time(9, 15), entry_end=time(15, 1), max_open_trades=999,
@@ -560,10 +564,10 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
     if progress:
         progress("Replaying with your rules…")
     seeds = {} if seeds is None else seeds
-    a = summarize(run_variant(current, alerts, prices, clock, day, rejects, seeds.setdefault("current", {})), base)
+    a = summarize(run_variant(current, alerts, prices, clock, day, rejects, seeds.setdefault("current", {}), model), base)
     if progress:
         progress("Replaying every signal of the day…")
-    all_rows, _ = run_variant(shadow, alerts, prices, clock, day, rejects)
+    all_rows, _ = run_variant(shadow, alerts, prices, clock, day, rejects, model=model)
     # other entry / exit rules, each a full replay of the day with the prices already loaded
     def day_total(rows):
         done = [r for r in rows if r["net"] is not None]
@@ -575,7 +579,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
             if progress:
                 progress(f"Testing other entry/exit rules ({n} of {len(tests)})…")
             tested[t["key"]] = day_total(run_variant(dataclasses.replace(current, **t["over"]), alerts, prices, clock, day,
-                                                     rejects, seeds.setdefault(t["key"], {}))[0])
+                                                     rejects, seeds.setdefault(t["key"], {}), model)[0])
     # a trade your rules took counts as it ended in YOUR run: e.g. the daily loss limit can close it early,
     # which the every-signal run (no loss limit) doesn't do
     taken = {(r["book"], r["symbol"], r["entry_at"]): r for r in a["trades_list"]}
@@ -643,12 +647,17 @@ def simulate_range(base, alerts_by_day, client, progress=None, tests=None, rejec
     days = sorted(alerts_by_day)
     per = []
     seeds = {}   # each rule set's tracked signals carry over to the next day (REGIME_LOOKBACK)
+    learned, model, model_days = [], None, []   # signal model, trained walk-forward: each day only sees earlier days
     for n, d in enumerate(days, 1):
         if _stop.is_set():
             raise Stopped()
         say = (lambda msg, n=n, d=d: progress(f"Day {n} of {len(days)} ({d:%d %b}): {msg}")) if progress else None
+        model = scorer.fit(learned)
+        model_days.append(dict(day=d.isoformat(), signals_learned=len(learned), model=bool(model)))
         per.append(simulate(base, alerts_by_day[d], client, d, progress=say, tests=tests,
-                            rejects=(rejects_by_day or {}).get(d), seeds=seeds))
+                            rejects=(rejects_by_day or {}).get(d), seeds=seeds, model=model))
+        learned += [(o["features"], o["net"]) for o in per[-1]["opportunities"]
+                    if o.get("features") and o.get("net") is not None]
         if len(days) > 1:
             drop_day(d.isoformat())     # keep memory flat on long runs
     zero = dict(count=0, wins=0, losses=0, net=0.0, win_rate=None)
@@ -683,7 +692,16 @@ def simulate_range(base, alerts_by_day, client, progress=None, tests=None, rejec
         rejected=[dict(x, day=r["day"]) for r in per for x in r.get("rejected", [])],
         tests={k: {r["day"]: r["tests"][k] for r in per if k in r.get("tests", {})}
                for k in {k for r in per for k in r.get("tests", {})}},
+        model=_model_report(learned, model_days),
     )
+
+
+def _model_report(learned, model_days):
+    """The signal model trained on every signal of the run (saved for the live bot), and on which days the
+    walk-forward model was already active."""
+    final = scorer.fit(learned)
+    return dict(signals=len(learned), trained=bool(final), final=final, days=model_days,
+                active_from=next((d["day"] for d in model_days if d["model"]), None))
 
 
 # ---------- dashboard jobs (one simulation at a time, in the background) ----------
@@ -863,6 +881,14 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
             except Exception as e:   # suggestions are extra: never lose the run over them
                 res["advice"] = dict(ready=False, why=f"Suggestions failed: {type(e).__name__}: {str(e)[:200]}")
             res["code_version"] = code_version()
+            try:   # the model trained on every signal of this run: the live bot uses it with PICK_ORDER=model
+                m = (res.get("model") or {}).get("final")
+                path = engine.model_path() if hasattr(engine, "model_path") else None
+                if m and path and len(by_day) >= 10:
+                    scorer.save(m, path, trained_on=f"{res['day_from']} to {res['day_to']}", saved=now_ist().isoformat(timespec="seconds"))
+                    res["model"]["saved"] = True
+            except Exception as e:
+                res.setdefault("model", {})["save_error"] = str(e)[:200]
             if long_test:
                 res["long_test"] = True
                 res["source"] += " · long side tested in the simulator only (it stays off for live trading)"

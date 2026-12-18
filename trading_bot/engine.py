@@ -24,6 +24,7 @@ from dataclasses import dataclass
 import json
 import logging
 import math
+import os
 import threading
 import time
 import uuid
@@ -32,6 +33,7 @@ from datetime import datetime, timedelta
 import requests
 
 from broker import DEAD, FILLED, now_ist
+import scorer
 
 log = logging.getLogger("engine")
 
@@ -63,6 +65,9 @@ class Engine:
         self.cfg = cfg
         self.broker = broker
         self.store = store
+        self.model = None          # signal model (scorer.py): the Simulator sets it, the live bot reads data/model.json
+        self._model_seen = None
+        self._feat = {}
         self.lock = threading.RLock()  # alerts and the timer never act at the same moment
         self._warned_exit_fail = set()
         self._warned_stop_fail = set()
@@ -288,7 +293,22 @@ class Engine:
                     if not candidates:
                         return done("no entry: every signal is a stock that lost earlier today")
             order = getattr(self.cfg, "pick_order", "list") or "list"
-            if order != "list" and len(candidates) > 1:
+            self._feat, self._scores = {}, {}
+            if order == "model" or getattr(self.cfg, "record_features", False):
+                prev = self.earlier_alerts(alert_id, book, scan, now, 1)
+                for s, p in candidates:
+                    try:
+                        self._feat[s] = self.signal_features(s, p, signals, now, B, prev)
+                    except Exception as e:
+                        self.log.warning("Signal numbers unavailable for %s: %s", s, e)
+            if order == "model":
+                candidates, note, low = self.model_pick(candidates)
+                results.append(note)
+                if low:
+                    results.append("skipped " + ", ".join(low))
+                    if not candidates:
+                        return done("no entry: the model expects every signal to lose")
+            elif order != "list" and len(candidates) > 1:
                 candidates, note = self.rank(candidates, order, B.side, now)
                 results.append(note)
             calm = self.nifty_range() if B.side == "SELL" else None   # recorded with the trade, for analysis
@@ -412,7 +432,114 @@ class Engine:
             return None
 
     PICK_WORDS = {"fallen_most": "moved most our way today", "fallen_least": "moved least our way today",
-                  "volume": "biggest volume surge", "day_volume": "highest volume today"}
+                  "volume": "biggest volume surge", "day_volume": "highest volume today",
+                  "model": "the signal model's expected ₹"}
+
+    # ---------- signal model ----------
+    def signal_features(self, symbol, price, signals, now, B, hist=None):
+        """The numbers that describe this signal right now (see scorer.FEATURES). Each comes from the alert or
+        Groww; one that can't be read is 0 (the average after scaling has no effect then)."""
+        sign = -1 if B.side == "SELL" else 1          # "our way": down for a short, up for a long
+        names = [s for s, _ in signals]
+        m = (now.hour * 60 + now.minute) - 555
+        f = dict(t_open30=float(m < 30), t_morning=float(30 <= m < 75), t_midday=float(165 <= m < 255),
+                 t_after1330=float(m >= 255), crowd=math.log1p(len(names)),
+                 list_pos=(names.index(symbol) / max(1, len(names) - 1)) if symbol in names else 0.5)
+        prev = (hist or [set()])[0] if hist else set()
+        f["fresh"] = float(symbol not in prev)
+        f["seen_today"] = math.log1p(self._seen_today(symbol, B, now))
+        b = self.broker
+        try:
+            ch = b.day_change_pct(symbol)
+        except Exception:
+            ch = None
+        moved = sign * ch if ch is not None else None
+        f["moved"] = moved or 0.0
+        try:
+            nifty = b.index_day_change() if hasattr(b, "index_day_change") else None
+        except Exception:
+            nifty = None
+        f["nifty"] = sign * nifty if nifty is not None else 0.0
+        f["rel_nifty"] = (moved - f["nifty"]) if moved is not None and nifty is not None else 0.0
+        try:
+            d = b.daily_stats(symbol, now.date()) if hasattr(b, "daily_stats") else None
+        except Exception:
+            d = None
+        rng = (d or {}).get("range")
+        prev_close = (d or {}).get("prev_close")
+        f["day_range"] = rng or 0.0
+        f["stretch"] = min(3.0, moved / rng) if moved is not None and rng else 0.0
+        try:
+            cs = b.candles(symbol, now, 15) if hasattr(b, "candles") else None
+        except Exception:
+            cs = None
+        if cs:
+            o0, hi, lo = cs[0][1], max(c[2] for c in cs), min(c[3] for c in cs)
+            last = cs[-1][4]
+            px = price or last
+            f["gap"] = sign * (o0 / prev_close - 1) * 100 if prev_close else 0.0
+            pos = (px - lo) / (hi - lo) if hi > lo else 0.5
+            f["range_pos"] = pos if B.side == "BUY" else 1 - pos      # 1 = at the day's extreme our way
+            vol = sum(c[5] for c in cs)
+            vwap = sum((c[2] + c[3] + c[4]) / 3 * c[5] for c in cs) / vol if vol else None
+            f["vwap_dist"] = sign * (px / vwap - 1) * 100 if vwap else 0.0
+            f["last_body"] = sign * (cs[-1][4] / cs[-1][1] - 1) * 100 if cs[-1][1] else 0.0
+            base = cs[-4][4] if len(cs) >= 4 else cs[0][1]
+            f["mom3"] = sign * (last / base - 1) * 100 if base else 0.0
+            avg = vol / len(cs)
+            f["vol_ratio"] = math.log((cs[-1][5] or 1) / avg) if avg else 0.0
+        return {k: round(float(v), 4) for k, v in f.items()}
+
+    def model_path(self):
+        db = getattr(self.cfg, "db_path", "") or ""
+        return os.path.join(os.path.dirname(db), "model.json") if db and db != ":memory:" else None
+
+    def current_model(self):
+        """The signal model: set by the Simulator, or (live) data/model.json, re-read when the file changes."""
+        path = self.model_path()
+        if path:
+            try:
+                stamp = os.path.getmtime(path)
+            except OSError:
+                stamp = None
+            if stamp != self._model_seen:
+                self._model_seen = stamp
+                self.model = scorer.load(path) if stamp else None
+        return self.model
+
+    def model_pick(self, candidates):
+        """PICK_ORDER=model: candidates by the model's expected ₹, best first; MODEL_MIN_SCORE skips the ones below
+        it. Without a model (too few signals learned yet): the stock that moved least our way first."""
+        model = self.current_model()
+        if not model:
+            ranked = sorted(candidates, key=lambda c: self._feat.get(c[0], {}).get("moved", 0.0))
+            return ranked, "no signal model yet (it needs a Simulator run): picked the stock that moved least our way", []
+        sc = {s: scorer.score(model, self._feat.get(s)) for s, _ in candidates}
+        ranked = sorted(candidates, key=lambda c: (sc[c[0]] is None, -(sc[c[0]] or 0)))
+        floor = getattr(self.cfg, "model_min_score", None)
+        low = []
+        if floor is not None:
+            low = [f"{s} (model expects ₹{sc[s]:,.0f}, below ₹{floor:g})" for s, _ in ranked
+                   if sc[s] is not None and sc[s] < floor]
+            ranked = [c for c in ranked if sc[c[0]] is None or sc[c[0]] >= floor]
+        self._scores = sc
+        note = "ranked by the signal model's expected ₹: " + ", ".join(
+            f"{s} {sc[s]:+,.0f}" if sc[s] is not None else f"{s} ?" for s in sorted(sc, key=lambda s: -(sc[s] or -1e9)))
+        return ranked, note, low
+
+    def _seen_today(self, symbol, B, now):
+        """How many of today's earlier alerts of this book listed the stock."""
+        day, stamp = now.date().isoformat(), now.isoformat(timespec="seconds")
+        n = 0
+        for received_at, payload, book in self.store.alerts_on(day):
+            if book != B.name or received_at >= stamp:
+                continue
+            try:
+                if symbol in [s.strip().upper() for s in str(json.loads(payload).get("stocks", "")).split(",")]:
+                    n += 1
+            except (TypeError, ValueError, AttributeError):
+                pass
+        return n
 
     def rank(self, candidates, order, side, now):
         """PICK_ORDER: the stocks ready in this alert, best first, and a note for the decisions log. A stock whose
@@ -871,6 +998,9 @@ class Engine:
             last_signal_at=now.isoformat(timespec="seconds"), status="OPEN", book=B.name, note=note, stretch=stretch,
             nifty_range=nifty_range, run5=None if run5 is None else round(run5, 2),
             signal_candle=None if signal_candle is None else round(signal_candle, 2),
+            features=json.dumps(self._feat[symbol]) if self._feat.get(symbol) else None,
+            model_score=(round(getattr(self, "_scores", {}).get(symbol), 2)
+                         if getattr(self, "_scores", {}).get(symbol) is not None else None),
         )
         trade = self.store.get_trade(trade_id)
         self.place_stop(trade)

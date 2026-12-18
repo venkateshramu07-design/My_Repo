@@ -39,7 +39,7 @@ def _time(name, default):
     return time(int(h), int(m))
 
 
-PICK_ORDERS = ("list", "fallen_most", "fallen_least", "volume", "day_volume")
+PICK_ORDERS = ("list", "fallen_most", "fallen_least", "volume", "day_volume", "model")
 
 
 @dataclass
@@ -97,6 +97,8 @@ class Config:
     short_nifty_below: object = None     # no new shorts while Nifty is down more than this % today, e.g. -0.5 (None = off)
     max_alert_stocks: int = 0            # no new entries from an alert listing more than this many stocks (0 = off)
     regime_lookback: int = 0             # trade only while the scan's last N finished signals made money together (0 = off)
+    model_min_score: object = None       # PICK_ORDER=model: skip signals the model expects to make less than this ₹ (None = off)
+    record_features: bool = False        # describe every entry with the signal model's numbers (the Simulator sets it)
     # long side only: its own entry window (None = ENTRY_START / ENTRY_END) and its own open-trade limit
     # (0 = shares TOTAL_MAX_OPEN with the shorts; >0 = up to this many longs open, not counted in TOTAL_MAX_OPEN)
     long_entry_start: object = None
@@ -174,6 +176,8 @@ class Config:
         cfg.short_nifty_below = float(raw) if raw not in ("", "off", "none") else None
         cfg.max_alert_stocks = int(os.getenv("MAX_ALERT_STOCKS", "0").strip() or 0)
         cfg.regime_lookback = int(os.getenv("REGIME_LOOKBACK", "0").strip() or 0)
+        raw = os.getenv("MODEL_MIN_SCORE", "").strip().lower()
+        cfg.model_min_score = float(raw) if raw not in ("", "off", "none") else None
         cfg.long_entry_start = _time("LONG_ENTRY_START", "09:15") if os.getenv("LONG_ENTRY_START", "").strip() else None
         cfg.long_entry_end = _time("LONG_ENTRY_END", "15:00") if os.getenv("LONG_ENTRY_END", "").strip() else None
         cfg.long_max_open = int(os.getenv("LONG_MAX_OPEN", "0").strip() or 0)
