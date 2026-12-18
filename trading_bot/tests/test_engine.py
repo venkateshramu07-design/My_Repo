@@ -3383,3 +3383,20 @@ def test_long_profit_lock_is_separate(monkeypatch):
     b.at("10:05"); b.tick()
     assert b.store.active_trades("long") and not b.store.active_trades("main")   # only the shorts locked
     assert e._lock_limit("paper") == 0 and e._lock_limit("live") == 500
+
+
+def test_paper_longs_never_block_real_shorts(monkeypatch):
+    b = both(monkeypatch, long_paper=True, fresh_signal_only=False, max_open_trades=3, total_max_open=3,
+             no_reentry_after_loss=True, stop_loss_pct=0, daily_loss_limit=0, paper_capital=100000)
+    e = b.app.engine
+    b.broker.ltp = lambda s: 1000.0
+    b.at("10:00")
+    assert "entered BUY DABUR" in b.along("DABUR")
+    assert "entered SELL DABUR" in b.alert("DABUR")          # held as a paper long: the short is still taken
+    b.broker.ltp = lambda s: 980.0                            # the long loses
+    b.at("10:05")
+    b.along("")                                               # long exits (missing from the alert)
+    assert not b.store.active_trades("long")
+    b.at("10:10")
+    assert e.paper_free_margin("live") == 100000 - 1000 * b.store.active_trades("main")[0]["qty"] / e.cfg.leverage
+    assert e.paper_free_margin("paper") == 100000            # paper longs have their own capital

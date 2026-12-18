@@ -307,7 +307,7 @@ class Engine:
                     return done(f"no entry: Nifty down {nifty:.2f}% today, shorts paused below {floor:g}%")
                 elif B.side == "BUY" and nifty > -floor:
                     return done(f"no entry: Nifty up {nifty:.2f}% today, longs paused above {-floor:+g}%")
-            held = {t["symbol"] for t in self.store.active_trades()}
+            held = {t["symbol"] for t in self._in_group(self.store.active_trades(), self.group(B.name))}   # paper longs and real trades apart
             candidates = [(s, p) for s, p in signals if s not in held]
             if self.cfg.fresh_signal_only or B.confirm > 1:
                 # the stock must be in the last `confirm` alerts in a row and NOT in the one before
@@ -328,7 +328,7 @@ class Engine:
                 if not candidates:
                     return done("no entry: every signal is a stock you closed yourself earlier today")
             if getattr(self.cfg, "no_reentry_after_loss", False):
-                lost = {t["symbol"] for t in self.store.trades_on(now.date().isoformat())
+                lost = {t["symbol"] for t in self._in_group(self.store.trades_on(now.date().isoformat()), self.group(B.name))
                         if t["status"] == "CLOSED" and not self._won(t)}
                 again = [s for s, _ in candidates if s in lost]
                 if again:
@@ -645,7 +645,7 @@ class Engine:
     def _fresh_now(self, signals, alert_id, book, scan, now, B):
         """Stocks in this alert that would qualify for entry by the signal rules (only used to explain a skip)."""
         try:
-            held = {t["symbol"] for t in self.store.active_trades()}
+            held = {t["symbol"] for t in self._in_group(self.store.active_trades(), self.group(B.name))}   # paper longs and real trades apart
             cands = [s for s, _ in signals if s not in held]
             if self.cfg.fresh_signal_only or B.confirm > 1:
                 hist = self.earlier_alerts(alert_id, book, scan, now, B.confirm)
@@ -914,14 +914,14 @@ class Engine:
         """Fixed margin per trade: qty = margin x leverage / price, rounded down."""
         return math.floor(self.cfg.margin_per_trade * self.cfg.leverage / price)
 
-    def paper_free_margin(self):
+    def paper_free_margin(self, group="live"):
         """Paper mode with PAPER_CAPITAL: that capital minus the margin the open paper trades hold, like Groww's
         free intraday margin. None (no limit) when PAPER_CAPITAL isn't set."""
         cap = getattr(self.cfg, "paper_capital", 0) or 0
         if cap <= 0:
             return None
         used = sum((t.get("entry_price") or 0) * (t.get("qty") or 0) / self.cfg.leverage
-                   for t in self.store.active_trades())
+                   for t in self._in_group(self.store.active_trades(), group))   # paper longs: their own capital
         return cap - used
 
     def sizing(self, symbol, side, price):
@@ -1006,7 +1006,7 @@ class Engine:
             return f"no entry: margin too small for 1 share of {symbol} @ {price} ({how})"
         need = per_share * qty
         try:
-            free = (self.paper_free_margin() if self.cfg.dry_run and getattr(self.cfg, "paper_capital", 0)
+            free = (self.paper_free_margin(self.group(B.name)) if self.cfg.dry_run and getattr(self.cfg, "paper_capital", 0)
                     else self.broker.available_margin())
         except Exception as e:  # can't read it: let Groww decide
             self.log.warning("Margin check failed (%s); placing the order anyway", e)
