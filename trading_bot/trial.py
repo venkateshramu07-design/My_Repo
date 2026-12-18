@@ -187,7 +187,7 @@ def weekly_message(res, start, end):
     return "\n".join(lines)
 
 
-def weekly(engine, start, end, wait=7200):
+def weekly(engine, start, end, wait=7200, only_books=("main",), msg=None):
     """Runs the dashboard's Simulator job on the trial's days and returns its Telegram text (None if it couldn't)."""
     import simulate_day
     d0, d1 = (datetime.strptime(x, "%Y-%m-%d").date() for x in (start, end))
@@ -196,15 +196,57 @@ def weekly(engine, start, end, wait=7200):
         if _time.monotonic() - t0 > wait:
             return None
         _time.sleep(30)
-    j = simulate_day.start_job(engine, engine.store, d0, d1, only_books=("main",))
+    j = simulate_day.start_job(engine, engine.store, d0, d1, only_books=only_books)
     while j.get("state") == "running":
         if _time.monotonic() - t0 > wait:
             return None
         _time.sleep(15)
         j = simulate_day.job_status()
     if j.get("state") != "done":
-        return f"🔬 Weekly Simulator check failed: {j.get('error')}"
-    return weekly_message(j["result"], start, end)
+        return f"🔬 Weekly {'long ' if 'long' in only_books else ''}Simulator check failed: {j.get('error')}"
+    return (msg or weekly_message)(j["result"], start, end)
+
+
+LONG_WEEKLY_DAYS = 28   # calendar days of logged long alerts the weekly long check replays
+
+
+def long_weekly_message(res, start, end):
+    """The weekly long check: the paper longs' rules replayed, the long model retrained, and what beat them."""
+    A = res.get("advice") or {}
+    base = A.get("base_full") or {}
+    lm = res.get("long_model") or {}
+    lines = [f"🔬📈 Weekly long check {start} to {end} ({res.get('days')} days, live long alerts)",
+             f"Long rules: {money(res['taken']['net'])} ({res['taken']['count']} trades, "
+             f"{res['taken'].get('win_rate') or 0}% won)",
+             f"Long model retrained on {lm.get('memory') or lm.get('signals') or 0} remembered long signals"
+             + (" and saved" if lm.get("saved") else " (not enough signals yet: it needs 100)")]
+    need = A.get("need") or 0
+    better = [x for x in A.get("exit_tests") or []
+              if x.get("delta", 0) >= max(need, 1) and not x.get("lucky")
+              and x.get("first_half", 0) > base.get("first_half", 0) and x.get("second_half", 0) > base.get("second_half", 0)]
+    if better:
+        lines.append("Changes that made more in BOTH halves (send this to Claude before changing anything):")
+        lines += [f"  • {x['title']}: {money(x['delta'])}" for x in better[:3]]
+    else:
+        lines.append("✅ No change beat the long rules in both halves: keep them.")
+    for x in A.get("exit_tests") or []:
+        if x.get("title", "").startswith("Long model: skip longs it expects below ₹0"):
+            lines.append(f"Long model (skip below ₹0) vs now: {money(x['delta'])}")
+    lines.append("Full results: dashboard → Simulator tab (Export to send to Claude).")
+    return "\n".join(lines)
+
+
+def long_weekly(engine, day):
+    """Fridays, with the long side on paper: the Simulator on the last LONG_WEEKLY_DAYS of logged long alerts."""
+    if "long" not in getattr(engine, "paper_books", ()):
+        return None
+    d1 = datetime.strptime(day, "%Y-%m-%d").date()
+    d0 = d1 - timedelta(days=LONG_WEEKLY_DAYS)
+    days = [d for d in engine.store.alert_days() if d0.isoformat() <= d <= day
+            and any(a[2] == "long" for a in engine.store.alerts_on(d))]
+    if not days:
+        return None
+    return weekly(engine, days[0], day, only_books=("long",), msg=long_weekly_message)
 
 
 def due(engine, now):
@@ -325,6 +367,10 @@ def run(engine, day):
         text = long_evening(engine, day) or long_paper_message(engine, day)
         if text:
             engine.notify(text)
+        if datetime.strptime(day, "%Y-%m-%d").weekday() == 4:
+            text = long_weekly(engine, day)
+            if text:
+                engine.notify(text)
     except Exception:
         log.exception("Paper trial check failed")
     finally:

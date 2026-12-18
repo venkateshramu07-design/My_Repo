@@ -303,3 +303,8 @@ ranks stocks within one alert), it predicts each long's own result, so it can sk
 sees earlier days, starting after 100 long signals), tests ₹-300 / ₹0 / ₹300 as full replays, and saves the model
 trained on the whole run to data/model_long.json for the live bot. Without a model nothing is skipped.
 The short side's model now learns from short signals only.
+The long model remembers every long signal of every Simulator run (data/long_signals.json; a day replayed again
+replaces that day), so it keeps learning run after run. Every Friday evening, with the long side on paper, the bot
+runs the Simulator by itself on the last 28 days of logged long alerts, retrains and saves the long model, and sends
+"🔬📈 Weekly long check" on Telegram: the long rules' result, the model's test, and any change that beat the rules
+in both halves.

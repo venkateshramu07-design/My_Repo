@@ -730,9 +730,38 @@ def _add(a, b):
     return out
 
 
-def simulate_range(base, alerts_by_day, client, progress=None, tests=None, rejects_by_day=None):
-    """simulate() for each day with logged alerts, plus totals across the days. alerts_by_day: {date: [alerts]}."""
+def load_long_memory(path):
+    """The long trade model's memory: {day: [[features, net], ...]}, every long signal of every Simulator run."""
+    try:
+        with open(path) as fh:
+            m = json.load(fh)
+        return m if isinstance(m, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def save_long_memory(path, memory, opportunities):
+    """Adds a run's long signals to the memory (a day replayed again replaces that day's signals) and saves it."""
+    days = {}
+    for o in opportunities:
+        if o.get("book") == "long" and o.get("features") and o.get("net") is not None and o.get("day"):
+            days.setdefault(o["day"], []).append([o["features"], o["net"]])
+    memory.update(days)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(memory, fh)
+    os.replace(tmp, path)
+    return sum(len(v) for v in memory.values())
+
+
+def simulate_range(base, alerts_by_day, client, progress=None, tests=None, rejects_by_day=None, prior_long=None):
+    """simulate() for each day with logged alerts, plus totals across the days. alerts_by_day: {date: [alerts]}.
+    prior_long: the long model's memory from earlier runs ({day: [[features, net]]}): each day's long model also
+    learns from the remembered days BEFORE it (never the day itself or later)."""
     days = sorted(alerts_by_day)
+    run_days = {d.isoformat() for d in days}
+    prior = sorted((dd, (f, y)) for dd, v in (prior_long or {}).items() if dd not in run_days for f, y in v
+                   if f and y is not None) if prior_long else []
     per = []
     seeds = {}   # each rule set's tracked signals carry over to the next day (REGIME_LOOKBACK)
     learned, model, model_days = [], None, []   # signal model, trained walk-forward: each day only sees earlier days
@@ -742,9 +771,11 @@ def simulate_range(base, alerts_by_day, client, progress=None, tests=None, rejec
             raise Stopped()
         say = (lambda msg, n=n, d=d: progress(f"Day {n} of {len(days)} ({d:%d %b}): {msg}")) if progress else None
         model = scorer.fit(learned)
-        long_model = scorer.fit(learned_long, min_signals=scorer.LONG_MIN_SIGNALS)
+        long_model = scorer.fit([x for dd, x in prior if dd < d.isoformat()] + learned_long,
+                                min_signals=scorer.LONG_MIN_SIGNALS)
         model_days.append(dict(day=d.isoformat(), signals_learned=len(learned), model=bool(model)))
-        long_days.append(dict(day=d.isoformat(), signals_learned=len(learned_long), model=bool(long_model)))
+        long_days.append(dict(day=d.isoformat(), signals_learned=len(learned_long) + sum(1 for dd, _ in prior if dd < d.isoformat()),
+                              model=bool(long_model)))
         per.append(simulate(base, alerts_by_day[d], client, d, progress=say, tests=tests,
                             rejects=(rejects_by_day or {}).get(d), seeds=seeds,
                             model=dict(main=model, long=long_model)))
@@ -787,7 +818,7 @@ def simulate_range(base, alerts_by_day, client, progress=None, tests=None, rejec
         tests={k: {r["day"]: r["tests"][k] for r in per if k in r.get("tests", {})}
                for k in {k for r in per for k in r.get("tests", {})}},
         model=_model_report(learned, model_days),
-        long_model=_model_report(learned_long, long_days, scorer.LONG_MIN_SIGNALS),
+        long_model=_model_report([x for _, x in prior] + learned_long, long_days, scorer.LONG_MIN_SIGNALS),
     )
 
 
@@ -963,8 +994,16 @@ def start_job(engine, store, day_from, day_to=None, uploads=None, only_books=Non
                     cfg, books, long_only=not any(x[1] == "main" for v in by_day.values() for x in v)) if len(by_day) >= 5 else None
             except Exception:
                 tests = None
+            mem_path = engine.model_path().replace("model.json", "long_signals.json") \
+                if hasattr(engine, "model_path") and engine.model_path() else None
+            memory = load_long_memory(mem_path) if mem_path else {}
             res = simulate_range(cfg, by_day, g.client(), progress=lambda msg: _job.update(progress=msg), tests=tests,
-                                 rejects_by_day=rejects_by_day)
+                                 rejects_by_day=rejects_by_day, prior_long=memory)
+            if mem_path and any(o.get("book") == "long" for o in res["opportunities"]):
+                try:   # every long signal is remembered, so the long model keeps learning run after run
+                    res["long_model"]["memory"] = save_long_memory(mem_path, memory, res["opportunities"])
+                except Exception as e:
+                    res["long_model"]["memory_error"] = str(e)[:200]
             save_bands(store)
             if uploads and every:
                 res["source"] = (f"Chartink export (uploaded), {candle}-min candles, replayed every {every} minutes "
@@ -989,7 +1028,7 @@ def start_job(engine, store, day_from, day_to=None, uploads=None, only_books=Non
                     scorer.save(m, path, trained_on=f"{res['day_from']} to {res['day_to']}", saved=now_ist().isoformat(timespec="seconds"))
                     res["model"]["saved"] = True
                 lm = (res.get("long_model") or {}).get("final")
-                if lm and path and len(by_day) >= 10:   # the long trade model, for LONG_MODEL_MIN
+                if lm and path:   # the long trade model (all remembered long signals), for LONG_MODEL_MIN
                     scorer.save(lm, path.replace("model.json", "model_long.json"),
                                 trained_on=f"{res['day_from']} to {res['day_to']}", saved=now_ist().isoformat(timespec="seconds"))
                     res["long_model"]["saved"] = True

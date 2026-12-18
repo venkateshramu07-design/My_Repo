@@ -227,3 +227,40 @@ def test_trial_counts_only_the_live_side_and_reports_paper_longs(monkeypatch):
     assert rec["trades"] == ["INFY"] and rec["paper"] < 0          # the trial counts the short only
     long_msg = sent[-1]
     assert long_msg.startswith("📈 Long paper (real time") and "Today: +₹" in long_msg and "1 trade(s)" in long_msg
+
+
+def test_long_memory_keeps_every_long_signal(tmp_path):
+    import simulate_day
+    path = str(tmp_path / "long_signals.json")
+    mem = simulate_day.load_long_memory(path)
+    assert mem == {}
+    opps = [dict(book="long", day="2026-11-27", features={"moved": 1.0}, net=100.0),
+            dict(book="main", day="2026-11-27", features={"moved": 1.0}, net=50.0),      # shorts aren't remembered
+            dict(book="long", day="2026-11-30", features={"moved": 2.0}, net=-80.0)]
+    assert simulate_day.save_long_memory(path, mem, opps) == 2
+    mem = simulate_day.load_long_memory(path)
+    # the same day replayed again replaces that day's signals instead of counting them twice
+    assert simulate_day.save_long_memory(path, mem, [dict(book="long", day="2026-11-27", features={"moved": 3.0}, net=5.0)]) == 2
+    assert simulate_day.load_long_memory(path)["2026-11-27"] == [[{"moved": 3.0}, 5.0]]
+
+
+def test_long_weekly_check_runs_on_fridays_with_paper_longs(monkeypatch):
+    from test_engine import both, SECRET
+    b = both(monkeypatch, long_paper=True, paper_trial_start="2026-11-27", fresh_signal_only=False)
+    e = b.app.engine
+    b.at("10:00")
+    b.along("DABUR")
+    seen = {}
+    def fake_weekly(engine, start, end, wait=7200, only_books=("main",), msg=None):
+        seen.update(start=start, end=end, books=only_books)
+        res = dict(days=1, taken=dict(net=1200.0, count=2, win_rate=50), long_model=dict(memory=140, saved=True),
+                   advice=dict(base_full=dict(first_half=0, second_half=0), exit_tests=[
+                       dict(title="Long model: skip longs it expects below ₹0", delta=-500)]))
+        return msg(res, start, end)
+    monkeypatch.setattr(trial, "weekly", fake_weekly)
+    text = trial.long_weekly(e, "2026-11-27")
+    assert seen == dict(start="2026-11-27", end="2026-11-27", books=("long",))
+    assert "Weekly long check" in text and "retrained on 140" in text and "and saved" in text
+    assert "Long model (skip below ₹0) vs now: −₹500" in text or "Long model (skip below ₹0) vs now:" in text
+    e.paper_books = set()
+    assert trial.long_weekly(e, "2026-11-27") is None         # long side not on paper: no long check
