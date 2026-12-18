@@ -204,3 +204,26 @@ def test_long_paper_replay_runs_beside_the_short_trial(monkeypatch):
     assert "Long paper" in text and "1 trade(s)" in text and trial.long_state(b.store)["total"] == r["net"]
     # the short trial's replay ignores the long alerts
     assert trial.replay(b.app.engine, "2026-11-27")["trades"] == []
+
+
+def test_trial_counts_only_the_live_side_and_reports_paper_longs(monkeypatch):
+    from test_engine import both
+    b = both(monkeypatch, long_paper=True, paper_trial_start="2026-11-27", fresh_signal_only=False,
+             max_open_trades=3, total_max_open=3, long_max_open=1, stop_loss_pct=0)
+    e = b.app.engine
+    b.broker.ltp = lambda s: 1000.0
+    b.at("10:00")
+    b.alert("INFY")
+    b.along("DABUR")
+    b.broker.ltp = lambda s: 1010.0                    # short loses, long wins
+    b.at("15:15"); b.tick()
+    sent = []
+    e.notify = sent.append
+    monkeypatch.setattr(trial, "replay", lambda e, d: dict(net=-2100.0, trades=["INFY"]))
+    monkeypatch.setattr(trial, "weekly", lambda e, s, d: None)
+    b.at("15:40")
+    trial.run(e, "2026-11-27")
+    rec = trial._log(e.store)["2026-11-27"]
+    assert rec["trades"] == ["INFY"] and rec["paper"] < 0          # the trial counts the short only
+    long_msg = sent[-1]
+    assert long_msg.startswith("📈 Long paper (real time") and "Today: +₹" in long_msg and "1 trade(s)" in long_msg

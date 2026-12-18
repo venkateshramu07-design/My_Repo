@@ -45,7 +45,7 @@ def day_checks(engine, day):
     """Problems of one day found in the bot's own records: [text]."""
     cfg, store = engine.cfg, engine.store
     out = []
-    trades = store.trades_on(day)
+    trades = engine._in_group(store.trades_on(day), "live") if hasattr(engine, "_in_group") else store.trades_on(day)
     still_open = [t["symbol"] for t in trades if t["status"] == "OPEN"]
     if still_open:
         out.append(f"still open after {cfg.square_off_time:%H:%M}: {', '.join(still_open)}")
@@ -71,7 +71,8 @@ def replay(engine, day):
     g = _groww(engine)
     if g is None:
         return dict(error="Groww keys aren't set")
-    alerts = simulate_day.parse_alerts(engine.store.alerts_on(day))
+    paper = getattr(engine, "paper_books", set())
+    alerts = [a for a in simulate_day.parse_alerts(engine.store.alerts_on(day)) if a[1] not in paper]
     if not alerts:
         return dict(net=0.0, trades=[])
     d = datetime.strptime(day, "%Y-%m-%d").date()
@@ -89,8 +90,9 @@ def evening(engine, day, sim=None):
     store = engine.store
     end = datetime.combine(datetime.strptime(day, "%Y-%m-%d").date(), engine.cfg.square_off_time)
     end = end.replace(tzinfo=engine.now().tzinfo) + timedelta(minutes=CHECK_DELAY_MINUTES)
-    paper = round(engine.day_pnl(end, live=False), 2)
-    traded = sorted({t["symbol"] for t in store.trades_on(day) if t["status"] in ("OPEN", "CLOSED")})
+    paper = round(engine.day_pnl(end, live=False, group="live"), 2)
+    traded = sorted({t["symbol"] for t in engine._in_group(store.trades_on(day), "live")
+                     if t["status"] in ("OPEN", "CLOSED")})
     rec = dict(day=day, paper=paper, trades=traded, issues=day_checks(engine, day))
     limit = engine.cfg.daily_loss_limit or 0
     if limit and paper < -limit * 1.1:
@@ -284,6 +286,30 @@ def long_evening(engine, day, sim=None):
     return "\n".join(lines)
 
 
+def long_paper_message(engine, day):
+    """LONG_PAPER: the paper longs traded today in real time, and since they started."""
+    if not getattr(engine, "paper_books", None):
+        return None
+    tz = engine.now().tzinfo
+    def at(d):
+        return datetime.combine(datetime.strptime(d, "%Y-%m-%d").date(), engine.cfg.square_off_time).replace(
+            tzinfo=tz) + timedelta(minutes=CHECK_DELAY_MINUTES)
+    days = []
+    for d in engine.store.alert_days():
+        trades = [t for t in engine._in_group(engine.store.trades_on(d), "paper") if t["status"] == "CLOSED"]
+        if trades:
+            days.append((d, engine.day_pnl(at(d), live=False, group="paper"), trades))
+    today = next((x for x in days if x[0] == day), None)
+    if not days:
+        return f"📈 Long paper {day}: no long trades yet"
+    total, n = sum(x[1] for x in days), sum(len(x[2]) for x in days)
+    lines = [f"📈 Long paper (real time, no real orders) {day}",
+             f"Today: {money(today[1])} on {len(today[2])} trade(s)" if today else "Today: no long trades",
+             f"Since {days[0][0]}: {money(total)} in {len(days)} day(s), {n} trades, worst day "
+             f"{money(min(x[1] for x in days))}"]
+    return "\n".join(lines)
+
+
 def run(engine, day):
     """The evening check (and on Fridays / the last day, the weekly Simulator run), sent to Telegram."""
     if not _running.acquire(blocking=False):
@@ -296,7 +322,7 @@ def run(engine, day):
             text = weekly(engine, st["start"], day)
             if text:
                 engine.notify(text)
-        text = long_evening(engine, day)
+        text = long_evening(engine, day) or long_paper_message(engine, day)
         if text:
             engine.notify(text)
     except Exception:

@@ -138,6 +138,8 @@ def _trade_row(t, live=None, source="", engine=None, cfg=None):
         move_pct=round((price - entry) / entry * 100 * (-1 if side == "SELL" else 1), 2) if price and entry else None,
         margin=round((entry or 0) * (t.get("qty") or 0), 2),
     )
+    if engine is not None and getattr(engine, "paper_books", None) and (t.get("book") or "main") in engine.paper_books:
+        row["paper"] = True      # LONG_PAPER: a pretend trade beside the real ones
     if t.get("stretch") is not None:
         row["stretch"] = t["stretch"]
     if t.get("features"):

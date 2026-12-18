@@ -219,6 +219,14 @@ the trial's days and sends the changes that made more in both halves (or "keep y
 (paper total not positive, more than 2 days where paper and replay disagree, or any day with problems). The Rules
 tab shows the trial. Empty = off.
 
+## Long side on paper (LONG_PAPER=true)
+With `LONG_ENABLED=true` and `LONG_PAPER=true` the long scan trades in real time on paper (pretend orders at Groww
+prices, its own stop-loss, exits and 15:15 square-off), beside the short side, even after `DRY_RUN=false` makes the
+shorts live. The paper longs have their own slots (`LONG_MAX_OPEN`) and their own day limits: the profit lock and
+the daily loss limit count them separately, and `TOTAL_MAX_PER_DAY` counts only the real trades. The dashboard tags
+them PAPER, the day summary shows them on their own line, the paper trial and weekly summary count only the shorts,
+and every evening "📈 Long paper" on Telegram gives the day and the total since they started.
+
 ## Long paper replay (LONG_ENABLED=false)
 While the long side is off, alerts sent to `/webhook-long/<secret>` are logged but never traded. Every evening
 (with the paper-trial check) the bot replays that day's long alerts in the Simulator with Groww prices and the long

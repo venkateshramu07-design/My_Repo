@@ -98,6 +98,7 @@ class Config:
     max_alert_stocks: int = 0            # no new entries from an alert listing more than this many stocks (0 = off)
     regime_lookback: int = 0             # trade only while the scan's last N finished signals made money together (0 = off)
     model_min_score: object = None       # PICK_ORDER=model: skip signals the model expects to make less than this ₹ (None = off)
+    long_paper: bool = False             # LONG_PAPER: the long side trades on paper only, beside the short side
     paper_trial_start: str = ""          # PAPER_TRIAL_START=YYYY-MM-DD: automatic paper-trial checks from that day ("" = off)
     paper_trial_days: int = 10           # trading days in the paper trial before the go-live verdict
     record_features: bool = False        # describe every entry with the signal model's numbers (the Simulator sets it)
@@ -180,6 +181,7 @@ class Config:
         cfg.regime_lookback = int(os.getenv("REGIME_LOOKBACK", "0").strip() or 0)
         raw = os.getenv("MODEL_MIN_SCORE", "").strip().lower()
         cfg.model_min_score = float(raw) if raw not in ("", "off", "none") else None
+        cfg.long_paper = _bool("LONG_PAPER", False)
         cfg.paper_trial_start = os.getenv("PAPER_TRIAL_START", "").strip()
         cfg.paper_trial_days = int(os.getenv("PAPER_TRIAL_DAYS", "10").strip() or 10)
         cfg.long_entry_start = _time("LONG_ENTRY_START", "09:15") if os.getenv("LONG_ENTRY_START", "").strip() else None

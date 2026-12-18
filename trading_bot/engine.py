@@ -20,6 +20,7 @@ Two independent "books" share these rules:
   CONFIRM_ALERTS, MAX_OPEN_TRADES, MAX_TRADES_PER_DAY, ...). Alerts arrive at /webhook-long/<secret>.
 Each book only looks at its own alerts and its own trades.
 """
+from contextlib import contextmanager
 from dataclasses import dataclass
 import json
 import logging
@@ -93,6 +94,43 @@ class Engine:
                                       stop_after_loss=m.stop_after_loss, initial=m.initial,
                                       start=getattr(cfg, "long_entry_start", None) or m.start,
                                       end=getattr(cfg, "long_entry_end", None) or m.end, own_slots=bool(own))
+        # LONG_PAPER: the long side trades on paper (pretend orders, Groww prices) beside the short side, live or
+        # paper, with its own slots and its own day limits (profit lock, loss limit, trades per day)
+        self.paper_books, self.paper_broker = set(), None
+        if getattr(cfg, "long_paper", False) and "long" in self.books:
+            self.paper_books = {"long"}
+            self.books["long"].own_slots = True
+            if not cfg.dry_run:
+                from broker import PaperBroker
+                self.paper_broker = PaperBroker(cfg, data=broker)
+                self.paper_broker.restore(store.active_trades("long"))
+
+    def is_paper(self, book):
+        """True when this book's trades are pretend (DRY_RUN, or the long side with LONG_PAPER)."""
+        return bool(self.cfg.dry_run) or (book or "main") in getattr(self, "paper_books", ())
+
+    def group(self, book):
+        """Day limits are kept per group: "paper" (LONG_PAPER's long side) or "live" (everything else)."""
+        return "paper" if (book or "main") in getattr(self, "paper_books", ()) else "live"
+
+    def _groups(self):
+        return ["live"] + (["paper"] if getattr(self, "paper_books", None) else [])
+
+    def _in_group(self, trades, group):
+        return [t for t in trades if group is None or self.group(t.get("book")) == group]
+
+    @contextmanager
+    def _on(self, book):
+        """Orders of a LONG_PAPER book go to the paper broker while the rest of the bot trades live."""
+        pb = getattr(self, "paper_broker", None)
+        if pb is not None and (book or "main") in self.paper_books and self.broker is not pb:
+            saved, self.broker = self.broker, pb
+            try:
+                yield
+            finally:
+                self.broker = saved
+        else:
+            yield
 
     def last_alert_price(self, book, symbol, before=None):
         """The most recent Chartink trigger price of a stock in this book's alerts (optionally before a time)."""
@@ -652,26 +690,28 @@ class Engine:
             word = "long " if B.name == "long" else ""
             return f"outside {word}entry window {start:%H:%M}-{end:%H:%M}"
         day = now.date().isoformat()
+        grp = self.group(B.name)
         target = getattr(self.cfg, "stop_after_profit", 0) or 0
         if target:
-            booked = self.day_pnl(now, live=False)
+            booked = self.day_pnl(now, live=False, group=grp)
             if booked >= target:
                 return f"day profit target reached (booked ₹{booked:,.0f}, target ₹{target:,.0f}): no new trades today"
-        locked = self._profit_locked(now)
+        locked = self._profit_locked(now, grp)
         if locked is not None:
             return (f"profit lock reached (today ₹{locked:,.0f}, lock ₹{self.cfg.profit_lock:,.0f}): "
                     f"no new trades today")
-        hit = self._loss_limit_hit(now)
+        hit = self._loss_limit_hit(now, grp)
         if hit is not None:
             return f"daily loss limit hit (today ₹{hit:,.0f}, limit −₹{self.cfg.daily_loss_limit:,.0f})"
         taken = self.store.count_trades(day, B.name)
         if taken >= B.max_per_day:
             return f"already took {B.max_per_day} trade(s) today"
         total = getattr(self.cfg, "total_max_per_day", 0)
-        if total and self.store.count_trades(day) >= total:
+        if total and grp == "live" and self.store.count_trades(day) - sum(
+                self.store.count_trades(day, b) for b in self.paper_books) >= total:
             return f"already took {total} trade(s) today, long + short"
         if getattr(self.cfg, "total_stop_after_loss", False):
-            closed = [t for t in self.store.trades_on(day) if t["status"] == "CLOSED"]
+            closed = [t for t in self._in_group(self.store.trades_on(day), grp) if t["status"] == "CLOSED"]
             allowed = getattr(self.cfg, "total_losses_allowed", 1) or 1
             lost = sum(1 for t in closed if not self._won(t))
             if lost >= allowed:
@@ -906,6 +946,10 @@ class Engine:
         return round(math.ceil(round(trigger * (1 - pct) / step, 6)) * step, 2)
 
     def place_stop(self, trade):
+        with self._on(trade.get("book")):
+            return self._place_stop(trade)
+
+    def _place_stop(self, trade):
         """Place the emergency stop-loss for an open trade. Returns True if it is in place."""
         if not self.cfg.stop_loss_pct or trade.get("sl_order_id"):
             return True
@@ -925,8 +969,12 @@ class Engine:
         trade.update(sl_order_id=oid, sl_price=trigger)
         return True
 
-    def enter(self, symbol, alert_price, scan, now, B=None, note=None, stretch=None, nifty_range=None, run5=None,
-              signal_candle=None):
+    def enter(self, symbol, alert_price, scan, now, B=None, **kw):
+        with self._on((B or self.books["main"]).name):
+            return self._enter(symbol, alert_price, scan, now, B, **kw)
+
+    def _enter(self, symbol, alert_price, scan, now, B=None, note=None, stretch=None, nifty_range=None, run5=None,
+               signal_candle=None):
         B = B or self.books["main"]
         side = B.side
         try:
@@ -1026,7 +1074,7 @@ class Engine:
         margin = per_share * filled
         sl = f" | stop-loss {trade['sl_price']:.2f}" if trade.get("sl_price") else ""
         self.notify(f"{word} {symbol} x{filled} @ {entry:.2f} (margin ~ ₹{margin:,.0f}, {how}){sl}"
-                    + (" [PAPER]" if self.cfg.dry_run else ""))
+                    + (" [PAPER]" if self.is_paper(B.name) else ""))
         return f"entered {side} {symbol} x{filled}" + (f" ({how})" if getattr(self.cfg, "margin_from_groww", False) else "")
 
     # ---------- exits ----------
@@ -1107,6 +1155,10 @@ class Engine:
     POSITION_CHECK_SECONDS = 20
 
     def exit(self, trade, reason, prices=None):
+        with self._on(trade.get("book")):
+            return self._exit(trade, reason, prices)
+
+    def _exit(self, trade, reason, prices=None):
         symbol, side = trade["symbol"], trade["side"]
         exit_side = "BUY" if side == "SELL" else "SELL"
         try:
@@ -1190,15 +1242,16 @@ class Engine:
             pnl += f"\nDay so far: ₹{day:,.0f} after charges ({closed} closed)"
         except Exception as e:
             self.log.warning("Day P&L unavailable: %s", e)
-        self.notify(f"EXITED {symbol} ({reason}){pnl}" + (" [PAPER]" if self.cfg.dry_run else ""))
+        self.notify(f"EXITED {symbol} ({reason}){pnl}" + (" [PAPER]" if self.is_paper(trade.get("book")) else ""))
 
     # ---------- daily loss limit ----------
-    def day_pnl(self, now=None, live=True):
-        """Today's P&L after estimated charges: closed trades + (if live) open trades at the current price."""
+    def day_pnl(self, now=None, live=True, group=None):
+        """Today's P&L after estimated charges: closed trades + (if live) open trades at the current price.
+        group: only that group's trades ("live" / "paper", see group())."""
         from dashboard import charges
         now = now or self.now()
         total = 0.0
-        for t in self.store.trades_on(now.date().isoformat()):
+        for t in self._in_group(self.store.trades_on(now.date().isoformat()), group):
             if t["status"] == "CLOSED":
                 price = t.get("exit_price")
             elif t["status"] == "OPEN" and live:
@@ -1220,7 +1273,8 @@ class Engine:
         from dashboard import charges
         now = now or self.now()
         day = now.date().isoformat()
-        trades = self.store.trades_on(day)
+        every = self.store.trades_on(day)
+        trades = self._in_group(every, "live") if self.paper_books else every   # paper longs: one line below
         live = [t for t in trades if t["status"] == "OPEN"]
         closed = [t for t in trades if t["status"] == "CLOSED" and t.get("exit_price") and t.get("entry_price")]
 
@@ -1260,6 +1314,10 @@ class Engine:
         if live:
             lines.append(f"Open P&L: ₹{open_total:,.0f}")
         lines.append(f"Day P&L: ₹{total + open_total:,.0f} after charges")
+        if self.paper_books:
+            pt = [t for t in self._in_group(every, "paper") if t["status"] in ("OPEN", "CLOSED")]
+            lines.append(f"Paper longs (no real orders): ₹{self.day_pnl(now, group='paper'):,.0f} on "
+                         f"{len(pt)} trade(s)")
         return "\n".join(lines)
 
     SUMMARY_DELAY_MINUTES = 5
@@ -1369,7 +1427,7 @@ class Engine:
         except Exception as e:
             self.log.warning("Could not read Groww positions: %s", e)
             return []
-        mine = {t["symbol"] for t in self.store.active_trades()}
+        mine = {t["symbol"] for t in self._in_group(self.store.active_trades(), "live")}
         seen = {}
         for p in positions:
             sym = p.get("trading_symbol") or ""
@@ -1398,7 +1456,7 @@ class Engine:
             d = (monday + timedelta(days=i)).isoformat()
             net = 0.0
             n = 0
-            for t in self.store.trades_on(d):
+            for t in self._in_group(self.store.trades_on(d), "live" if self.paper_books else None):
                 if t["status"] != "CLOSED" or not (t.get("exit_price") and t.get("entry_price")):
                     continue
                 sign = -1 if t["side"] == "SELL" else 1
@@ -1463,50 +1521,65 @@ class Engine:
         self.notify(self.status_text(now, title="🧾 Day summary"))
         return True
 
-    def _loss_limit_hit(self, now):
+    def _hit_of(self, group):
+        return self._loss_hit if group == "live" else getattr(self, "_loss_hit_paper", None)
+
+    def _loss_limit_hit(self, now, group="live"):
         """Today's P&L if the daily loss limit has been hit, else None. Survives restarts (booked losses count)."""
         limit = self.cfg.daily_loss_limit
         if not limit:
             return None
         day = now.date().isoformat()
-        if self._loss_hit and self._loss_hit[0] == day:
-            return self._loss_hit[1]
-        booked = self.day_pnl(now, live=False)
+        hit = self._hit_of(group)
+        if hit and hit[0] == day:
+            return hit[1]
+        booked = self.day_pnl(now, live=False, group=group)
         return booked if booked <= -limit else None
 
-    def _profit_locked(self, now):
+    @staticmethod
+    def _lock_key(group):
+        return "profit_lock_hit" if group == "live" else f"profit_lock_hit_{group}"
+
+    def _profit_locked(self, now, group="live"):
         """Today's P&L when the profit lock was reached today, else None. Survives restarts (saved setting; booked
         profit alone at the lock counts too)."""
         limit = getattr(self.cfg, "profit_lock", 0) or 0
         if not limit:
             return None
         day = now.date().isoformat()
-        saved = self.store.get_setting("profit_lock_hit") or ""
+        saved = self.store.get_setting(self._lock_key(group)) or ""
         if saved.startswith(day):
             try:
                 return float(saved.split(" ", 1)[1])
             except (IndexError, ValueError):
                 return limit
-        booked = self.day_pnl(now, live=False)
+        booked = self.day_pnl(now, live=False, group=group)
         return booked if booked >= limit else None
 
     def check_profit_lock(self):
         """PROFIT_LOCK: once today's P&L (booked + open, after charges) reaches it, close every open trade and take
-        no new trades today."""
+        no new trades today. Each group (live / LONG_PAPER's paper longs) has its own lock."""
+        return any([self._check_profit_lock(g) for g in self._groups()])
+
+    def _check_profit_lock(self, group="live"):
         limit = getattr(self.cfg, "profit_lock", 0) or 0
         now = self.now()
         if not limit:
             return False
-        saved = self.store.get_setting("profit_lock_hit") or ""
+        saved = self.store.get_setting(self._lock_key(group)) or ""
         if saved.startswith(now.date().isoformat()):
             return False
-        pnl = self.day_pnl(now)
+        open_trades = self._in_group(self.store.active_trades(), group)
+        if not open_trades:
+            return False
+        pnl = self.day_pnl(now, group=group)
         if pnl < limit:
             return False
-        self.store.set_setting("profit_lock_hit", f"{now.date().isoformat()} {pnl:.2f}")
-        open_trades = self.store.active_trades()
-        self.notify(f"PROFIT LOCK reached: today ₹{pnl:,.0f} (lock ₹{limit:,.0f}). "
-                    f"Closing {len(open_trades)} open trade(s); no new trades today.")
+        self.store.set_setting(self._lock_key(group), f"{now.date().isoformat()} {pnl:.2f}")
+        word = " (paper longs)" if group == "paper" else ""
+        self.notify(f"PROFIT LOCK reached{word}: today ₹{pnl:,.0f} (lock ₹{limit:,.0f}). "
+                    f"Closing {len(open_trades)} open trade(s); no new trades today."
+                    + (" [PAPER]" if group == "paper" else ""))
         for t in open_trades:
             self.exit(t, "profit lock")
         return True
@@ -1541,19 +1614,32 @@ class Engine:
         return bool(was)
 
     def check_loss_limit(self):
-        """Close everything and stop for the day once today's P&L (booked + open) reaches −DAILY_LOSS_LIMIT."""
+        """Close everything and stop for the day once today's P&L (booked + open) reaches −DAILY_LOSS_LIMIT. Each
+        group (live / LONG_PAPER's paper longs) has its own limit."""
+        return any([self._check_loss_limit(g) for g in self._groups()])
+
+    def _check_loss_limit(self, group="live"):
         limit = self.cfg.daily_loss_limit
         now = self.now()
-        if not limit or (self._loss_hit and self._loss_hit[0] == now.date().isoformat()):
+        hit = self._hit_of(group)
+        if not limit or (hit and hit[0] == now.date().isoformat()):
             return False
-        pnl = self.day_pnl(now)
+        open_trades = self._in_group(self.store.active_trades(), group)
+        if not open_trades:
+            return False
+        pnl = self.day_pnl(now, group=group)
         if pnl > -limit:
-            self.check_loss_warning(pnl, now)
+            if group == "live":
+                self.check_loss_warning(pnl, now)
             return False
-        self._loss_hit = (now.date().isoformat(), pnl)
-        open_trades = self.store.active_trades()
-        self.notify(f"DAILY LOSS LIMIT hit: today ₹{pnl:,.0f} (limit −₹{limit:,.0f}). "
-                    f"Closing {len(open_trades)} open trade(s); no new trades today.")
+        if group == "live":
+            self._loss_hit = (now.date().isoformat(), pnl)
+        else:
+            self._loss_hit_paper = (now.date().isoformat(), pnl)
+        word = " (paper longs)" if group == "paper" else ""
+        self.notify(f"DAILY LOSS LIMIT hit{word}: today ₹{pnl:,.0f} (limit −₹{limit:,.0f}). "
+                    f"Closing {len(open_trades)} open trade(s); no new trades today."
+                    + (" [PAPER]" if group == "paper" else ""))
         for t in open_trades:
             self.exit(t, "daily loss limit")
         return True
@@ -1632,6 +1718,10 @@ class Engine:
         return True
 
     def _tick_one(self, active):
+        with self._on(active.get("book")):
+            return self._tick_one_now(active)
+
+    def _tick_one_now(self, active):
         now = self.now()
         if active.get("sl_order_id") and time.monotonic() - self._last_stop_check.get(active["id"], float("-inf")) >= 15:
             self._last_stop_check[active["id"]] = time.monotonic()

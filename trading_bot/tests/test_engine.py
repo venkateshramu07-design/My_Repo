@@ -3297,3 +3297,37 @@ def test_signal_features_from_groww_candles(monkeypatch):
     assert f["moved"] == 2.0 and f["nifty"] == 0.5 and f["rel_nifty"] == 1.5 and f["stretch"] == 1.0
     assert f["t_morning"] == 1.0 and f["list_pos"] == 0.0 and f["range_pos"] > 0.9 and f["vwap_dist"] > 0
     assert f["last_body"] > 0 and f["vol_ratio"] > 0
+
+
+def test_long_paper_trades_on_paper_while_shorts_are_live(monkeypatch):
+    b = both(monkeypatch, dry_run=False, long_paper=True, fresh_signal_only=False, max_open_trades=3,
+             total_max_open=3, long_max_open=1, stop_loss_pct=0)
+    e = b.app.engine
+    b.broker.ltp = lambda s: 1000.0
+    assert e.paper_books == {"long"} and e.paper_broker is not None and e.books["long"].own_slots
+    b.at("10:00")
+    assert "entered SELL INFY" in b.alert("INFY")
+    assert "entered BUY DABUR" in b.along("DABUR")
+    assert [o["symbol"] for o in b.broker.orders] == ["INFY"]              # the live broker: only the short
+    assert [o["symbol"] for o in e.paper_broker.orders] == ["DABUR"]       # the long went to the paper broker
+    assert e.is_paper("long") and not e.is_paper("main")
+    b.at("10:15")
+    b.along("")                                                            # the long leaves its alert: paper exit
+    assert [o["symbol"] for o in e.paper_broker.orders] == ["DABUR", "DABUR"] and len(b.broker.orders) == 1
+    assert len(b.store.active_trades("main")) == 1 and not b.store.active_trades("long")
+
+
+def test_long_paper_has_its_own_day_limits(monkeypatch):
+    b = both(monkeypatch, long_paper=True, fresh_signal_only=False, max_open_trades=3, total_max_open=3,
+             long_max_open=1, daily_loss_limit=500, total_max_per_day=1, stop_loss_pct=0)
+    e = b.app.engine
+    b.broker.ltp = lambda s: 1000.0
+    b.at("10:00")
+    assert "entered BUY DABUR" in b.along("DABUR")
+    b.broker.ltp = lambda s: 990.0                       # the paper long loses ~₹1,000: beyond the ₹500 limit
+    b.at("10:05"); b.tick()
+    assert not b.store.active_trades("long")             # the paper long closed by its own loss limit
+    assert e._loss_limit_hit(e.now(), "paper") is not None and e._loss_limit_hit(e.now(), "live") is None
+    b.broker.ltp = lambda s: 1000.0
+    assert "entered SELL INFY" in b.alert("INFY")        # shorts are not blocked, and the long didn't use the 1 a day
+    assert "daily loss limit hit" in b.along("ITC")      # the paper longs are stopped for the day
