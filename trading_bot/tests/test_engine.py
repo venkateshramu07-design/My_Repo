@@ -3152,3 +3152,16 @@ def test_regime_from_env(monkeypatch):
     monkeypatch.setenv("WEBHOOK_SECRET", "x" * 20)
     monkeypatch.setenv("REGIME_LOOKBACK", "3")
     assert Config.from_env().regime_lookback == 3
+
+
+def test_regime_tracks_signals_without_trigger_prices(monkeypatch):
+    """A Chartink CSV replay sends no trigger prices: the signals must still be tracked (at Groww's price)."""
+    b = Bot(monkeypatch, regime_lookback=3, max_open_trades=1, exit_after_missed=1, stop_loss_pct=0)
+    b.broker.data = _Px(1000.0)
+    b.at("11:00")
+    b.client.post(f"/webhook/{SECRET}", json={"stocks": "A,B,C", "trigger_prices": "", "scan_name": "Short scan"})
+    assert len(b.store.shadow_open("main")) == 3
+    b.broker.data.px = 1010.0
+    b.at("11:05")
+    r = b.client.post(f"/webhook/{SECRET}", json={"stocks": "D", "trigger_prices": "", "scan_name": "Short scan"}).get_json()["result"]
+    assert "scan is cold" in r

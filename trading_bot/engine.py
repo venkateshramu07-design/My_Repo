@@ -353,7 +353,10 @@ class Engine:
             else:
                 self.store.shadow_update(s["id"], missed=(s["missed"] or 0) + 1)
         for symbol, p in price.items():
-            if symbol in seen or not p:
+            if symbol in seen:
+                continue
+            p = p or self._shadow_price(symbol)   # a Chartink CSV replay has no trigger prices: use Groww's price
+            if not p:
                 continue
             qty = self.quantity(p)
             if qty > 0:
