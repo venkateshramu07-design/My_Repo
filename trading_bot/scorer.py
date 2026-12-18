@@ -3,7 +3,13 @@
 Every signal the scan sends is described by the same numbers (time of day, how many stocks were in the alert, how far
 the stock has already moved, where it sits in today's range, VWAP, momentum, volume, Nifty ...). The model is a ridge
 regression of each signal's net result (as if traded on its own, after charges, capped at ±₹3,000 so one huge day
-doesn't decide everything) on those numbers. Its score is the rupees a signal like this made on average.
+doesn't decide everything) on those numbers.
+
+It learns WITHIN each alert: when an alert offers several stocks, only the differences between them matter for which
+one to take (time of day, Nifty, how crowded the alert is are the same for all of them). So every signal's result
+and numbers are taken relative to the other signals that fired at the same moment, and the model learns which
+differences made one stock beat the others. Its score is how many rupees a stock is expected to make more (or less)
+than the alert's average.
 
 The Simulator trains it walk-forward: each day is scored with a model trained only on the days BEFORE it, so its test
 results are what it would have done live. At the end of a run the model trained on every day is saved for the live
@@ -42,9 +48,32 @@ def _solve(a, b):
     return [m[i][n] / m[i][i] if abs(m[i][i]) > 1e-12 else 0.0 for i in range(n)]
 
 
+def within_alert(samples):
+    """samples: [(features, net, alert key)]. Each alert with 2+ signals gives its signals' numbers and results
+    relative to that alert's average (capped results); alerts with one signal teach nothing about choosing."""
+    groups = {}
+    for f, y, g in samples:
+        if f and y is not None:
+            groups.setdefault(g, []).append((f, max(-CAP, min(CAP, float(y)))))
+    out = []
+    for rows in groups.values():
+        if len(rows) < 2:
+            continue
+        mf = {k: sum(float(f.get(k) or 0.0) for f, _ in rows) / len(rows) for k in FEATURES}
+        my = sum(y for _, y in rows) / len(rows)
+        out += [({k: float(f.get(k) or 0.0) - mf[k] for k in FEATURES}, y - my) for f, y in rows]
+    return out
+
+
 def fit(samples, ridge=RIDGE):
-    """samples: [(features dict, net rupees)]. Returns a model dict, or None with too few samples."""
-    samples = [(f, y) for f, y in samples if f and y is not None]
+    """samples: [(features dict, net rupees, alert key)] (learned within each alert), or [(features, net)] (learned
+    across all signals). Returns a model dict, or None with too few samples."""
+    samples = [s for s in samples if s[0] and s[1] is not None]
+    within = bool(samples) and len(samples[0]) > 2
+    if within:
+        samples = within_alert(samples)
+    else:
+        samples = [(f, y) for f, y, *_ in samples]
     if len(samples) < MIN_SIGNALS:
         return None
     x = [_row(f) for f, _ in samples]
@@ -56,7 +85,7 @@ def fit(samples, ridge=RIDGE):
     a = [[sum(row[i] * row[j] for row in z) + (ridge if i == j and i else 0.0) for j in range(k)] for i in range(k)]
     b = [sum(row[i] * v for row, v in zip(z, y)) for i in range(k)]
     w = _solve(a, b)
-    return dict(features=list(FEATURES), mu=mu, sd=sd, w=w, n=len(samples),
+    return dict(features=list(FEATURES), mu=mu, sd=sd, w=w, n=len(samples), within=within,
                 avg=round(sum(y) / len(y), 2),
                 weights={name: round(wj, 1) for name, wj in zip(("bias",) + FEATURES, w)})
 

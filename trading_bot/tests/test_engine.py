@@ -1669,7 +1669,7 @@ def test_simulator_gives_each_day_the_same_result_in_a_long_or_short_run(monkeyp
     run = simulate_day.simulate_range(make_cfg(entry_start=t("10:00"), entry_end=t("12:00"), max_open_trades=1,
                                                pick_order="model", max_prior_move_pct=0), by_day, Client())
     assert run["model"]["active_from"] == sorted(by_day)[1].isoformat() and run["model"]["trained"]
-    assert any("signal model's expected" in d["result"] for d in run["decisions"])
+    assert any("ranked by the signal model" in d["result"] for d in run["decisions"])
     simulate_day._candles.clear()
 
 
@@ -3209,11 +3209,40 @@ def test_model_pick_orders_and_skips_by_the_model(monkeypatch, tmp_path):
     assert t["GOOD"]["model_score"] == 1000 and '"vwap_dist": 2.0' in t["GOOD"]["features"]
 
 
+def test_scorer_learns_within_each_alert():
+    import scorer, random
+    random.seed(2)
+    samples = []
+    for g in range(150):
+        nifty = random.gauss(0, 1)              # same for every stock of an alert: decides the alert's level only
+        for _ in range(3):
+            f = {k: random.gauss(0, 1) for k in scorer.FEATURES} | {"nifty": nifty}
+            samples.append((f, 2000 * nifty + 300 * f["mom3"] + random.gauss(0, 100), f"main {g}"))
+    m = scorer.fit(samples)
+    assert m["within"] and m["n"] == 450
+    assert m["weights"]["mom3"] > 150 and abs(m["weights"]["nifty"]) < 50   # learns what separates the stocks
+    lone = [(f, y, f"x {i}") for i, (f, y, _) in enumerate(samples)]
+    assert scorer.fit(lone) is None                                         # one stock per alert: nothing to compare
+
+
+def test_within_alert_model_scores_against_the_others_ready(monkeypatch):
+    import scorer
+    b = Bot(monkeypatch, pick_order="model", max_open_trades=1)
+    feats = {"AAA": -1.0, "BBB": 3.0}
+    b.app.engine.signal_features = lambda s, p, sig, now, B, prev=None: dict.fromkeys(scorer.FEATURES, 0.0) | {"mom3": feats[s]}
+    k = len(scorer.FEATURES) + 1
+    b.app.engine.model = dict(features=list(scorer.FEATURES), mu=[0.0] * k, sd=[1.0] * k, n=200, within=True,
+                              w=[0.0] + [100.0 if f == "mom3" else 0.0 for f in scorer.FEATURES])
+    b.at("11:00")
+    r = b.alert("AAA,BBB")
+    assert "vs the others ready now: BBB +200, AAA -200" in r and "entered SELL BBB" in r and "SELL AAA" not in r
+
+
 def test_model_pick_without_a_model_falls_back(monkeypatch):
     b = Bot(monkeypatch, pick_order="model", max_open_trades=1)
     b.at("11:00")
     r = b.alert("AAA,BBB")
-    assert "no signal model yet" in r and "entered SELL" in r
+    assert "no signal model yet" in r and "Chartink's order" in r and "entered SELL AAA" in r
 
 
 def test_live_bot_reads_the_saved_model(monkeypatch, tmp_path):

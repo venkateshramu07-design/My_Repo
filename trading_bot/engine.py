@@ -508,13 +508,17 @@ class Engine:
         return self.model
 
     def model_pick(self, candidates):
-        """PICK_ORDER=model: candidates by the model's expected ₹, best first; MODEL_MIN_SCORE skips the ones below
-        it. Without a model (too few signals learned yet): the stock that moved least our way first."""
+        """PICK_ORDER=model: candidates by the signal model, best first (ties keep Chartink's order). The model learns
+        within alerts, so its score is ₹ more or less than the other stocks ready now (their average = 0);
+        MODEL_MIN_SCORE skips the ones below it. Without a model (too few signals learned yet): Chartink's order."""
         model = self.current_model()
         if not model:
-            ranked = sorted(candidates, key=lambda c: self._feat.get(c[0], {}).get("moved", 0.0))
-            return ranked, "no signal model yet (it needs a Simulator run): picked the stock that moved least our way", []
+            return list(candidates), "no signal model yet (it needs a Simulator run): Chartink's order", []
         sc = {s: scorer.score(model, self._feat.get(s)) for s, _ in candidates}
+        known = [v for v in sc.values() if v is not None]
+        if model.get("within") and known:
+            avg = sum(known) / len(known)
+            sc = {s: (v - avg if v is not None else None) for s, v in sc.items()}
         ranked = sorted(candidates, key=lambda c: (sc[c[0]] is None, -(sc[c[0]] or 0)))
         floor = getattr(self.cfg, "model_min_score", None)
         low = []
@@ -523,7 +527,8 @@ class Engine:
                    if sc[s] is not None and sc[s] < floor]
             ranked = [c for c in ranked if sc[c[0]] is None or sc[c[0]] >= floor]
         self._scores = sc
-        note = "ranked by the signal model's expected ₹: " + ", ".join(
+        what = "₹ vs the others ready now" if model.get("within") else "expected ₹"
+        note = f"ranked by the signal model's {what}: " + ", ".join(
             f"{s} {sc[s]:+,.0f}" if sc[s] is not None else f"{s} ?" for s in sorted(sc, key=lambda s: -(sc[s] or -1e9)))
         return ranked, note, low
 

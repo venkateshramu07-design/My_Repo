@@ -255,9 +255,9 @@ def entry_exit_variants(cfg, books):
     now_ms_ = getattr(cfg, "model_min_score", None)
     for floor in (0, 100, None):
         if floor != now_ms_:
-            v(f"model_min={floor}", f"Signal model: pick by it and skip signals it expects below ₹{floor}" if floor is not None
+            v(f"model_min={floor}", f"Signal model: pick by it and skip stocks it rates below ₹{floor} vs the others" if floor is not None
               else "Signal model: pick by it, skip nothing",
-              f"pick by the signal model (trained only on earlier days) and skip signals it expects to make less than ₹{floor}"
+              f"pick by the signal model (trained only on earlier days) and skip stocks it rates below ₹{floor} versus the other stocks ready"
               if floor is not None else "pick by the signal model without skipping any signal",
               {"PICK_ORDER": "model", "MODEL_MIN_SCORE": "" if floor is None else str(floor)},
               pick_order="model", model_min_score=floor)

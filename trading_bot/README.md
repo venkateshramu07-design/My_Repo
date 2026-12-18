@@ -213,13 +213,18 @@ For every signal the bot measures 19 things from the alert and Groww: time of da
 alert and the stock's place in the list, whether it is a fresh signal and how often it fired today, how far it has
 moved our way today and versus Nifty, Nifty's own move, the opening gap, where the price sits in today's range,
 distance from VWAP, the last 15-minute candle's body, the last 3 candles' momentum, volume versus normal, and the
-stock's usual daily range. A ridge regression learns from past signals how these relate to the money each signal
-made after charges (capped at ±₹3,000 so one outlier can't dominate) and ranks new signals by expected net.
+stock's usual daily range.
+
+It learns **within each alert**: when several stocks fire at the same moment, only their differences matter for
+which one to take (time, Nifty and crowding are the same for all of them). So each signal's result (after charges,
+capped at ±₹3,000) and numbers are taken relative to the other signals of that alert, and a ridge regression learns
+which differences made one stock beat the others. Its score is ₹ more or less than the other stocks ready now.
 
 The Simulator trains it **walk-forward**: each day is picked with a model trained only on the days before it
-(nothing from the future), starting once 150 signals are learned. A run of 10+ days saves the final model to
-`data/model.json`; the live bot reloads that file automatically. `MODEL_MIN_SCORE=100` also skips signals the model
-expects to make less than ₹100 (empty = rank only). Without a model file the bot ranks by `fallen_least`.
+(nothing from the future), starting once 150 signals from alerts with 2+ stocks are learned. A run of 10+ days
+saves the final model to `data/model.json`; the live bot reloads that file automatically. `MODEL_MIN_SCORE=100`
+also skips stocks rated below +₹100 versus the others (empty = rank only). Ties and stocks
+without numbers keep Chartink's order; without a model file the bot uses Chartink's order.
 
 ## Scan regime (REGIME_LOOKBACK)
 With `REGIME_LOOKBACK=3` the bot follows **every** stock the scan sends, as if each were traded on its own with

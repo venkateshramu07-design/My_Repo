@@ -656,7 +656,8 @@ def simulate_range(base, alerts_by_day, client, progress=None, tests=None, rejec
         model_days.append(dict(day=d.isoformat(), signals_learned=len(learned), model=bool(model)))
         per.append(simulate(base, alerts_by_day[d], client, d, progress=say, tests=tests,
                             rejects=(rejects_by_day or {}).get(d), seeds=seeds, model=model))
-        learned += [(o["features"], o["net"]) for o in per[-1]["opportunities"]
+        learned += [(o["features"], o["net"], f'{o.get("book", "main")} {o.get("entry_at")}')
+                    for o in per[-1]["opportunities"]
                     if o.get("features") and o.get("net") is not None]
         if len(days) > 1:
             drop_day(d.isoformat())     # keep memory flat on long runs
