@@ -274,3 +274,21 @@ def test_short_memory_is_kept_apart_from_long(tmp_path):
     p = str(tmp_path / "short_signals.json")
     assert simulate_day.save_long_memory(p, {}, opps, "main") == 2
     assert [y for _, y in simulate_day.load_long_memory(p)["2026-11-27"]] == [50.0, -20.0]
+
+
+def test_short_only_run_keeps_remembered_long_days_in_the_long_model(monkeypatch):
+    """A run with no long signals on a day must not drop that day's remembered long signals from the long model."""
+    import datetime as dt
+    import simulate_day
+    s = dict(count=1, wins=1, losses=0, net=50.0, win_rate=100)
+    def fake(base, alerts, client, d, **kw):
+        o = dict(book="main", features={"moved": 1.0}, net=50.0, taken=True)
+        return dict(day=d.isoformat(), taken=s, missed=dict(s, count=0, net=0.0), all=s, reasons=[], opportunities=[o],
+                    current=dict(decisions=[]), alerts=dict(short=1, long=0), rules={}, curves=None)
+    monkeypatch.setattr(simulate_day, "simulate", fake)
+    monkeypatch.setattr(simulate_day, "drop_day", lambda d: None)
+    mem = {"2026-12-17": [[{"moved": 1.0}, 10.0]] * 60, "2026-12-18": [[{"moved": 2.0}, -5.0]] * 60}
+    res = simulate_day.simulate_range(type("C", (), {"margin_per_trade": 1})(), {dt.date(2026, 12, 18): []}, None,
+                                      prior_long=mem, prior_short={})
+    assert res["long_model"]["signals"] == 120      # 18 Dec's long signals stay: the run had none to replace them
+    assert res["short_model"]["signals"] == 1

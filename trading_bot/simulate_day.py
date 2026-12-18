@@ -796,6 +796,13 @@ def simulate_range(base, alerts_by_day, client, progress=None, tests=None, rejec
         learned_short += [(o["features"], o["net"]) for o in done if (o.get("book") or "main") == "main"]
         if len(days) > 1:
             drop_day(d.isoformat())     # keep memory flat on long runs
+    def _kept(mem, book):
+        """The final model's remembered signals: every memory day except the days this run replaced (the days
+        it has signals of that side for), so a short-only run never drops long days and the other way round."""
+        replaced = {r["day"] for r in per for o in r["opportunities"] if (o.get("book") or "main") == book
+                    and o.get("features") and o.get("net") is not None}
+        return [(f, y) for dd, v in sorted((mem or {}).items()) if dd not in replaced for f, y in v
+                if f and y is not None]
     zero = dict(count=0, wins=0, losses=0, net=0.0, win_rate=None)
     tot = {k: zero for k in ("taken", "missed", "all")}
     reasons, opps, decisions, daily = {}, [], [], []
@@ -829,8 +836,8 @@ def simulate_range(base, alerts_by_day, client, progress=None, tests=None, rejec
         tests={k: {r["day"]: r["tests"][k] for r in per if k in r.get("tests", {})}
                for k in {k for r in per for k in r.get("tests", {})}},
         model=_model_report(learned, model_days),
-        long_model=_model_report([x for _, x in prior] + learned_long, long_days, scorer.LONG_MIN_SIGNALS),
-        short_model=_model_report([x for _, x in prior_s] + learned_short, short_days, scorer.LONG_MIN_SIGNALS),
+        long_model=_model_report(_kept(prior_long, "long") + learned_long, long_days, scorer.LONG_MIN_SIGNALS),
+        short_model=_model_report(_kept(prior_short, "main") + learned_short, short_days, scorer.LONG_MIN_SIGNALS),
     )
 
 
