@@ -132,3 +132,23 @@ def test_replay_uses_the_circuit_limits_the_live_bot_saw(monkeypatch):
     lo, hi, price, day_lo, day_hi, est = hp.circuit_limits("UNOMINDA")
     assert (lo, hi, price, est) == (1240.0, 1520.0, 1381.5, False)
     simulate_day._live_circuits.clear()
+
+
+def test_trial_flags_rejected_orders(monkeypatch):
+    b = Bot(monkeypatch, paper_trial_start="2026-11-27")
+    b.store.add_trade(day="2026-11-27", symbol="IREDA", side="SELL", qty=1, scan_name="x",
+                      entry_time="2026-11-27T11:00:00+05:30", last_signal_at="2026-11-27T11:00:00+05:30",
+                      status="FAILED", book="main", note="RMS: stock not allowed for intraday short")
+    assert any("Groww rejected 1 order(s): IREDA (RMS: stock not allowed" in x for x in trial.day_checks(b.app.engine, "2026-11-27"))
+
+
+def test_simulator_tests_fewer_slots():
+    import dataclasses
+    import advisor
+    from engine import Book
+    from test_engine import make_cfg
+    cfg = make_cfg(max_open_trades=3, total_max_open=3)
+    vs = {v["key"]: v for v in advisor.entry_exit_variants(cfg, {"main": Book("main", "SELL", 2, 6, 1)})}
+    assert "slots=1" in vs and "slots=2" in vs and "slots=3" not in vs
+    c = dataclasses.replace(cfg, **vs["slots=1"]["over"])
+    assert c.total_max_open == c.max_open_trades == 1 and vs["slots=1"]["settings"]["TOTAL_MAX_OPEN"] == "1"

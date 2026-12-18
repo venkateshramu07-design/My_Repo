@@ -238,6 +238,12 @@ def entry_exit_variants(cfg, books):
         if p != sl:
             v(f"sl={p}", f"Stop-loss {p:g}%", f"stop-loss at {p:g}% instead of {sl:g}%", {"STOP_LOSS_PCT": f"{p:g}"},
               stop_loss_pct=p)
+    now_open = getattr(cfg, "total_max_open", 0) or cfg.max_open_trades
+    for n in (1, 2, 3):
+        if n != now_open:
+            v(f"slots={n}", f"{n} trade{'s' if n > 1 else ''} open at a time",
+              f"at most {n} trade{'s' if n > 1 else ''} open at the same time instead of {now_open}",
+              {"TOTAL_MAX_OPEN": str(n), "MAX_OPEN_TRADES": str(n)}, total_max_open=n, max_open_trades=n)
     every = cfg.alert_interval_minutes
     timeout = cfg.signal_timeout_minutes
     for t, title, change in ((every * 2 + 1, f"Wait {every * 2 + 1:g} min for a missing alert",

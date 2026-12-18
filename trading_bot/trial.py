@@ -55,6 +55,9 @@ def day_checks(engine, day):
                and not start <= t["entry_time"][11:16] <= end]
     if outside:
         out.append(f"entered outside {start}–{end}: {', '.join(outside)}")
+    failed = [f"{t['symbol']} ({(t.get('note') or 'rejected')[:60]})" for t in trades if t["status"] == "FAILED"]
+    if failed:
+        out.append(f"Groww rejected {len(failed)} order(s): {', '.join(failed)}")
     errors = [e for e in store.events(500) if str(e.get("at", "")).startswith(day) and e.get("level") == "critical"]
     if errors:
         out.append(f"{len(errors)} bot error(s), first: {str(errors[-1]['text'])[:120]}")
