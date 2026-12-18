@@ -219,6 +219,12 @@ the trial's days and sends the changes that made more in both halves (or "keep y
 (paper total not positive, more than 2 days where paper and replay disagree, or any day with problems). The Rules
 tab shows the trial. Empty = off.
 
+## Long paper replay (LONG_ENABLED=false)
+While the long side is off, alerts sent to `/webhook-long/<secret>` are logged but never traded. Every evening
+(with the paper-trial check) the bot replays that day's long alerts in the Simulator with Groww prices and the long
+side's rules (LONG_MAX_OPEN own slots, same exits and limits), and sends "📈 Long paper" to Telegram with the day
+and the running total. It never touches the real bot or the short side, live or paper.
+
 ## Signal model (PICK_ORDER=model, MODEL_MIN_SCORE)
 For every signal the bot measures 19 things from the alert and Groww: time of day, how many stocks are in the
 alert and the stock's place in the list, whether it is a fresh signal and how often it fired today, how far it has

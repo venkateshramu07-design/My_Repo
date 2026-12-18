@@ -847,7 +847,7 @@ def code_version():
         return "unknown"
 
 
-def start_job(engine, store, day_from, day_to=None, uploads=None):
+def start_job(engine, store, day_from, day_to=None, uploads=None, only_books=None):
     """uploads: {"main": csv_text, "long": csv_text} to replay Chartink exports instead of the logged live alerts."""
     from dashboard import _groww
     day_to = day_to or day_from
@@ -884,6 +884,8 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
                 day = datetime.strptime(d, "%Y-%m-%d").date()
                 if day_from <= day <= day_to:
                     a = parse_alerts(store.alerts_on(d))
+                    if only_books:
+                        a = [x for x in a if x[1] in only_books]
                     if a:
                         by_day[day] = a
                         rejects_by_day[day] = real_rejects(store, d)

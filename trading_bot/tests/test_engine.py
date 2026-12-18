@@ -507,7 +507,11 @@ def both(monkeypatch, **over):
 
 
 def test_long_webhook_is_off_unless_enabled(bot):
-    assert bot.client.post(f"/webhook-long/{SECRET}", json={"stocks": "INFY"}).status_code == 404
+    r = bot.client.post(f"/webhook-long/{SECRET}", json={"stocks": "INFY"})
+    assert r.status_code == 200 and "long paper replay" in r.get_json()["result"]
+    assert bot.broker.orders == [] and not bot.store.active_trades()          # never traded
+    assert [a[2] for a in bot.store.alerts_on("2026-11-27")] == ["long"]      # kept for the long paper replay
+    assert bot.client.post(f"/webhook-long/wrong", json={"stocks": "INFY"}).status_code == 404
 
 
 def test_long_and_short_are_independent(monkeypatch):

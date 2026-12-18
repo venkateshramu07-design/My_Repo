@@ -173,3 +173,34 @@ def test_circuit_band_is_kept_between_runs():
     assert simulate_day.circuit_band(G(90.0, 110.0), "AAA", today="2026-12-19") == 0.05
     simulate_day.load_bands(Store(":memory:"))
     simulate_day._bands.clear()
+
+
+def test_long_paper_replay_runs_beside_the_short_trial(monkeypatch):
+    from datetime import datetime as _dt
+    import simulate_day
+    from test_engine import IST, SECRET
+
+    class Client:
+        EXCHANGE_NSE, SEGMENT_CASH = "NSE", "CASH"
+        def get_historical_candle_data(self, trading_symbol, **k):
+            start = int(_dt(2026, 11, 27, 9, 15, tzinfo=IST).timestamp())
+            # rises 0.1% a minute until 11:30, so longs win
+            return {"candles": [[start + 60 * i, 1000 * (1 + 0.001 * min(i, 135)), 0, 0, 1000 * (1 + 0.001 * min(i + 1, 135)), 1]
+                                for i in range(375)]}
+
+    class Data:
+        def ltp(self, s): return None
+        def client(self): return Client()
+    b = Bot(monkeypatch, paper_trial_start="2026-11-27", long_max_open=1)
+    b.broker.data = Data()
+    simulate_day._candles.clear()
+    for hhmm, stocks in (("11:00", "DABUR"), ("11:15", "DABUR"), ("11:30", "")):
+        b.at(hhmm)
+        b.client.post(f"/webhook-long/{SECRET}", json={"stocks": stocks, "trigger_prices": "1000" if stocks else ""})
+    assert not b.store.trades_on("2026-11-27")                       # the real bot traded nothing
+    r = trial.long_replay(b.app.engine, "2026-11-27")
+    assert r["count"] == 1 and r["net"] > 0 and r["trades"][0].startswith("DABUR +₹")
+    text = trial.long_evening(b.app.engine, "2026-11-27", sim=lambda e, d: r)
+    assert "Long paper" in text and "1 trade(s)" in text and trial.long_state(b.store)["total"] == r["net"]
+    # the short trial's replay ignores the long alerts
+    assert trial.replay(b.app.engine, "2026-11-27")["trades"] == []

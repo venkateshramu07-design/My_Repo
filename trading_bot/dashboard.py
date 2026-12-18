@@ -187,6 +187,14 @@ def _regime_state(engine):
     return out
 
 
+def _long_paper_state(engine):
+    try:
+        import trial
+        return None if "long" in engine.books else trial.long_state(engine.store)
+    except Exception:
+        return None
+
+
 def _trial_state(engine):
     try:
         import trial
@@ -581,6 +589,7 @@ def build(engine, store, cfg):
             regime=_regime_state(engine),
             model=_model_state(engine),
             trial=_trial_state(engine),
+            long_paper=_long_paper_state(engine),
             model_min_score=getattr(cfg, "model_min_score", None),
             profit_lock=getattr(cfg, "profit_lock", 0) or 0,
             target_pct=getattr(cfg, "target_pct", 0) or 0,

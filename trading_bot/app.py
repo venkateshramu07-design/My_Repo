@@ -70,11 +70,15 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
 
     def receive(secret, book):
         check_secret(secret)
-        if book not in engine.books:
-            abort(404)
         payload = request.get_json(silent=True)
         if payload is None:  # some senders post form data
             payload = request.form.to_dict() or {}
+        if book not in engine.books:
+            if book == "long":   # long side off: keep the alert for the long paper replay, never trade it
+                store.log_alert(engine.now().isoformat(timespec="seconds"), json.dumps(payload), book)
+                log.info("Alert [long, paper only] %s: %s", payload.get("scan_name"), payload.get("stocks"))
+                return jsonify(ok=True, result="logged for the long paper replay (LONG_ENABLED=false)")
+            abort(404)
         alert_id = store.log_alert(engine.now().isoformat(timespec="seconds"), json.dumps(payload), book)
         log.info("Alert [%s] %s: %s", book, payload.get("scan_name"), payload.get("stocks"))
         def run():

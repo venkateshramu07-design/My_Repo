@@ -194,7 +194,7 @@ def weekly(engine, start, end, wait=7200):
         if _time.monotonic() - t0 > wait:
             return None
         _time.sleep(30)
-    j = simulate_day.start_job(engine, engine.store, d0, d1)
+    j = simulate_day.start_job(engine, engine.store, d0, d1, only_books=("main",))
     while j.get("state") == "running":
         if _time.monotonic() - t0 > wait:
             return None
@@ -219,6 +219,71 @@ def due(engine, now):
     return day
 
 
+def long_replay(engine, day):
+    """LONG_ENABLED=false: the day's logged long-scan alerts replayed in the Simulator with Groww prices and the
+    long side's rules (LONG_MAX_OPEN own slots, same exits), as if the long side had traded on paper on its own.
+    It never touches the real bot. dict(net, count, wins, trades) or None without long alerts."""
+    import dataclasses
+    import simulate_day
+    from dashboard import _groww
+    alerts = [a for a in simulate_day.parse_alerts(engine.store.alerts_on(day)) if a[1] == "long"]
+    if not alerts:
+        return None
+    g = _groww(engine)
+    if g is None:
+        return dict(error="Groww keys aren't set")
+    d = datetime.strptime(day, "%Y-%m-%d").date()
+    cfg = dataclasses.replace(engine.cfg, long_enabled=True, first_one_each_side=False,
+                              long_max_open=int(getattr(engine.cfg, "long_max_open", 0) or 1))
+    simulate_day.use_live_circuits(engine.store, [day])
+    simulate_day.load_bands(engine.store)
+    res = simulate_day.simulate_range(cfg, {d: alerts}, g.client())
+    simulate_day.save_bands(engine.store)
+    taken = [o for o in res["opportunities"] if o.get("taken") and o.get("book") == "long"]
+    return dict(net=round(sum(o["net"] or 0 for o in taken), 2), count=len(taken),
+                wins=sum(1 for o in taken if (o["net"] or 0) > 0),
+                trades=[f"{o['symbol']} {money(o['net'] or 0)}" for o in taken])
+
+
+def long_state(store):
+    try:
+        days = json.loads(store.get_setting("long_paper") or "{}")
+    except ValueError:
+        days = {}
+    if not days:
+        return None
+    vals = [v for _, v in sorted(days.items())]
+    return dict(days=len(vals), total=round(sum(v["net"] for v in vals), 2), trades=sum(v["count"] for v in vals),
+                wins=sum(v["wins"] for v in vals), worst_day=min(v["net"] for v in vals),
+                since=min(days))
+
+
+def long_evening(engine, day, sim=None):
+    """The long paper day saved and its Telegram text, or None when the long scan sent nothing today."""
+    if "long" in engine.books:
+        return None      # the long side trades for real (LONG_ENABLED=true): nothing to replay
+    try:
+        r = (sim or long_replay)(engine, day)
+    except Exception as e:
+        r = dict(error=f"{type(e).__name__}: {str(e)[:150]}")
+    if r is None:
+        return None
+    if "error" in r:
+        return f"📈 Long paper replay failed: {r['error']}"
+    try:
+        days = json.loads(engine.store.get_setting("long_paper") or "{}")
+    except ValueError:
+        days = {}
+    days[day] = dict(net=r["net"], count=r["count"], wins=r["wins"])
+    engine.store.set_setting("long_paper", json.dumps(days, sort_keys=True))
+    st = long_state(engine.store)
+    lines = [f"📈 Long paper (Simulator, not traded) {day}",
+             f"Today: {money(r['net'])} on {r['count']} trade(s)" + (f": {', '.join(r['trades'])}" if r["trades"] else ""),
+             f"Since {st['since']}: {money(st['total'])} in {st['days']} day(s), {st['trades']} trades, "
+             f"{st['wins']} won, worst day {money(st['worst_day'])}"]
+    return "\n".join(lines)
+
+
 def run(engine, day):
     """The evening check (and on Fridays / the last day, the weekly Simulator run), sent to Telegram."""
     if not _running.acquire(blocking=False):
@@ -231,6 +296,9 @@ def run(engine, day):
             text = weekly(engine, st["start"], day)
             if text:
                 engine.notify(text)
+        text = long_evening(engine, day)
+        if text:
+            engine.notify(text)
     except Exception:
         log.exception("Paper trial check failed")
     finally:
