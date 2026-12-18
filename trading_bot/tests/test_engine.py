@@ -2111,6 +2111,23 @@ def test_reset_dashboard_backs_up_and_clears(tmp_path):
     assert S(backup).trades_on("2026-12-10")
 
 
+def test_reset_trades_only_keeps_earlier_alerts(tmp_path):
+    import reset_dashboard
+    from store import Store as S
+    db = str(tmp_path / "trades.db")
+    s = S(db)
+    s.add_trade(day="2026-12-18", symbol="A", side="SELL", qty=1, scan_name="x", entry_time="2026-12-18T09:30:00+05:30",
+                last_signal_at="2026-12-18T09:30:00+05:30", status="CLOSED", book="main")
+    s.log_alert("2026-12-17T10:00:00+05:30", '{"stocks": "A"}')
+    s.log_alert("2026-12-18T10:00:00+05:30", '{"stocks": "A"}')
+    s.set_setting("paper_trial", "{}")
+    s.set_setting("halted_at", "x")
+    reset_dashboard.reset(db, trades_only=True, today="2026-12-18")
+    s2 = S(db)
+    assert not s2.trades_on("2026-12-18") and s2.alert_days() == ["2026-12-17"]
+    assert s2.get_setting("paper_trial") is None and s2.get_setting("halted_at") == "x"
+
+
 def test_exit_avg_skips_groww_empty_position_record(monkeypatch):
     from broker import GrowwBroker
 
