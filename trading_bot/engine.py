@@ -1571,6 +1571,11 @@ class Engine:
                 self.check_daily_summary()
             except Exception:
                 self.log.exception("Daily summary failed")
+            try:
+                import trial
+                trial.check(self)
+            except Exception:
+                self.log.exception("Paper trial check failed")
 
     GROWW_DOWN_WARN_SECONDS = 120
 

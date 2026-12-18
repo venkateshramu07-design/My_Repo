@@ -1,0 +1,112 @@
+import threading
+
+import trial
+from test_engine import Bot
+
+
+def _day(monkeypatch, replay_net, replay_trades, **over):
+    b = Bot(monkeypatch, paper_trial_start="2026-11-27", paper_trial_days=2, **over)
+    sent = []
+    b.app.engine.notify = sent.append
+    monkeypatch.setattr(trial, "replay", lambda e, d: dict(net=replay_net, trades=replay_trades))
+    monkeypatch.setattr(trial, "weekly", lambda e, s, d: "WEEKLY")
+    b.broker.ltp = lambda s: 1000.0
+    b.at("11:00")
+    b.alert("ADANIGREEN", "1000")
+    b.broker.ltp = lambda s: 990.0
+    b.at("15:15"); b.tick()                       # square-off closes it with a profit
+    return b, sent
+
+
+def test_trial_waits_until_after_the_square_off_and_runs_once(monkeypatch):
+    b, sent = _day(monkeypatch, 0, [])
+    monkeypatch.setattr(threading, "Thread", lambda target, args, **k: type("T", (), {"start": lambda s: target(*args)})())
+    b.at("15:30"); b.tick()
+    assert not any("Paper trial" in m for m in sent)
+    b.at("15:40"); b.tick(); b.tick()
+    assert sum("Paper trial day 1 of 2" in m for m in sent) == 1
+
+
+def test_trial_day_matches_the_replay(monkeypatch):
+    b, sent = _day(monkeypatch, None, ["ADANIGREEN"])
+    e = b.app.engine
+    paper = round(e.day_pnl(e.now(), live=False), 2)
+    monkeypatch.setattr(trial, "replay", lambda e, d: dict(net=paper + 300, trades=["ADANIGREEN"]))
+    b.at("15:40")
+    trial.run(e, "2026-11-27")
+    assert sent[-1] == "WEEKLY"                   # 27 Nov is a Friday: the full Simulator check follows
+    text = sent[-2]
+    assert "Paper trial day 1 of 2" in text and "✅ matches" in text and "✅ all fine" in text
+    st = trial.state(e.cfg, e.store)
+    assert st["day_n"] == 1 and st["verdict"] is None and st["total"] == paper > 0
+
+
+def test_trial_flags_a_mismatch_and_the_verdict(monkeypatch):
+    b, sent = _day(monkeypatch, -5000, ["ADANIGREEN", "SBIN"])
+    e = b.app.engine
+    b.at("15:40")
+    trial.run(e, "2026-11-27")
+    assert "DOES NOT MATCH" in sent[-2] and "Replay traded, bot didn't: SBIN" in sent[-2]
+    # second day: an open trade left after the square-off is a problem; day 2 of 2 gives the verdict
+    b.at("11:00", day=30)
+    b.broker.ltp = lambda s: 1000.0
+    b.alert("INFY", "1000")
+    e.store.trades_on("2026-11-30")   # still OPEN: no tick at the square-off
+    b.at("15:40", day=30)
+    trial.run(e, "2026-11-30")
+    assert "still open after 15:15: INFY" in sent[-2] and "NOT READY" in sent[-2]
+    assert sent[-1] == "WEEKLY"                   # the last trial day also runs the full Simulator check
+    st = trial.state(e.cfg, e.store)
+    assert st["verdict"] == "NOT READY" and st["issue_days"] == ["2026-11-30"]
+
+
+def test_trial_ready_verdict_and_weekly_text(monkeypatch):
+    b, sent = _day(monkeypatch, None, ["ADANIGREEN"])
+    e = b.app.engine
+    days = {d: dict(day=d, paper=1500.0, trades=["A"], issues=[], replay=1400.0, match=True,
+                    only_replay=[], only_paper=[]) for d in ("2026-11-27", "2026-11-30")}
+    trial._save(e.store, days)
+    st = trial.state(e.cfg, e.store)
+    assert st["verdict"] == "READY" and st["total"] == 3000
+    res = dict(days=2, taken=dict(net=3000.0, count=4, win_rate=75), advice=dict(
+        need=500, base_full=dict(first_half=1000, second_half=2000),
+        exit_tests=[dict(title="Stop-loss 2%", delta=900, first_half=1500, second_half=2400, lucky=False),
+                    dict(title="Take profit at 1%", delta=800, first_half=500, second_half=3300, lucky=False),
+                    dict(title="Pick by the signal model (learned from earlier days)", delta=-200,
+                         first_half=900, second_half=1900)]))
+    w = trial.weekly_message(res, "2026-11-27", "2026-11-30")
+    assert "Stop-loss 2%: +₹900" in w and "Take profit" not in w and "Signal model vs your picking: -₹200" in w
+
+
+def test_trial_off_and_in_the_simulator(monkeypatch):
+    b = Bot(monkeypatch)
+    b.at("15:40")
+    assert trial.check(b.app.engine) is False and trial.state(b.app.engine.cfg, b.store) is None
+    b2 = Bot(monkeypatch, paper_trial_start="2026-11-27")
+    b2.app.engine.quiet = True
+    assert trial.check(b2.app.engine) is False
+
+
+def test_trial_replay_uses_the_logged_alerts(monkeypatch):
+    from datetime import datetime as _dt
+    import simulate_day
+    from test_engine import IST
+
+    class Client:
+        EXCHANGE_NSE, SEGMENT_CASH = "NSE", "CASH"
+        def get_historical_candle_data(self, trading_symbol, **k):
+            start = int(_dt(2026, 11, 27, 9, 15, tzinfo=IST).timestamp())
+            return {"candles": [[start + 60 * i, 1000 * (1 - 0.001 * min(i, 135)), 0, 0, 1000 * (1 - 0.001 * min(i + 1, 135)), 1]
+                                for i in range(375)]}
+
+    class Data:
+        def ltp(self, s): return None
+        def client(self): return Client()
+    b = Bot(monkeypatch, paper_trial_start="2026-11-27")
+    b.broker.data = Data()
+    simulate_day._candles.clear()
+    for hhmm, stocks in (("11:00", "AAA"), ("11:15", "AAA"), ("11:30", "")):
+        b.at(hhmm)
+        b.alert(stocks, "1000" if stocks else "")
+    r = trial.replay(b.app.engine, "2026-11-27")
+    assert r["trades"] == ["AAA"] and r["net"] != 0

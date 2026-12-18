@@ -1,7 +1,7 @@
 """Settings, read from environment variables (or a .env file next to this one)."""
 import os
 from dataclasses import dataclass
-from datetime import time
+from datetime import datetime, time
 from pathlib import Path
 
 try:
@@ -98,6 +98,8 @@ class Config:
     max_alert_stocks: int = 0            # no new entries from an alert listing more than this many stocks (0 = off)
     regime_lookback: int = 0             # trade only while the scan's last N finished signals made money together (0 = off)
     model_min_score: object = None       # PICK_ORDER=model: skip signals the model expects to make less than this ₹ (None = off)
+    paper_trial_start: str = ""          # PAPER_TRIAL_START=YYYY-MM-DD: automatic paper-trial checks from that day ("" = off)
+    paper_trial_days: int = 10           # trading days in the paper trial before the go-live verdict
     record_features: bool = False        # describe every entry with the signal model's numbers (the Simulator sets it)
     # long side only: its own entry window (None = ENTRY_START / ENTRY_END) and its own open-trade limit
     # (0 = shares TOTAL_MAX_OPEN with the shorts; >0 = up to this many longs open, not counted in TOTAL_MAX_OPEN)
@@ -178,6 +180,8 @@ class Config:
         cfg.regime_lookback = int(os.getenv("REGIME_LOOKBACK", "0").strip() or 0)
         raw = os.getenv("MODEL_MIN_SCORE", "").strip().lower()
         cfg.model_min_score = float(raw) if raw not in ("", "off", "none") else None
+        cfg.paper_trial_start = os.getenv("PAPER_TRIAL_START", "").strip()
+        cfg.paper_trial_days = int(os.getenv("PAPER_TRIAL_DAYS", "10").strip() or 10)
         cfg.long_entry_start = _time("LONG_ENTRY_START", "09:15") if os.getenv("LONG_ENTRY_START", "").strip() else None
         cfg.long_entry_end = _time("LONG_ENTRY_END", "15:00") if os.getenv("LONG_ENTRY_END", "").strip() else None
         cfg.long_max_open = int(os.getenv("LONG_MAX_OPEN", "0").strip() or 0)
@@ -224,6 +228,13 @@ class Config:
             raise ValueError("PROFIT_LOCK can't be negative (0 turns it off)")
         if self.short_nifty_below is not None and not -10 <= self.short_nifty_below <= 10:
             raise ValueError("SHORT_NIFTY_BELOW must be between -10 and 10 (empty = off), e.g. -0.5")
+        if self.paper_trial_start:
+            try:
+                datetime.strptime(self.paper_trial_start, "%Y-%m-%d")
+            except ValueError:
+                raise ValueError("PAPER_TRIAL_START must be a date like 2026-12-21 (empty = off)")
+        if not 1 <= self.paper_trial_days <= 60:
+            raise ValueError("PAPER_TRIAL_DAYS must be 1 to 60")
         if not 0 <= self.regime_lookback <= 20:
             raise ValueError("REGIME_LOOKBACK must be 0 (off) to 20")
         if not 0 <= self.max_alert_stocks <= 100:

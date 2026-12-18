@@ -1,0 +1,246 @@
+"""Automatic paper trial (PAPER_TRIAL_START, PAPER_TRIAL_DAYS): the bot checks itself, so nobody has to.
+
+Every trading evening after the square-off it:
+  * checks the day: trades still open after the square-off, entries outside the entry window, bot errors, a loss
+    beyond the daily loss limit;
+  * replays the day's live Chartink alerts in the Simulator (Groww prices) and compares the paper P&L and the
+    stocks traded with the replay: they should agree, a big gap means something went wrong live;
+  * sends one Telegram message with the day and the trial so far.
+Every Friday (and on the trial's last day) it also runs the full Simulator with all rule tests on the trial's days
+and sends what it found. After PAPER_TRIAL_DAYS trading days it sends the verdict: READY for live, or NOT READY
+with the reasons.
+"""
+import json
+import logging
+import threading
+import time as _time
+from datetime import datetime, timedelta
+
+log = logging.getLogger("engine.trial")
+
+CHECK_DELAY_MINUTES = 20        # after the square-off (the day summary goes at +5)
+MATCH_RUPEES = 1000             # paper and replay agree when within ₹1,000 or 25% of the replay, whichever is more
+MATCH_SHARE = 0.25
+MAX_MISMATCH_DAYS = 2           # more days than this where paper and replay disagree: not ready
+_running = threading.Lock()
+
+
+def _log(store):
+    try:
+        return json.loads(store.get_setting("paper_trial") or "{}")
+    except ValueError:
+        return {}
+
+
+def _save(store, days):
+    store.set_setting("paper_trial", json.dumps(days, sort_keys=True))
+
+
+def active(cfg, day):
+    start = getattr(cfg, "paper_trial_start", "")
+    return bool(start) and day >= start
+
+
+def day_checks(engine, day):
+    """Problems of one day found in the bot's own records: [text]."""
+    cfg, store = engine.cfg, engine.store
+    out = []
+    trades = store.trades_on(day)
+    still_open = [t["symbol"] for t in trades if t["status"] == "OPEN"]
+    if still_open:
+        out.append(f"still open after {cfg.square_off_time:%H:%M}: {', '.join(still_open)}")
+    start, end = f"{cfg.entry_start:%H:%M}", f"{cfg.entry_end:%H:%M}"
+    outside = [f"{t['symbol']} {t['entry_time'][11:16]}" for t in trades
+               if t["status"] in ("OPEN", "CLOSED") and t.get("entry_time")
+               and not start <= t["entry_time"][11:16] <= end]
+    if outside:
+        out.append(f"entered outside {start}–{end}: {', '.join(outside)}")
+    errors = [e for e in store.events(500) if str(e.get("at", "")).startswith(day) and e.get("level") == "critical"]
+    if errors:
+        out.append(f"{len(errors)} bot error(s), first: {str(errors[-1]['text'])[:120]}")
+    return out
+
+
+def replay(engine, day):
+    """The day's live alerts replayed in the Simulator: dict(net, trades=[symbols]) or dict(error=...)."""
+    import simulate_day
+    from dashboard import _groww
+    g = _groww(engine)
+    if g is None:
+        return dict(error="Groww keys aren't set")
+    alerts = simulate_day.parse_alerts(engine.store.alerts_on(day))
+    if not alerts:
+        return dict(net=0.0, trades=[])
+    d = datetime.strptime(day, "%Y-%m-%d").date()
+    res = simulate_day.simulate_range(engine.cfg, {d: alerts}, g.client(),
+                                      rejects_by_day={d: simulate_day.real_rejects(engine.store, day)})
+    taken = sorted({o["symbol"] for o in res["opportunities"] if o.get("taken")})
+    return dict(net=round(res["taken"]["net"], 2), trades=taken)
+
+
+def evening(engine, day, sim=None):
+    """The day's record: paper P&L, checks, replay comparison. Saved in the trial log and returned."""
+    store = engine.store
+    end = datetime.combine(datetime.strptime(day, "%Y-%m-%d").date(), engine.cfg.square_off_time)
+    end = end.replace(tzinfo=engine.now().tzinfo) + timedelta(minutes=CHECK_DELAY_MINUTES)
+    paper = round(engine.day_pnl(end, live=False), 2)
+    traded = sorted({t["symbol"] for t in store.trades_on(day) if t["status"] in ("OPEN", "CLOSED")})
+    rec = dict(day=day, paper=paper, trades=traded, issues=day_checks(engine, day))
+    limit = engine.cfg.daily_loss_limit or 0
+    if limit and paper < -limit * 1.1:
+        rec["issues"].append(f"lost ₹{-paper:,.0f}, beyond the ₹{limit:,.0f} daily loss limit")
+    try:
+        r = (sim or replay)(engine, day)
+    except Exception as e:
+        r = dict(error=f"{type(e).__name__}: {str(e)[:150]}")
+    if "error" in r:
+        rec["replay_error"] = r["error"]
+    else:
+        rec["replay"] = r["net"]
+        rec["only_replay"] = [s for s in r["trades"] if s not in traded]
+        rec["only_paper"] = [s for s in traded if s not in r["trades"]]
+        rec["match"] = abs(paper - r["net"]) <= max(MATCH_RUPEES, MATCH_SHARE * abs(r["net"]))
+    days = _log(store)
+    days[day] = rec
+    _save(store, days)
+    return rec
+
+
+def state(cfg, store):
+    """The trial so far: dict(day_n, of, total, mismatches, issue_days, verdict, reasons) or None when off."""
+    if not getattr(cfg, "paper_trial_start", ""):
+        return None
+    days = [v for k, v in sorted(_log(store).items()) if k >= cfg.paper_trial_start]
+    total = round(sum(v["paper"] for v in days), 2)
+    mism = [v["day"] for v in days if v.get("match") is False]
+    issue_days = [v["day"] for v in days if v.get("issues")]
+    out = dict(start=cfg.paper_trial_start, day_n=len(days), of=cfg.paper_trial_days, total=total,
+               replay_total=round(sum(v.get("replay") or 0 for v in days), 2), mismatches=mism, issue_days=issue_days,
+               worst_day=min((v["paper"] for v in days), default=0), verdict=None, reasons=[])
+    if len(days) >= cfg.paper_trial_days:
+        reasons = []
+        if total <= 0:
+            reasons.append(f"paper total ₹{total:,.0f} is not positive")
+        if len(mism) > MAX_MISMATCH_DAYS:
+            reasons.append(f"paper and replay disagreed on {len(mism)} days ({', '.join(mism)})")
+        if issue_days:
+            reasons.append(f"problems on {len(issue_days)} day(s): {', '.join(issue_days)}")
+        out.update(verdict="NOT READY" if reasons else "READY", reasons=reasons)
+    return out
+
+
+def money(v):
+    return f"{'+' if v >= 0 else '-'}₹{abs(v):,.0f}"
+
+
+def message(rec, st):
+    lines = [f"📋 Paper trial day {st['day_n']} of {st['of']} ({rec['day']})",
+             f"Today: {money(rec['paper'])} on {len(rec['trades'])} stock(s)"]
+    if "replay" in rec:
+        lines.append(f"Simulator replay of today: {money(rec['replay'])} → "
+                     + ("✅ matches" if rec["match"] else "⚠️ DOES NOT MATCH"))
+        if rec["only_replay"]:
+            lines.append(f"  Replay traded, bot didn't: {', '.join(rec['only_replay'])}")
+        if rec["only_paper"]:
+            lines.append(f"  Bot traded, replay didn't: {', '.join(rec['only_paper'])}")
+    else:
+        lines.append(f"Simulator replay failed: {rec.get('replay_error')}")
+    lines.append("Checks: " + ("✅ all fine" if not rec["issues"] else "⚠️ " + "; ".join(rec["issues"])))
+    lines.append(f"Trial so far: {money(st['total'])} in {st['day_n']} day(s), worst day {money(st['worst_day'])}")
+    if st["verdict"] == "READY":
+        lines.append("✅ VERDICT: READY for live trading. Ask Claude for the go-live command.")
+    elif st["verdict"]:
+        lines.append("❌ VERDICT: NOT READY: " + "; ".join(st["reasons"]) + ". Send this message to Claude.")
+    if st["verdict"] and st["day_n"] > st["of"]:
+        lines[-1] += f" (trial ended on day {st['of']}; still checking every day)"
+    return "\n".join(lines)
+
+
+def weekly_message(res, start, end):
+    """The full Simulator run on the trial's days: your result and the changes that beat it in both halves."""
+    A = res.get("advice") or {}
+    base = A.get("base_full") or {}
+    lines = [f"🔬 Weekly Simulator check {start} to {end} ({res.get('days')} days, live alerts)",
+             f"Your rules: {money(res['taken']['net'])} ({res['taken']['count']} trades, "
+             f"{res['taken'].get('win_rate') or 0}% won)"]
+    need = A.get("need") or 0
+    better = [x for x in A.get("exit_tests") or []
+              if x.get("delta", 0) >= max(need, 1) and not x.get("lucky")
+              and x.get("first_half", 0) > base.get("first_half", 0) and x.get("second_half", 0) > base.get("second_half", 0)]
+    if better:
+        lines.append("Changes that made more in BOTH halves (send this to Claude before changing anything):")
+        lines += [f"  • {x['title']}: {money(x['delta'])}" for x in better[:3]]
+    else:
+        lines.append("✅ No change beat your rules in both halves: keep them.")
+    m = next((x for x in A.get("exit_tests") or [] if x.get("title", "").startswith("Pick by the signal model")), None)
+    if m:
+        lines.append(f"Signal model vs your picking: {money(m['delta'])}")
+    lines.append("Full results: dashboard → Simulator tab (Export to send to Claude).")
+    return "\n".join(lines)
+
+
+def weekly(engine, start, end, wait=7200):
+    """Runs the dashboard's Simulator job on the trial's days and returns its Telegram text (None if it couldn't)."""
+    import simulate_day
+    d0, d1 = (datetime.strptime(x, "%Y-%m-%d").date() for x in (start, end))
+    t0 = _time.monotonic()
+    while simulate_day.job_status().get("state") == "running":     # someone is using the Simulator: wait
+        if _time.monotonic() - t0 > wait:
+            return None
+        _time.sleep(30)
+    j = simulate_day.start_job(engine, engine.store, d0, d1)
+    while j.get("state") == "running":
+        if _time.monotonic() - t0 > wait:
+            return None
+        _time.sleep(15)
+        j = simulate_day.job_status()
+    if j.get("state") != "done":
+        return f"🔬 Weekly Simulator check failed: {j.get('error')}"
+    return weekly_message(j["result"], start, end)
+
+
+def due(engine, now):
+    """The trading day to check now (once, CHECK_DELAY_MINUTES after the square-off), else None."""
+    cfg = engine.cfg
+    day = now.date().isoformat()
+    if now.weekday() >= 5 or not active(cfg, day):
+        return None
+    at = datetime.combine(now.date(), cfg.square_off_time) + timedelta(minutes=CHECK_DELAY_MINUTES)
+    if now.replace(tzinfo=None) < at or engine.store.get_setting("paper_trial_checked") == day:
+        return None
+    if not engine.store.alerts_on(day) and not engine.store.trades_on(day):
+        return None     # a holiday or no alerts at all: not a trial day
+    return day
+
+
+def run(engine, day):
+    """The evening check (and on Fridays / the last day, the weekly Simulator run), sent to Telegram."""
+    if not _running.acquire(blocking=False):
+        return
+    try:
+        rec = evening(engine, day)
+        st = state(engine.cfg, engine.store)
+        engine.notify(message(rec, st))
+        if datetime.strptime(day, "%Y-%m-%d").weekday() == 4 or st["day_n"] == st["of"]:
+            text = weekly(engine, st["start"], day)
+            if text:
+                engine.notify(text)
+    except Exception:
+        log.exception("Paper trial check failed")
+    finally:
+        _running.release()
+
+
+def check(engine, background=True):
+    """Called from the bot's timer: starts the evening check once per trading day."""
+    if engine.quiet:        # the Simulator's own engines never run the trial
+        return False
+    day = due(engine, engine.now())
+    if not day:
+        return False
+    engine.store.set_setting("paper_trial_checked", day)
+    if background:
+        threading.Thread(target=run, args=(engine, day), daemon=True, name="simulator").start()
+    else:
+        run(engine, day)
+    return True

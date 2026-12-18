@@ -187,6 +187,14 @@ def _regime_state(engine):
     return out
 
 
+def _trial_state(engine):
+    try:
+        import trial
+        return trial.state(engine.cfg, engine.store)
+    except Exception:
+        return None
+
+
 def _model_state(engine):
     """The saved signal model for the Rules tab: signals learned, when trained, strongest factors."""
     if getattr(engine.cfg, "pick_order", "") != "model" or not hasattr(engine, "current_model"):
@@ -572,6 +580,7 @@ def build(engine, store, cfg):
             regime_lookback=int(getattr(cfg, "regime_lookback", 0) or 0),
             regime=_regime_state(engine),
             model=_model_state(engine),
+            trial=_trial_state(engine),
             model_min_score=getattr(cfg, "model_min_score", None),
             profit_lock=getattr(cfg, "profit_lock", 0) or 0,
             target_pct=getattr(cfg, "target_pct", 0) or 0,

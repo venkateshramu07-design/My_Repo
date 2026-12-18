@@ -208,6 +208,17 @@ If your scan has 1-minute conditions, Chartink exports its backtest on 1-minute 
 only the candles that end at your live alert times (every `ALERT_INTERVAL_MINUTES`, e.g. 10:00, 10:05 ...), so the
 replay sees the same alerts as the bot.
 
+## Automatic paper trial (PAPER_TRIAL_START, PAPER_TRIAL_DAYS)
+With `PAPER_TRIAL_START=2026-12-21` the bot checks itself every trading evening (20 min after the square-off) and
+sends one Telegram message: the day's paper P&L, a Simulator replay of the day's live alerts with Groww prices
+(they should match: a big gap, or stocks only one of them traded, means something went wrong live), and checks
+for trades left open after the square-off, entries outside the entry window, bot errors and a loss beyond the
+daily loss limit. Every Friday and on the last trial day it also runs the full Simulator with all rule tests on
+the trial's days and sends the changes that made more in both halves (or "keep your rules"). After
+`PAPER_TRIAL_DAYS` (default 10) trading days it sends the verdict: READY for live, or NOT READY with the reasons
+(paper total not positive, more than 2 days where paper and replay disagree, or any day with problems). The Rules
+tab shows the trial. Empty = off.
+
 ## Signal model (PICK_ORDER=model, MODEL_MIN_SCORE)
 For every signal the bot measures 19 things from the alert and Groww: time of day, how many stocks are in the
 alert and the stock's place in the list, whether it is a fresh signal and how often it fired today, how far it has
