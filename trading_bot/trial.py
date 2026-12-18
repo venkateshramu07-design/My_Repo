@@ -76,8 +76,10 @@ def replay(engine, day):
         return dict(net=0.0, trades=[])
     d = datetime.strptime(day, "%Y-%m-%d").date()
     simulate_day.use_live_circuits(engine.store, [day])
+    simulate_day.load_bands(engine.store)
     res = simulate_day.simulate_range(engine.cfg, {d: alerts}, g.client(),
                                       rejects_by_day={d: simulate_day.real_rejects(engine.store, day)})
+    simulate_day.save_bands(engine.store)
     taken = sorted({o["symbol"] for o in res["opportunities"] if o.get("taken")})
     return dict(net=round(res["taken"]["net"], 2), trades=taken)
 

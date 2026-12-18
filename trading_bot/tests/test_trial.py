@@ -152,3 +152,24 @@ def test_simulator_tests_fewer_slots():
     assert "slots=1" in vs and "slots=2" in vs and "slots=3" not in vs
     c = dataclasses.replace(cfg, **vs["slots=1"]["over"])
     assert c.total_max_open == c.max_open_trades == 1 and vs["slots=1"]["settings"]["TOTAL_MAX_OPEN"] == "1"
+
+
+def test_circuit_band_is_kept_between_runs():
+    import simulate_day
+    from store import Store
+
+    class G:
+        EXCHANGE_NSE, SEGMENT_CASH = "NSE", "CASH"
+        def __init__(self, lo, hi): self.lo, self.hi = lo, hi
+        def get_quote(self, **k): return {"lower_circuit_limit": self.lo, "upper_circuit_limit": self.hi}
+    s = Store(":memory:")
+    simulate_day.load_bands(s)
+    simulate_day._bands.clear()
+    assert simulate_day.circuit_band(G(95.0, 105.0), "AAA", today="2026-12-18") == 0.05
+    simulate_day.save_bands(s)
+    simulate_day.load_bands(s)
+    simulate_day._bands.clear()
+    # Groww's quote changed the next evening: the run still uses the band it first read
+    assert simulate_day.circuit_band(G(90.0, 110.0), "AAA", today="2026-12-19") == 0.05
+    simulate_day.load_bands(Store(":memory:"))
+    simulate_day._bands.clear()

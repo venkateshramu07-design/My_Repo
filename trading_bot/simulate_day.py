@@ -75,9 +75,37 @@ def use_live_circuits(store, days):
             pass
 
 
+_frozen = {}    # symbol -> band kept from the first run that read it (setting "sim_bands"), so runs agree
+
+
+def load_bands(store):
+    """Simulator runs reuse the band each stock had the first time a run read it: Groww's quote changes from day
+    to day (and after the close), which made the same CSV give different results on different evenings."""
+    try:
+        saved = json.loads(store.get_setting("sim_bands") or "{}")
+    except (ValueError, TypeError):
+        saved = {}
+    with _bands_lock:
+        _frozen.clear()
+        _frozen.update({k: float(v) for k, v in saved.items() if v})
+
+
+def save_bands(store):
+    with _bands_lock:
+        data = dict(_frozen)
+    try:
+        store.set_setting("sim_bands", json.dumps(data, sort_keys=True))
+    except Exception:
+        pass
+
+
 def circuit_band(client, sym, today=None):
-    """The stock's circuit band today, as a fraction (0.05 = 5%), from Groww's live quote: (upper - lower) /
-    (upper + lower), snapped to NSE's 2/5/10/20% bands when close. None if Groww doesn't say. Asked once a day."""
+    """The stock's circuit band, as a fraction (0.05 = 5%): the one kept from earlier runs, else from Groww's live
+    quote: (upper - lower) / (upper + lower), snapped to NSE's 2/5/10/20% bands when close. None if Groww doesn't
+    say. Asked once a day."""
+    with _bands_lock:
+        if _frozen.get(sym):
+            return _frozen[sym]
     today = today or now_ist().date().isoformat()
     with _bands_lock:
         hit = _bands.get(sym)
@@ -95,6 +123,8 @@ def circuit_band(client, sym, today=None):
         band = None
     with _bands_lock:
         _bands[sym] = (today, band)
+        if band:
+            _frozen[sym] = band
     return band
 
 
@@ -867,6 +897,7 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
             cfg = dataclasses.replace(cfg, long_enabled=True, first_one_each_side=False)
             books = Engine(cfg, SimBroker(cfg), Store(":memory:"), quiet=True).books
         use_live_circuits(store, list(by_day))
+        load_bands(store)
         if not by_day:
             _job.clear()
             where = "in the uploaded files" if uploads else "logged by the bot"
@@ -891,6 +922,7 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
                 tests = None
             res = simulate_range(cfg, by_day, g.client(), progress=lambda msg: _job.update(progress=msg), tests=tests,
                                  rejects_by_day=rejects_by_day)
+            save_bands(store)
             if uploads and every:
                 res["source"] = (f"Chartink export (uploaded), {candle}-min candles, replayed every {every} minutes "
                                  f"like your live alerts (only the candles that end at a live alert time)")
