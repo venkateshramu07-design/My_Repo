@@ -792,6 +792,7 @@ class Engine:
             return None
         if not c:
             return None
+        self._remember_circuit(symbol, c)
         lo, hi, last = c[:3]
         day_lo, day_hi = (tuple(c[3:5]) + (None, None))[:2]
         est = ", estimated" if len(c) > 5 and c[5] else ""   # Simulator: limits worked out from the band
@@ -811,6 +812,17 @@ class Engine:
 
     BANDS = (0.02, 0.05, 0.10, 0.20)   # NSE's price bands
 
+    def _remember_circuit(self, symbol, c):
+        """Keep the real circuit limits Groww gave the live bot, so a Simulator replay of this day uses the same
+        ones (Groww's history has none, and its quote after the close can differ)."""
+        if self.quiet or not c or (len(c) > 5 and c[5]):
+            return
+        try:
+            if c[1] > c[0] > 0:
+                self.store.save_circuit(self.now().date().isoformat(), symbol, c[0], c[1])
+        except Exception as e:
+            self.log.warning("Could not keep circuit limits of %s: %s", symbol, e)
+
     def _past_lower_circuit(self, symbol, now):
         """SKIP_LOWER_CIRCUIT_DAYS: reason to skip a stock (either side) that hit its lower circuit on any of the last
         N trading days, else None. Groww's history has no circuit limits, so each day's limit is ESTIMATED as that day's
@@ -821,6 +833,7 @@ class Engine:
         try:
             stats = self.broker.daily_stats(symbol, now.date())
             c = self.broker.circuit_limits(symbol) if hasattr(self.broker, "circuit_limits") else None
+            self._remember_circuit(symbol, c)
         except Exception as e:
             self.log.warning("Past circuit check failed for %s: %s; trading it anyway", symbol, e)
             return None

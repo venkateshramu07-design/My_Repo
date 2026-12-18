@@ -55,6 +55,13 @@ CREATE TABLE IF NOT EXISTS shadow (            -- every signal, tracked as if tr
     exit_price REAL,
     net REAL
 );
+CREATE TABLE IF NOT EXISTS circuits (          -- the circuit limits Groww gave the live bot, per stock and day
+    day TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    lo REAL NOT NULL,
+    hi REAL NOT NULL,
+    PRIMARY KEY (day, symbol)
+);
 CREATE TABLE IF NOT EXISTS events (            -- problems for the dashboard's Alerts tab
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     at TEXT NOT NULL,
@@ -115,6 +122,19 @@ class Store:
         with self.lock:
             self.db.execute("UPDATE events SET seen = 1 WHERE seen = 0")
             self.db.commit()
+
+    def save_circuit(self, day, symbol, lo, hi):
+        """The first circuit limits the live bot saw for a stock on a day (the Simulator replays with them)."""
+        with self.lock:
+            self.db.execute("INSERT OR IGNORE INTO circuits (day, symbol, lo, hi) VALUES (?, ?, ?, ?)",
+                            (day, symbol, float(lo), float(hi)))
+            self.db.commit()
+
+    def circuits_on(self, day):
+        """{symbol: (lower, upper)} the live bot saw on that day."""
+        with self.lock:
+            return {r[0]: (r[1], r[2]) for r in self.db.execute(
+                "SELECT symbol, lo, hi FROM circuits WHERE day = ?", (day,))}
 
     def get_setting(self, key, default=None):
         with self.lock:

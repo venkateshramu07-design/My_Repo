@@ -60,6 +60,19 @@ _leverage = {}   # (symbol, side) -> Groww's intraday leverage today (price / ma
 _bands = {}      # symbol -> (date asked, circuit band as a fraction, e.g. 0.05), from Groww's live quote
 _bands_lock = threading.Lock()
 BANDS = (0.02, 0.05, 0.10, 0.20)   # NSE's price bands
+_live_circuits = {}   # (day, symbol) -> (lower, upper) the live bot saw that day: replays use these, not estimates
+
+
+def use_live_circuits(store, days):
+    """Replays of days the live bot traded use the circuit limits it really saw (store.circuits)."""
+    _live_circuits.clear()
+    for d in days:
+        day = d if isinstance(d, str) else d.isoformat()
+        try:
+            for sym, lh in store.circuits_on(day).items():
+                _live_circuits[(day, sym)] = lh
+        except Exception:
+            pass
 
 
 def circuit_band(client, sym, today=None):
@@ -263,6 +276,17 @@ class HistoryPrices:
     def circuit_limits(self, sym):
         """ESTIMATED circuit limits on the simulated day: that day's previous close ± the stock's band today (Groww's
         history has no circuit limits), plus the day's low / high so far. (lower, upper, price, low, high, True)."""
+        live = _live_circuits.get((str(self.day)[:10], sym))
+        if live:   # the limits the live bot really saw that day
+            d = self._load(sym)
+            price = self._price_at(d, self.clock[0])
+            if not price:
+                return None
+            import bisect
+            minute = self.clock[0].replace(second=0, microsecond=0)
+            n = bisect.bisect_left(d["times"], minute)
+            lows, highs = d.get("lows", [])[:n] + [price], d.get("highs", [])[:n] + [price]
+            return live[0], live[1], price, min(lows), max(highs), False
         if not hasattr(self.g, "get_quote"):
             return None
         band = circuit_band(self.g, sym)
@@ -842,6 +866,7 @@ def start_job(engine, store, day_from, day_to=None, uploads=None):
             # or the short trades replayed would differ from what the bot really does
             cfg = dataclasses.replace(cfg, long_enabled=True, first_one_each_side=False)
             books = Engine(cfg, SimBroker(cfg), Store(":memory:"), quiet=True).books
+        use_live_circuits(store, list(by_day))
         if not by_day:
             _job.clear()
             where = "in the uploaded files" if uploads else "logged by the bot"

@@ -72,6 +72,7 @@ def replay(engine, day):
     if not alerts:
         return dict(net=0.0, trades=[])
     d = datetime.strptime(day, "%Y-%m-%d").date()
+    simulate_day.use_live_circuits(engine.store, [day])
     res = simulate_day.simulate_range(engine.cfg, {d: alerts}, g.client(),
                                       rejects_by_day={d: simulate_day.real_rejects(engine.store, day)})
     taken = sorted({o["symbol"] for o in res["opportunities"] if o.get("taken")})

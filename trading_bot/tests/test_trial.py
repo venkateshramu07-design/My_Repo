@@ -110,3 +110,25 @@ def test_trial_replay_uses_the_logged_alerts(monkeypatch):
         b.alert(stocks, "1000" if stocks else "")
     r = trial.replay(b.app.engine, "2026-11-27")
     assert r["trades"] == ["AAA"] and r["net"] != 0
+
+
+def test_replay_uses_the_circuit_limits_the_live_bot_saw(monkeypatch):
+    from datetime import datetime as _dt
+    import simulate_day
+    from test_engine import IST
+    b = Bot(monkeypatch)
+    b.broker.circuits["UNOMINDA"] = (1240.0, 1520.0, 1381.5)     # real limits: far from the lower circuit
+    b.broker.ltp = lambda s: 1381.5
+    b.at("11:25")
+    b.alert("UNOMINDA", "1381.5")
+    assert b.store.circuits_on("2026-11-27") == {"UNOMINDA": (1240.0, 1520.0)}
+    simulate_day.use_live_circuits(b.store, ["2026-11-27"])
+    clock = [_dt(2026, 11, 27, 11, 25, tzinfo=IST)]
+    hp = simulate_day.HistoryPrices(object(), "2026-11-27", clock)
+    t0 = _dt(2026, 11, 27, 9, 15, tzinfo=IST)
+    monkeypatch.setattr(hp, "_load", lambda s: dict(times=[t0], opens=[1390.0], closes=[1381.5], lows=[1375.0],
+                                                     highs=[1400.0], prev_close=1444.0))
+    monkeypatch.setattr(hp, "_price_at", lambda d, t: 1381.5)
+    lo, hi, price, day_lo, day_hi, est = hp.circuit_limits("UNOMINDA")
+    assert (lo, hi, price, est) == (1240.0, 1520.0, 1381.5, False)
+    simulate_day._live_circuits.clear()
