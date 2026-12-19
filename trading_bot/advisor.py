@@ -313,7 +313,7 @@ def entry_exit_variants(cfg, books, long_only=False):
                 v(f"lstart={hhmm}", f"Longs from {hhmm}", f"long window starts at {hhmm} instead of {cur:%H:%M}",
                   {"LONG_ENTRY_START": hhmm}, long_entry_start=t)
     now_ll = getattr(cfg, "daily_loss_limit", 0) or 0
-    for amt in (3000, 4800, 6000, 0):
+    for amt in (1000, 1500, 2000, 3000, 4800, 6000, 0):
         if amt != now_ll:
             v(f"loss_limit={amt}", f"Daily loss limit ₹{amt:,}" if amt else "No daily loss limit",
               f"close all and stop for the day at a ₹{amt:,} loss instead of ₹{now_ll:,.0f}" if amt
