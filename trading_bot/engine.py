@@ -865,19 +865,18 @@ class Engine:
             last = self.store.last_closed(day, B.name)
             if not last or not self._won(last):
                 return f"previous {'long' if B.name == 'long' else 'short'} trade today did not close in profit"
-        blind = self._unpriced_open(grp, now)
-        if blind:   # the loss limit can't see these trades' real P&L: don't add more risk on top
-            return (f"no fresh Groww price for open {', '.join(blind)} for over {self.QUOTE_STALE_SECONDS}s "
-                    f"(new entries wait until prices are back)")
         return None
 
     QUOTE_STALE_SECONDS = 120   # an open trade without a Groww price for this long blocks new entries
 
-    def _unpriced_open(self, group, now):
-        """Open trades of the group whose live price can't be read now and whose last good price (or the entry)
-        is older than QUOTE_STALE_SECONDS: the daily loss limit can't see their real P&L."""
+    def _unpriced_open(self, group, now, live=False):
+        """Open trades of the group whose live price can't be read now and whose last good price is older than
+        QUOTE_STALE_SECONDS (unknown, e.g. after a restart: counted from the entry): the daily loss limit can't see
+        their real P&L. Skipped only when there is no live price feed at all (paper without Groww keys).
+        live: a price was just read for another stock (the feed is working)."""
         seen = self.__dict__.setdefault("_last_px", {})
         when = self.__dict__.setdefault("_last_px_at", {})
+        feed = live or bool(when) or getattr(self.broker, "live_feed", True)
         blind = []
         for t in self._in_group(self.store.active_trades(), group):
             try:
@@ -889,7 +888,7 @@ class Engine:
                 seen[t["id"]], when[t["id"]] = px, now
                 continue
             at = when.get(t["id"])
-            if at is None and not when:
+            if at is None and not feed:
                 continue   # no live prices at all (paper without Groww keys): nothing to compare with
             if at is None and t.get("entry_time"):
                 at = datetime.fromisoformat(t["entry_time"])
@@ -1169,6 +1168,44 @@ class Engine:
         trade.update(sl_order_id=oid, sl_price=trigger, sl_ref=None)
         return True
 
+    def _watch_orphan_stop(self, trade):
+        refs = json.loads(self.store.get_setting("orphan_stops") or "[]")
+        refs.append(dict(ref=trade["sl_ref"], symbol=trade["symbol"], book=trade.get("book") or "main",
+                         day=self.now().date().isoformat()))
+        self.store.set_setting("orphan_stops", json.dumps(refs))
+
+    def _check_orphan_stops(self):
+        """Every 15 s, today: stop-loss orders whose reply was lost and that were never found. If one shows up at
+        Groww after its trade closed, cancel it (if it fired, it opened a position: warn)."""
+        raw = self.store.get_setting("orphan_stops")
+        if not raw or time.monotonic() - self.__dict__.get("_orphan_at", float("-inf")) < 15:
+            return
+        self._orphan_at = time.monotonic()
+        today, keep = self.now().date().isoformat(), []
+        for o in json.loads(raw):
+            if o["day"] != today:
+                continue
+            try:
+                with self._on(o["book"]):
+                    oid = self.broker.resolve_reference(o["ref"])
+                    if not oid:
+                        keep.append(o)
+                        continue
+                    status = self._cancel_stop(oid)
+            except Exception as e:
+                self.log.warning("Check of the lost stop-loss of %s failed: %s", o["symbol"], e)
+                keep.append(o)
+                continue
+            if status in FILLED:
+                self.notify(f"URGENT: a lost stop-loss order of {o['symbol']} showed up at Groww and FILLED after "
+                            f"the trade was closed: check the Groww app for an open {o['symbol']} position.")
+            elif status in DEAD:
+                self.notify(f"A lost stop-loss order of {o['symbol']} showed up at Groww after the trade closed: "
+                            f"cancelled it.")
+            else:
+                keep.append(o)
+        self.store.set_setting("orphan_stops", json.dumps(keep) if keep else "")
+
     STOP_LOOKUP_GRACE_SECONDS = 15   # how long a stop-loss with no answer is looked up before it counts as never sent
     ENTRY_LOOKUP_GRACE_SECONDS = 60  # the same for an entry order with no answer (new entries pause meanwhile)
 
@@ -1200,10 +1237,15 @@ class Engine:
         B = B or self.books["main"]
         side = B.side
         try:
-            price = self.broker.ltp(symbol) or alert_price
+            live = self.broker.ltp(symbol)
         except Exception as e:
             self.log.warning("Live price failed for %s (%s); using Chartink price", symbol, e)
-            price = alert_price
+            live = None
+        price = live or alert_price
+        blind = self._unpriced_open(self.group(B.name), now, live=bool(live))
+        if blind:   # the loss limit can't see these trades' real P&L: don't add more risk on top
+            return (f"no entry: no fresh Groww price for open {', '.join(blind)} for over "
+                    f"{self.QUOTE_STALE_SECONDS}s (new entries wait until prices are back)")
         if not price or not math.isfinite(price) or price <= 0:
             return f"no entry: no price for {symbol}"
         qty, per_share, how = self.sizing(symbol, side, price)
@@ -1238,7 +1280,7 @@ class Engine:
             filled, avg = self.broker.wait_for_fill(order_id)
             filled = filled or qty   # Groww didn't say how many: the whole order
         except Exception as e:
-            late = self._late_entry(symbol, side, order_id, qty, ref)
+            late = self._late_entry(symbol, side, order_id, qty, ref, err=e)
             if late and late[0] == "UNSURE":   # can't tell if Groww has it: pause new entries until it is found out
                 return self._entry_failed(symbol, side, qty, scan, now, B, e, ref=ref, order_id=late[1], price=price)
             if late:   # Groww answered slowly but the order DID fill: track it like any trade (with a stop-loss)
@@ -1252,7 +1294,19 @@ class Engine:
 
     MAX_FAILED_ENTRIES = 2   # a stock whose entry failed this many times today is skipped for the rest of the day
 
-    def _late_entry(self, symbol, side, order_id, qty, ref=None):
+    @staticmethod
+    def _lost_reply(e):
+        """True when an order error means Groww's answer never arrived (timeout, connection, Groww server error),
+        so the order may have been placed. A clear refusal from Groww (e.g. "RMS: not allowed intraday") is not."""
+        name = type(e).__name__
+        if isinstance(e, (TimeoutError, ConnectionError, requests.Timeout, requests.ConnectionError)) \
+                or name == "GrowwAPITimeoutException":
+            return True
+        if name == "GrowwAPIException" and str(getattr(e, "code", "")).startswith("5"):
+            return True
+        return "No order id in Groww response" in str(e)
+
+    def _late_entry(self, symbol, side, order_id, qty, ref=None, err=None):
         """After an entry error: (filled qty, avg price) if the order filled anyway, None if it surely did not, or
         ("UNSURE", order id) when that can't be told (the order is still live after a cancel, or neither the order nor
         the position can be read): new entries then pause until _reconcile_entries finds out. An order still
@@ -1288,10 +1342,7 @@ class Engine:
             net = self.broker.net_position(symbol)
         except Exception:
             net = None
-        if net is None and not dead:
-            return "UNSURE", order_id
-        if order_id and not dead and net == 0:
-            return "UNSURE", order_id   # the order is still live (or its state unknown): it may fill later
+        if net and ((side == "SELL" and net < 0) or (side == "BUY" and net > 0)):
             avg = None
             if hasattr(self.broker, "exit_avg"):
                 try:
@@ -1299,7 +1350,11 @@ class Engine:
                 except Exception:
                     avg = None
             return abs(net), avg
-        return None
+        if dead or (not order_id and err is not None and not self._lost_reply(err)):
+            return None   # Groww said the order was rejected / cancelled with nothing filled
+        # the order is still live, its state is unknown, or the reply was lost and nothing found by reference:
+        # a zero (or unreadable) position right now doesn't prove it was never placed (Groww can show it late)
+        return "UNSURE", order_id
 
     def _entry_failed(self, symbol, side, qty, scan, now, B, e, ref=None, order_id=None, price=None):
         """Record a failed entry. With ref: Groww's answer was lost and it can't be told whether the order was
@@ -1546,11 +1601,14 @@ class Engine:
                 self._exit_orders.pop(trade["id"], None)
             if trade.get("sl_ref") and not trade.get("sl_order_id"):
                 # a stop-loss whose reply was lost may be live at Groww: find it, so it gets cancelled below
-                resolve = getattr(self.broker, "resolve_reference", None)
-                found = resolve(trade["sl_ref"]) if resolve else None   # a failed lookup raises: retried later
+                found = self._sent_stop(trade)
+                if found is None:   # not sure yet (lookup failed, or Groww may still be catching up): retry soon
+                    raise RuntimeError(f"stop-loss {trade['sl_ref']} unconfirmed at Groww; checking again")
                 if found:
                     self.store.update_trade(trade["id"], sl_order_id=found, sl_ref=None)
                     trade.update(sl_order_id=found, sl_ref=None)
+                else:   # counted as never placed: keep watching its reference, and cancel it if it ever shows up
+                    self._watch_orphan_stop(trade)
             if trade.get("sl_order_id"):
                 # Cancel the stop-loss first, so the position is never bought back twice.
                 if self._stop_hit(trade):
@@ -2058,6 +2116,10 @@ class Engine:
         with self.lock:
             self._watch_groww()
             self._reconcile_entries()
+            try:
+                self._check_orphan_stops()
+            except Exception:
+                self.log.exception("Lost stop-loss check failed")
             try:
                 self.tick_signals()
             except Exception:

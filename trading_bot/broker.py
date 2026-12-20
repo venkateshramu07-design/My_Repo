@@ -502,6 +502,11 @@ class PaperBroker:
         self.day_change = {}  # test helper: symbol -> % change
         self.circuits = {}    # test helper: symbol -> (lower, upper, last)
 
+    @property
+    def live_feed(self):
+        """True when live prices are expected (Groww keys set)."""
+        return self.data is not None
+
     def ltp(self, symbol):
         if self.data:
             try:
