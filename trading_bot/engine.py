@@ -1170,6 +1170,8 @@ class Engine:
 
     def _watch_orphan_stop(self, trade):
         refs = json.loads(self.store.get_setting("orphan_stops") or "[]")
+        if any(o["ref"] == trade["sl_ref"] for o in refs):
+            return
         refs.append(dict(ref=trade["sl_ref"], symbol=trade["symbol"], book=trade.get("book") or "main",
                          day=self.now().date().isoformat()))
         self.store.set_setting("orphan_stops", json.dumps(refs))
@@ -1226,7 +1228,12 @@ class Engine:
         if oid:
             return False if status in DEAD else oid
         first = self.__dict__.setdefault("_stop_lookups", {}).setdefault(ref, time.monotonic())
-        return False if time.monotonic() - first >= self.STOP_LOOKUP_GRACE_SECONDS else None
+        if time.monotonic() - first < self.STOP_LOOKUP_GRACE_SECONDS:
+            return None
+        # counted as never placed; but it may only be hidden: keep watching its reference all day and cancel it if
+        # it shows up, so a replacement stop never leaves two stop-losses on one position
+        self._watch_orphan_stop(trade)
+        return False
 
     def enter(self, symbol, alert_price, scan, now, B=None, **kw):
         with self._on((B or self.books["main"]).name):
@@ -1275,6 +1282,12 @@ class Engine:
             return f"no entry: not enough margin for {symbol} (needs ~₹{need:,.0f}, free ₹{free:,.0f})"
         order_id = None
         ref = uuid.uuid4().hex[:12]
+        # saved BEFORE the order is sent: if the bot dies right after Groww takes it, the restart finds this
+        # unconfirmed entry (by its reference) instead of forgetting a live position
+        intent = self.store.add_trade(
+            day=now.date().isoformat(), symbol=symbol, side=side, qty=qty, scan_name=scan,
+            entry_time=now.isoformat(timespec="seconds"), last_signal_at=now.isoformat(timespec="seconds"),
+            status="FAILED", note="order being sent to Groww", book=B.name, entry_ref=ref, entry_price=price)
         try:
             order_id = self.broker.market_order(symbol, side, qty, ref)
             filled, avg = self.broker.wait_for_fill(order_id)
@@ -1282,29 +1295,32 @@ class Engine:
         except Exception as e:
             late = self._late_entry(symbol, side, order_id, qty, ref, err=e)
             if late and late[0] == "UNSURE":   # can't tell if Groww has it: pause new entries until it is found out
-                return self._entry_failed(symbol, side, qty, scan, now, B, e, ref=ref, order_id=late[1], price=price)
+                return self._entry_failed(symbol, side, qty, scan, now, B, e, ref=ref, order_id=late[1], price=price,
+                                          intent=intent)
             if late:   # Groww answered slowly but the order DID fill: track it like any trade (with a stop-loss)
                 filled, avg = late
                 self.notify(f"WARNING: Groww was slow to confirm the {symbol} entry ({e}); the order filled "
                             f"(x{filled}), so the bot is managing it with a stop-loss.")
             else:
-                return self._entry_failed(symbol, side, qty, scan, now, B, e)
+                return self._entry_failed(symbol, side, qty, scan, now, B, e, intent=intent)
         return self._record_entry(symbol, side, filled, avg or price, scan, now, B, note, stretch, nifty_range,
-                                  run5, signal_candle, per_share, how)
+                                  run5, signal_candle, per_share, how, intent=intent)
 
     MAX_FAILED_ENTRIES = 2   # a stock whose entry failed this many times today is skipped for the rest of the day
 
     @staticmethod
     def _lost_reply(e):
-        """True when an order error means Groww's answer never arrived (timeout, connection, Groww server error),
-        so the order may have been placed. A clear refusal from Groww (e.g. "RMS: not allowed intraday") is not."""
+        """True unless the order error is an explicit refusal (e.g. Groww's "RMS: not allowed intraday"): a
+        timeout, a broken or interrupted response or a Groww server error means the order may have been placed."""
         name = type(e).__name__
-        if isinstance(e, (TimeoutError, ConnectionError, requests.Timeout, requests.ConnectionError)) \
-                or name == "GrowwAPITimeoutException":
+        if name == "GrowwAPITimeoutException" or "No order id in Groww response" in str(e):
             return True
-        if name == "GrowwAPIException" and str(getattr(e, "code", "")).startswith("5"):
-            return True
-        return "No order id in Groww response" in str(e)
+        if name.startswith("GrowwAPI") and name.endswith("Exception"):   # Groww answered with an error
+            return str(getattr(e, "code", "")).startswith("5")           # ...except a Groww server error
+        from broker import BrokerError
+        if type(e) in (RuntimeError, BrokerError):   # an explicit refusal (paper broker, or Groww's order status)
+            return False
+        return True   # anything else (broken / interrupted response, network error): not an explicit refusal
 
     def _late_entry(self, symbol, side, order_id, qty, ref=None, err=None):
         """After an entry error: (filled qty, avg price) if the order filled anyway, None if it surely did not, or
@@ -1356,16 +1372,18 @@ class Engine:
         # a zero (or unreadable) position right now doesn't prove it was never placed (Groww can show it late)
         return "UNSURE", order_id
 
-    def _entry_failed(self, symbol, side, qty, scan, now, B, e, ref=None, order_id=None, price=None):
+    def _entry_failed(self, symbol, side, qty, scan, now, B, e, ref=None, order_id=None, price=None, intent=None):
         """Record a failed entry. With ref: Groww's answer was lost and it can't be told whether the order was
         placed: the trade is kept with its reference (entry_ref) and new entries in this group pause until
         _reconcile_entries finds the order (then the trade is managed) or confirms there is none."""
-        self.store.add_trade(
-            day=now.date().isoformat(), symbol=symbol, side=side, qty=qty, scan_name=scan,
-            entry_time=now.isoformat(timespec="seconds"), last_signal_at=now.isoformat(timespec="seconds"),
-            status="FAILED", note=str(e)[:500], book=B.name, entry_ref=ref, entry_order=order_id,
-            entry_price=price if ref else None,   # the price it was sent at: used if the order turns out filled
-        )
+        f = dict(day=now.date().isoformat(), symbol=symbol, side=side, qty=qty, scan_name=scan,
+                 entry_time=now.isoformat(timespec="seconds"), last_signal_at=now.isoformat(timespec="seconds"),
+                 status="FAILED", note=str(e)[:500], book=B.name, entry_ref=ref, entry_order=order_id,
+                 entry_price=price if ref else None)   # the price it was sent at: used if the order turns out filled
+        if intent:
+            self.store.update_trade(intent, **f)
+        else:
+            self.store.add_trade(**f)
         if ref:
             self.notify(f"URGENT: the {symbol} entry got no clear answer from Groww ({e}). The bot can't tell yet "
                         f"whether the order was placed, so NEW ENTRIES ARE PAUSED until it finds out (it keeps "
@@ -1455,9 +1473,9 @@ class Engine:
         self.notify(f"The unconfirmed {t['symbol']} entry was NOT placed ({why}). New entries resume.")
 
     def _record_entry(self, symbol, side, filled, entry, scan, now, B, note, stretch, nifty_range, run5,
-                      signal_candle, per_share, how):
+                      signal_candle, per_share, how, intent=None):
         nifty_day, nifty_open = self.nifty_now()
-        trade_id = self.store.add_trade(
+        f = dict(
             day=now.date().isoformat(), symbol=symbol, side=side, qty=filled, scan_name=scan,
             nifty_day=nifty_day, nifty_open=nifty_open,
             entry_time=now.isoformat(timespec="seconds"), entry_price=entry,
@@ -1468,6 +1486,11 @@ class Engine:
             model_score=(round(getattr(self, "_scores", {}).get(symbol), 2)
                          if getattr(self, "_scores", {}).get(symbol) is not None else None),
         )
+        if intent:   # the saved order intent becomes the trade (one update: never two records of one order)
+            self.store.update_trade(intent, entry_ref=None, **f)
+            trade_id = intent
+        else:
+            trade_id = self.store.add_trade(**f)
         trade = self.store.get_trade(trade_id)
         self.place_stop(trade)
         word = "SHORT SOLD" if side == "SELL" else "BOUGHT"
@@ -1607,8 +1630,6 @@ class Engine:
                 if found:
                     self.store.update_trade(trade["id"], sl_order_id=found, sl_ref=None)
                     trade.update(sl_order_id=found, sl_ref=None)
-                else:   # counted as never placed: keep watching its reference, and cancel it if it ever shows up
-                    self._watch_orphan_stop(trade)
             if trade.get("sl_order_id"):
                 # Cancel the stop-loss first, so the position is never bought back twice.
                 if self._stop_hit(trade):
