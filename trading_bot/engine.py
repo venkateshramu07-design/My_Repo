@@ -822,6 +822,10 @@ class Engine:
         grp = self.group(B.name)
         if any(t.get("pending_reason") for t in self._in_group(self.store.active_trades(), grp)):
             return "pending exit needs reconciliation"
+        unsure = self._unconfirmed_entries(grp, day)
+        if unsure:
+            return (f"waiting for Groww to confirm the earlier {', '.join(t['symbol'] for t in unsure)} entry "
+                    f"order (new entries paused)")
         target = getattr(self.cfg, "stop_after_profit", 0) or 0
         if target:
             booked = self.day_pnl(now, live=False, group=grp)
@@ -861,7 +865,37 @@ class Engine:
             last = self.store.last_closed(day, B.name)
             if not last or not self._won(last):
                 return f"previous {'long' if B.name == 'long' else 'short'} trade today did not close in profit"
+        blind = self._unpriced_open(grp, now)
+        if blind:   # the loss limit can't see these trades' real P&L: don't add more risk on top
+            return (f"no fresh Groww price for open {', '.join(blind)} for over {self.QUOTE_STALE_SECONDS}s "
+                    f"(new entries wait until prices are back)")
         return None
+
+    QUOTE_STALE_SECONDS = 120   # an open trade without a Groww price for this long blocks new entries
+
+    def _unpriced_open(self, group, now):
+        """Open trades of the group whose live price can't be read now and whose last good price (or the entry)
+        is older than QUOTE_STALE_SECONDS: the daily loss limit can't see their real P&L."""
+        seen = self.__dict__.setdefault("_last_px", {})
+        when = self.__dict__.setdefault("_last_px_at", {})
+        blind = []
+        for t in self._in_group(self.store.active_trades(), group):
+            try:
+                with self._on(t.get("book")):
+                    px = self.broker.ltp(t["symbol"])
+            except Exception:
+                px = None
+            if px and math.isfinite(px) and px > 0:
+                seen[t["id"]], when[t["id"]] = px, now
+                continue
+            at = when.get(t["id"])
+            if at is None and not when:
+                continue   # no live prices at all (paper without Groww keys): nothing to compare with
+            if at is None and t.get("entry_time"):
+                at = datetime.fromisoformat(t["entry_time"])
+            if at is None or (now - at).total_seconds() > self.QUOTE_STALE_SECONDS:
+                blind.append(t["symbol"])
+        return blind
 
     def _group_count(self, day, grp):
         """Trades taken today by the books of this group (paper longs and live trades count apart)."""
@@ -1107,8 +1141,22 @@ class Engine:
             return True
         exit_side = "BUY" if trade["side"] == "SELL" else "SELL"
         trigger = self.stop_price(trade["entry_price"], trade["side"])
+        if trade.get("sl_ref"):
+            # an earlier stop-loss order got no answer: Groww may have it anyway. Look it up by its reference
+            # before sending another one, so the position never gets two stop-losses (both firing = a new position)
+            found = self._sent_stop(trade)
+            if found is None:
+                return False   # not sure yet: look again on the next check
+            if found:
+                self.store.update_trade(trade["id"], sl_order_id=found, sl_price=trigger, sl_ref=None)
+                trade.update(sl_order_id=found, sl_price=trigger, sl_ref=None)
+                self.log.info("Stop-loss of %s found at Groww by its reference (%s)", trade["symbol"], found)
+                return True
+        ref = uuid.uuid4().hex[:12]
+        self.store.update_trade(trade["id"], sl_ref=ref)   # saved BEFORE sending: survives a lost reply and a restart
+        trade["sl_ref"] = ref
         try:
-            oid = self.broker.stop_loss_order(trade["symbol"], exit_side, trade["qty"], trigger, uuid.uuid4().hex[:12],
+            oid = self.broker.stop_loss_order(trade["symbol"], exit_side, trade["qty"], trigger, ref,
                                               limit=self.stop_limit(trigger, exit_side))
         except Exception as e:
             self.log.exception("Stop-loss order failed for %s", trade["symbol"])
@@ -1117,9 +1165,31 @@ class Engine:
                 self.notify(f"WARNING: stop-loss order for {trade['symbol']} failed ({e}). Retrying; "
                             f"the signal exit still works.")
             return False
-        self.store.update_trade(trade["id"], sl_order_id=oid, sl_price=trigger)
-        trade.update(sl_order_id=oid, sl_price=trigger)
+        self.store.update_trade(trade["id"], sl_order_id=oid, sl_price=trigger, sl_ref=None)
+        trade.update(sl_order_id=oid, sl_price=trigger, sl_ref=None)
         return True
+
+    STOP_LOOKUP_GRACE_SECONDS = 15   # how long a stop-loss with no answer is looked up before it counts as never sent
+    ENTRY_LOOKUP_GRACE_SECONDS = 60  # the same for an entry order with no answer (new entries pause meanwhile)
+
+    def _sent_stop(self, trade):
+        """The stop-loss sent earlier with trade["sl_ref"]: its order id if Groww has it (and it is not cancelled or
+        rejected), False if it was never placed, None if that can't be told yet (lookup failed, or Groww may still be
+        catching up: an order that is not found counts as never sent only after STOP_LOOKUP_GRACE_SECONDS)."""
+        ref = trade["sl_ref"]
+        resolve = getattr(self.broker, "resolve_reference", None)
+        if not resolve:
+            return False
+        try:
+            oid = resolve(ref)
+            status = self.broker.order_state(oid)[0] if oid else ""
+        except Exception as e:
+            self.log.warning("Could not look up the stop-loss %s of %s: %s", ref, trade["symbol"], e)
+            return None
+        if oid:
+            return False if status in DEAD else oid
+        first = self.__dict__.setdefault("_stop_lookups", {}).setdefault(ref, time.monotonic())
+        return False if time.monotonic() - first >= self.STOP_LOOKUP_GRACE_SECONDS else None
 
     def enter(self, symbol, alert_price, scan, now, B=None, **kw):
         with self._on((B or self.books["main"]).name):
@@ -1169,6 +1239,8 @@ class Engine:
             filled = filled or qty   # Groww didn't say how many: the whole order
         except Exception as e:
             late = self._late_entry(symbol, side, order_id, qty, ref)
+            if late and late[0] == "UNSURE":   # can't tell if Groww has it: pause new entries until it is found out
+                return self._entry_failed(symbol, side, qty, scan, now, B, e, ref=ref, order_id=late[1], price=price)
             if late:   # Groww answered slowly but the order DID fill: track it like any trade (with a stop-loss)
                 filled, avg = late
                 self.notify(f"WARNING: Groww was slow to confirm the {symbol} entry ({e}); the order filled "
@@ -1181,10 +1253,13 @@ class Engine:
     MAX_FAILED_ENTRIES = 2   # a stock whose entry failed this many times today is skipped for the rest of the day
 
     def _late_entry(self, symbol, side, order_id, qty, ref=None):
-        """After an entry error: (filled qty, avg price) if the order filled anyway, else None. An order still
+        """After an entry error: (filled qty, avg price) if the order filled anyway, None if it surely did not, or
+        ("UNSURE", order id) when that can't be told (the order is still live after a cancel, or neither the order nor
+        the position can be read): new entries then pause until _reconcile_entries finds out. An order still
         waiting is cancelled, so it can't fill later without a stop-loss. When Groww's reply was lost (no order id),
         the order is looked up by its reference first, so a pending order can still be cancelled."""
         status = ""
+        dead = False
         resolve = getattr(self.broker, "resolve_reference", None)
         if not order_id and ref and resolve:
             for wait in (0, 2):
@@ -1206,13 +1281,17 @@ class Engine:
                     status, done, avg = self.broker.order_state(order_id)
                     if status in FILLED:
                         return done or qty, avg or None
+                dead = status in DEAD and not done
             except Exception as e:
                 self.log.warning("Could not check the %s entry order: %s", symbol, e)
         try:   # the order id may be unknown (e.g. the place-order call timed out): ask for the position
             net = self.broker.net_position(symbol)
         except Exception:
             net = None
-        if net and ((side == "SELL" and net < 0) or (side == "BUY" and net > 0)):
+        if net is None and not dead:
+            return "UNSURE", order_id
+        if order_id and not dead and net == 0:
+            return "UNSURE", order_id   # the order is still live (or its state unknown): it may fill later
             avg = None
             if hasattr(self.broker, "exit_avg"):
                 try:
@@ -1222,14 +1301,103 @@ class Engine:
             return abs(net), avg
         return None
 
-    def _entry_failed(self, symbol, side, qty, scan, now, B, e):
+    def _entry_failed(self, symbol, side, qty, scan, now, B, e, ref=None, order_id=None, price=None):
+        """Record a failed entry. With ref: Groww's answer was lost and it can't be told whether the order was
+        placed: the trade is kept with its reference (entry_ref) and new entries in this group pause until
+        _reconcile_entries finds the order (then the trade is managed) or confirms there is none."""
         self.store.add_trade(
             day=now.date().isoformat(), symbol=symbol, side=side, qty=qty, scan_name=scan,
             entry_time=now.isoformat(timespec="seconds"), last_signal_at=now.isoformat(timespec="seconds"),
-            status="FAILED", note=str(e)[:500], book=B.name,
+            status="FAILED", note=str(e)[:500], book=B.name, entry_ref=ref, entry_order=order_id,
+            entry_price=price if ref else None,   # the price it was sent at: used if the order turns out filled
         )
+        if ref:
+            self.notify(f"URGENT: the {symbol} entry got no clear answer from Groww ({e}). The bot can't tell yet "
+                        f"whether the order was placed, so NEW ENTRIES ARE PAUSED until it finds out (it keeps "
+                        f"checking). Look at Groww orders and positions for {symbol}.")
+            return f"entry unconfirmed: {e} (new entries paused until Groww confirms)"
         self.notify(f"Entry FAILED for {symbol}: {e}")
         return f"entry failed: {e}"
+
+    def _unconfirmed_entries(self, group=None, day=None):
+        day = day or self.now().date().isoformat()
+        return [t for t in self._in_group(self.store.trades_on(day), group)
+                if t["status"] == "FAILED" and t.get("entry_ref")]
+
+    def _reconcile_entries(self):
+        """Every 15 s: find out what happened to entries Groww gave no clear answer to (see _entry_failed). Found
+        filled: the trade becomes OPEN and gets its stop-loss. Surely not placed: new entries resume."""
+        last = self.__dict__.setdefault("_last_recon", {})
+        for t in self._unconfirmed_entries():
+            if time.monotonic() - last.get(t["id"], float("-inf")) < 15:
+                continue
+            last[t["id"]] = time.monotonic()
+            try:
+                with self._on(t.get("book")):
+                    self._reconcile_entry(t)
+            except Exception:
+                self.log.exception("Check of the unconfirmed %s entry failed", t["symbol"])
+
+    def _reconcile_entry(self, t):
+        symbol, side = t["symbol"], t["side"]
+        oid = t.get("entry_order")
+        resolve = getattr(self.broker, "resolve_reference", None)
+        try:
+            if not oid and resolve:
+                oid = resolve(t["entry_ref"])
+                if oid:
+                    self.store.update_trade(t["id"], entry_order=oid)
+            status, done, avg = self.broker.order_state(oid) if oid else ("", 0, 0.0)
+        except Exception as e:
+            self.log.warning("Unconfirmed %s entry: Groww lookup failed (%s); checking again soon", symbol, e)
+            return
+        if oid:
+            if status in FILLED or (status in DEAD and done):
+                return self._adopt_entry(t, done or t["qty"], avg)
+            if status in DEAD:
+                return self._entry_cleared(t, f"Groww says the order was {status.lower()}")
+            try:   # still waiting at Groww: cancel it, so it can't fill without a stop-loss
+                self.broker.cancel(oid)
+            except Exception as e:
+                self.log.warning("Cancel of the unconfirmed %s entry %s: %s", symbol, oid, e)
+            return
+        try:
+            net = self.broker.net_position(symbol)
+        except Exception:
+            net = None
+        if net is None:
+            return
+        if (side == "SELL" and net < 0) or (side == "BUY" and net > 0):
+            avg = None
+            if hasattr(self.broker, "exit_avg"):
+                try:
+                    avg = self.broker.exit_avg(symbol, "BUY" if side == "SELL" else "SELL")
+                except Exception:
+                    avg = None
+            return self._adopt_entry(t, min(abs(net), t["qty"]), avg)
+        first = self.__dict__.setdefault("_recon_first", {}).setdefault(t["id"], time.monotonic())
+        if time.monotonic() - first >= self.ENTRY_LOOKUP_GRACE_SECONDS:
+            self._entry_cleared(t, "Groww has no such order and no position")
+
+    def _adopt_entry(self, t, qty, avg):
+        price = avg or None
+        if not price:
+            try:
+                price = self.broker.ltp(t["symbol"])
+            except Exception:
+                price = None
+        price = price or t.get("entry_price")
+        self.store.update_trade(t["id"], status="OPEN", qty=qty, entry_price=price, entry_ref=None,
+                                note=f"entry confirmed late at Groww ({t.get('note') or ''})"[:500])
+        trade = self.store.get_trade(t["id"])
+        self.place_stop(trade)
+        self.notify(f"FOUND the {t['symbol']} entry at Groww after all (x{qty} @ {price or 0:.2f}): the bot is now "
+                    f"managing it with a stop-loss. New entries resume."
+                    + (" [PAPER]" if self.is_paper(t.get("book")) else ""))
+
+    def _entry_cleared(self, t, why):
+        self.store.update_trade(t["id"], entry_ref=None)
+        self.notify(f"The unconfirmed {t['symbol']} entry was NOT placed ({why}). New entries resume.")
 
     def _record_entry(self, symbol, side, filled, entry, scan, now, B, note, stretch, nifty_range, run5,
                       signal_candle, per_share, how):
@@ -1376,6 +1544,13 @@ class Engine:
                     raise RuntimeError(f"partial exit {sent} requires manual reconciliation")
                 self.store.update_trade(trade["id"], pending_order=None, exit_ref=None, exit_qty=None)
                 self._exit_orders.pop(trade["id"], None)
+            if trade.get("sl_ref") and not trade.get("sl_order_id"):
+                # a stop-loss whose reply was lost may be live at Groww: find it, so it gets cancelled below
+                resolve = getattr(self.broker, "resolve_reference", None)
+                found = resolve(trade["sl_ref"]) if resolve else None   # a failed lookup raises: retried later
+                if found:
+                    self.store.update_trade(trade["id"], sl_order_id=found, sl_ref=None)
+                    trade.update(sl_order_id=found, sl_ref=None)
             if trade.get("sl_order_id"):
                 # Cancel the stop-loss first, so the position is never bought back twice.
                 if self._stop_hit(trade):
@@ -1479,6 +1654,7 @@ class Engine:
                 seen = self.__dict__.setdefault("_last_px", {})
                 if price:
                     seen[t["id"]] = price
+                    self.__dict__.setdefault("_last_px_at", {})[t["id"]] = self.now()
                 else:
                     price = seen.get(t["id"])
             else:
@@ -1881,6 +2057,7 @@ class Engine:
         """Run every few seconds for every open trade: stop-loss, timeout, end-of-day exit, daily loss limit."""
         with self.lock:
             self._watch_groww()
+            self._reconcile_entries()
             try:
                 self.tick_signals()
             except Exception:

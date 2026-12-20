@@ -299,9 +299,12 @@ def test_failed_stop_order_is_retried_and_trade_continues(bot, monkeypatch):
     assert "entered" in bot.alert("INFY", "1000")
     assert bot.active["sl_order_id"] is None
     monkeypatch.setattr(bot.broker, "stop_loss_order", real)
+    # the failed stop is first looked up at Groww by its reference; not found for STOP_LOOKUP_GRACE_SECONDS,
+    # it counts as never sent and a new one is placed (0 here, so the test doesn't wait)
+    monkeypatch.setattr(bot.app.engine, "STOP_LOOKUP_GRACE_SECONDS", 0)
     bot.at("11:06")
     bot.tick()
-    assert bot.active["sl_price"] == 1020.0
+    assert bot.active["sl_price"] == 1020.0 and len(bot.broker.stops) == 1
 
 
 def test_stop_loss_can_be_turned_off(monkeypatch):
@@ -2189,7 +2192,8 @@ def test_entry_that_really_failed_is_recorded_and_its_order_cancelled(monkeypatc
     br.cancel = lambda oid: cancelled.append(oid)
     br.market_order = lambda *a: "ORD-1"           # never fills, no position
     b.at("11:00")
-    assert "entry failed" in b.alert("AAA")
+    # the order is still live after the cancel, so it may fill later: unconfirmed, and new entries pause
+    assert "entry unconfirmed" in b.alert("AAA")
     assert not b.store.active_trades() and cancelled == ["ORD-1"]
 
 

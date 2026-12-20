@@ -90,7 +90,9 @@ class Store:
                                ("trades", "last_miss_slot", "INTEGER"),
                                ("trades", "pending_reason", "TEXT"), ("trades", "exit_ref", "TEXT"),
                                ("trades", "pending_order", "TEXT"), ("trades", "exit_qty", "INTEGER"),
-                               ("trades", "model_score", "REAL")):
+                               ("trades", "model_score", "REAL"),
+                               ("trades", "sl_ref", "TEXT"), ("trades", "entry_ref", "TEXT"),
+                               ("trades", "entry_order", "TEXT")):
             cols = {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}
             if col not in cols:
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")

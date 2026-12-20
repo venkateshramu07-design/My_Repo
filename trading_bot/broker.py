@@ -567,7 +567,7 @@ class PaperBroker:
 
     def market_order(self, symbol, side, qty, ref):
         oid = f"PAPER-{len(self.orders) + 1}"
-        self.orders.append({"id": oid, "symbol": symbol, "side": side, "qty": qty})
+        self.orders.append({"id": oid, "symbol": symbol, "side": side, "qty": qty, "ref": ref})
         self.positions[symbol] = self.positions.get(symbol, 0) + (qty if side == "BUY" else -qty)
         log.info("[PAPER] %s %s x%s", side, symbol, qty)
         return oid
@@ -577,9 +577,16 @@ class PaperBroker:
         while f"PAPER-SL-{index}" in self.stops:
             index += 1
         oid = f"PAPER-SL-{index}"
-        self.stops[oid] = {"symbol": symbol, "side": side, "qty": qty, "trigger": trigger, "status": "OPEN"}
+        self.stops[oid] = {"symbol": symbol, "side": side, "qty": qty, "trigger": trigger, "status": "OPEN", "ref": ref}
         log.info("[PAPER] stop-loss %s %s x%s @ %.2f", side, symbol, qty, trigger)
         return oid
+
+    def resolve_reference(self, ref):
+        """The pretend order id sent with this reference, or None (like Groww's lookup by reference)."""
+        for oid, s in self.stops.items():
+            if ref and s.get("ref") == ref:
+                return oid
+        return next((o["id"] for o in self.orders if ref and o.get("ref") == ref), None)
 
     def trigger_stop(self, oid, price):
         """Test helper: pretend the stop-loss was hit."""
