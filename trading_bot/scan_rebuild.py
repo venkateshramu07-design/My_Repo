@@ -1,0 +1,476 @@
+"""Rebuild the X_SHORT Chartink scan from Groww 5-minute prices, check it against the live alerts, then replay
+months of it with the Simulator (read-only: no orders, no settings changed, nothing written to trades.db).
+
+Why: Chartink's backtest only goes back 1 month, and for a scan on [0] (forming) candles its backtest does not
+show what live really sends. This rebuilds each 5-minute alert the way live sees it: the 1h / 30m / 15m candles
+still forming at the alert time.
+
+    .venv/bin/python scan_rebuild.py 2026-06-22 2026-12-18
+        1. downloads 5-minute prices for the stocks in x_short_universe.txt (saved in data/rebuild/, so a re-run
+           only downloads what is new)
+        2. CHECK: rebuilt alerts vs the alerts the bot really got (from 18 Dec, this scan's trial)
+        3. only if the check matches 80%+ : replays every day with your .env settings, short side only
+    add --force to replay even when the check is below 80% (the result then can't be trusted)
+    add --check-only to stop after the check
+
+Run it after 15:35 or on a holiday / weekend. It takes 1-3 hours the first time; run it in the background:
+    nohup .venv/bin/python scan_rebuild.py 2026-06-22 2026-12-18 > data/rebuild.log 2>&1 &
+"""
+import csv
+import gzip
+import json
+import os
+import sys
+import time as _time
+from collections import defaultdict
+from datetime import date, datetime, time, timedelta
+
+import simulate_day as sd
+from broker import IST, now_ist
+
+OPEN_MIN, CLOSE_MIN = 9 * 60 + 15, 15 * 60 + 30
+TFS = (5, 15, 30, 60)
+WARM_BARS = 60            # bars of history an indicator needs before it is trusted
+WARM_DAYS = 45            # calendar days downloaded before the first replayed day (indicator warm-up)
+CHECK_FROM = date(2026, 12, 18)   # the current X_SHORT version: the live alerts from this day are the truth
+PASS_MATCH = 0.80
+SCAN_NAME = "Rebuilt X_SHORT"
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+# ---------- indicators: one step per candle, so a forming candle can be "peeked" without committing it ----------
+def _ema(prev, x, n):
+    return x if prev is None else prev + (x - prev) * 2.0 / (n + 1)
+
+
+def _rma(prev, x, n):
+    return x if prev is None else prev + (x - prev) / n
+
+
+EMPTY = dict(n=0, hl=(), e1r=None, e2r=None, e1g=None, e2g=None, smid=None, ph=None, pl=None, pc=None,
+             rtr=None, rmdm=None, atr=None, fu=None, fl=None, down=None)
+
+
+def step(s, bar):
+    """One candle (o, h, l, c) on top of state s. Returns (new state, values). Pure: s is not changed.
+    SMI %K(10,3,3), %D(10,3,3,10) = EMA10 of %K, DI-(14) Wilder, Aroon Down(25), Supertrend(7,3)."""
+    o, h, l, c = bar
+    win = s["hl"] + ((h, l),)                     # up to 26 candles: this one and the 25 before
+    last10 = win[-10:]
+    hh, ll = max(x[0] for x in last10), min(x[1] for x in last10)
+    e1r = _ema(s["e1r"], c - (hh + ll) / 2, 3)
+    e2r = _ema(s["e2r"], e1r, 3)
+    e1g = _ema(s["e1g"], hh - ll, 3)
+    e2g = _ema(s["e2g"], e1g, 3)
+    k = 100 * e2r / (0.5 * e2g) if e2g else 0.0
+    d = _ema(s["smid"], k, 10)
+    pc = s["pc"]
+    if pc is None:
+        tr, mdm = h - l, 0.0
+    else:
+        tr = max(h - l, abs(h - pc), abs(l - pc))
+        up, dn = h - s["ph"], s["pl"] - l
+        mdm = dn if dn > up and dn > 0 else 0.0
+    rtr, rmdm = _rma(s["rtr"], tr, 14), _rma(s["rmdm"], mdm, 14)
+    dim = 100 * rmdm / rtr if rtr else 0.0
+    lows = [x[1] for x in win]
+    low_at = max(i for i, v in enumerate(lows) if v == min(lows))   # the latest candle with the lowest low
+    aroon = 100.0 * (25 - (len(win) - 1 - low_at)) / 25
+    atr = _rma(s["atr"], tr, 7)
+    mid = (h + l) / 2
+    bu, bl = mid + 3 * atr, mid - 3 * atr
+    if s["fu"] is None:
+        fu, fl, down = bu, bl, c < mid
+    else:
+        fu = bu if (bu < s["fu"] or pc > s["fu"]) else s["fu"]
+        fl = bl if (bl > s["fl"] or pc < s["fl"]) else s["fl"]
+        down = (c <= fu) if s["down"] else (c < fl)
+    st = fu if down else fl
+    n = s["n"] + 1
+    new = dict(n=n, hl=win[-25:], e1r=e1r, e2r=e2r, e1g=e1g, e2g=e2g, smid=d, ph=h, pl=l, pc=c,
+               rtr=rtr, rmdm=rmdm, atr=atr, fu=fu, fl=fl, down=down)
+    return new, dict(n=n, k=k, d=d, dim=dim, aroon=aroon, st=st, close=c)
+
+
+def short_ok(v):
+    """X_SHORT's conditions on one timeframe."""
+    return (v["n"] >= WARM_BARS and v["k"] < -40 and v["d"] < -40 and v["dim"] > 30 and v["k"] < v["d"]
+            and v["aroon"] > 95 and v["close"] < v["st"])
+
+
+def _merge(a, b):
+    if a is None:
+        return b
+    return (a[0], max(a[1], b[1]), min(a[2], b[2]), b[3])
+
+
+# ---------- the scan, candle by candle ----------
+def rebuild_stock(candles, days, variants=("A", "B")):
+    """candles: [(datetime IST, o, h, l, c)] 5-minute candles by START time, sorted, several days.
+    Returns {variant: {day: {alert minute-of-day: price}}} for the days in `days`.
+    Alert minute T = the 5-minute mark the live alert belongs to (it arrives a few seconds after T).
+      A: [0] candles hold everything up to T (the 5-min candle that just closed, bigger ones still forming)
+      B: [0] candles are the ones that started at T (one tick old): the 5-min candle is just its first price"""
+    state = {tf: dict(EMPTY) for tf in TFS}
+    out = {v: defaultdict(dict) for v in variants}
+    by_day = defaultdict(list)
+    for t, o, h, l, c in candles:
+        m = t.hour * 60 + t.minute
+        if OPEN_MIN <= m < CLOSE_MIN:
+            by_day[t.date()].append((m, (o, h, l, c)))
+    prev_close = None
+    want = set(days)
+    for day in sorted(by_day):
+        rows = sorted(by_day[day])
+        opens = {m: bar[0] for m, bar in rows}
+        live = day in want and prev_close is not None and 100 < prev_close < 2000   # 1 day ago Close 100-2000
+        part = {tf: None for tf in TFS}
+        pstart = {tf: None for tf in TFS}
+        for i, (m, bar) in enumerate(rows):
+            T = m + 5
+            last = i == len(rows) - 1
+            vals_a = {}
+            for tf in TFS:
+                bs = OPEN_MIN + (m - OPEN_MIN) // tf * tf
+                if part[tf] is not None and pstart[tf] != bs:   # a missing candle: close the old bar first
+                    state[tf] = step(state[tf], part[tf])[0]
+                    part[tf] = None
+                part[tf], pstart[tf] = _merge(part[tf], bar), bs
+                if (T - OPEN_MIN) % tf == 0 or T >= CLOSE_MIN or last:
+                    state[tf], vals_a[tf] = step(state[tf], part[tf])
+                    part[tf] = None
+            if not live:
+                continue
+            if "A" in out:
+                ok = short_ok(vals_a[5])
+                for tf in TFS[1:]:
+                    if not ok:
+                        break
+                    v = vals_a.get(tf) or step(state[tf], part[tf])[1]
+                    ok = short_ok(v)
+                if ok:
+                    out["A"][day][T] = bar[3]
+            if "B" in out and T in opens:
+                tick = opens[T]
+                tb = (tick, tick, tick, tick)
+                ok = True
+                for tf in TFS:
+                    ok = short_ok(step(state[tf], _merge(part[tf], tb))[1])
+                    if not ok:
+                        break
+                if ok:
+                    out["B"][day][T] = tick
+        prev_close = rows[-1][1][3]
+    return out
+
+
+# ---------- Groww 5-minute prices, cached on disk ----------
+class Prices:
+    def __init__(self, client, folder, out=print):
+        self.g, self.folder, self.out = client, folder, out
+        self.chunk = 28          # days per request; halves if Groww refuses the range
+        self.calls = 0
+        os.makedirs(folder, exist_ok=True)
+
+    def _path(self, sym):
+        return os.path.join(self.folder, sym.replace("/", "_") + ".json.gz")
+
+    def _read(self, sym):
+        try:
+            with gzip.open(self._path(sym), "rt") as fh:
+                return json.load(fh)
+        except (OSError, ValueError):
+            return None
+
+    def _write(self, sym, data):
+        tmp = self._path(sym) + ".tmp"
+        with gzip.open(tmp, "wt") as fh:
+            json.dump(data, fh)
+        os.replace(tmp, self._path(sym))
+
+    def _request(self, sym, d1, d2):
+        """5-minute candles d1..d2 (dates). Newer Groww service first (data back to 2020), then the older one."""
+        s, e = f"{d1} 09:15:00", f"{d2} 15:30:00"
+        last = None
+        for how in ("new", "old"):
+            for wait in (0.5, 2.0, 5.0):
+                try:
+                    self.calls += 1
+                    if how == "new":
+                        if not hasattr(self.g, "get_historical_candles"):
+                            break
+                        r = self.g.get_historical_candles(
+                            exchange=self.g.EXCHANGE_NSE, segment=self.g.SEGMENT_CASH, groww_symbol=f"NSE-{sym}",
+                            start_time=s, end_time=e, candle_interval=getattr(self.g, "CANDLE_INTERVAL_MIN_5", "5minute"),
+                            timeout=20)
+                    else:
+                        r = self.g.get_historical_candle_data(
+                            trading_symbol=sym, exchange=self.g.EXCHANGE_NSE, segment=self.g.SEGMENT_CASH,
+                            start_time=s, end_time=e, interval_in_minutes=5, timeout=20)
+                    _time.sleep(0.15)
+                    return [(t.isoformat(), o, h, l, c) for t, o, h, l, c, _v in sd.HistoryPrices._parse(r)], None
+                except Exception as err:
+                    last = err
+                    _time.sleep(wait)
+        return None, last
+
+    def _range(self, sym, d1, d2):
+        got, d = [], d1
+        while d <= d2:
+            e = min(d2, d + timedelta(days=self.chunk - 1))
+            part, err = self._request(sym, d, e)
+            if part is None and self.chunk > 7:
+                self.chunk = max(7, self.chunk // 2)
+                self.out(f"  Groww refused a {sym} request ({type(err).__name__}: {str(err)[:80]}); "
+                         f"now asking {self.chunk} days at a time")
+                continue
+            if part is None:
+                return None, f"{sym} {d}..{e}: {type(err).__name__}: {str(err)[:100]}"
+            got += part
+            d = e + timedelta(days=1)
+        return got, None
+
+    def candles(self, sym, d1, d2):
+        """[(datetime, o, h, l, c)] for d1..d2; downloads only what the cache does not have. None if it failed."""
+        have = self._read(sym) or dict(start=None, end=None, candles=[])
+        rows, err = list(have["candles"]), None
+        start = date.fromisoformat(have["start"]) if have["start"] else None
+        end = date.fromisoformat(have["end"]) if have["end"] else None
+        if start is None or d1 < start or d2 > end:
+            parts = [(d1, d2)] if start is None else \
+                [(a, b) for a, b in ((d1, start - timedelta(days=1)), (end + timedelta(days=1), d2)) if a <= b]
+            for a, b in parts:
+                got, err = self._range(sym, a, b)
+                if got is None:
+                    break
+                rows += got
+            if err is None:
+                seen = {}
+                for r in rows:
+                    seen[r[0]] = r
+                rows = [seen[k] for k in sorted(seen)]
+                start, end = min(d1, start or d1), max(d2, end or d2)
+                self._write(sym, dict(start=start.isoformat(), end=end.isoformat(), candles=rows))
+        out = [(datetime.fromisoformat(t), o, h, l, c) for t, o, h, l, c in rows]
+        out = [x for x in out if d1 <= x[0].date() <= d2]
+        return (out or None), err
+
+
+def load_universe(path=None):
+    path = path or os.path.join(HERE, "x_short_universe.txt")
+    with open(path) as fh:
+        return [s.strip().upper() for s in fh if s.strip() and not s.startswith("#")]
+
+
+def rebuild(client, symbols, day_from, day_to, folder, out=print):
+    """{variant: {day: {T: {sym: price}}}} plus download problems."""
+    prices = Prices(client, folder, out)
+    last_full = now_ist().date() if now_ist().time() >= time(15, 35) else now_ist().date() - timedelta(days=1)
+    day_to = min(day_to, last_full)
+    fetch_from = day_from - timedelta(days=WARM_DAYS)
+    days = [day_from + timedelta(days=i) for i in range((day_to - day_from).days + 1)]
+    days = [d for d in days if d.weekday() < 5]
+    res = {v: defaultdict(lambda: defaultdict(dict)) for v in ("A", "B")}
+    problems, no_data, seen_days = [], [], set()
+    for n, sym in enumerate(symbols, 1):
+        candles, err = prices.candles(sym, fetch_from, day_to)
+        if err:
+            problems.append(err)
+        if not candles:
+            no_data.append(sym)
+        else:
+            seen_days |= {c[0].date() for c in candles}
+            for v, by_day in rebuild_stock(candles, days).items():
+                for d, marks in by_day.items():
+                    for T, px in marks.items():
+                        res[v][d][T][sym] = px
+        if n % 25 == 0 or n == len(symbols):
+            out(f"Prices: {n} of {len(symbols)} stocks done ({prices.calls} Groww requests"
+                + (f", {len(problems)} problems" if problems else "") + ")")
+    first = min(seen_days) if seen_days else None
+    return res, dict(problems=problems, no_data=no_data, first_day=first,
+                     trading_days=sorted(d for d in seen_days if day_from <= d <= day_to))
+
+
+# ---------- check against the live alerts ----------
+def _mark(t):
+    """The 5-minute mark (minute of day) an alert received at t belongs to."""
+    m = t.hour * 60 + t.minute + t.second / 60.0
+    return OPEN_MIN + int(round((m - OPEN_MIN) / 5.0)) * 5
+
+
+def live_pairs(store, day_from, day_to):
+    """{day: {(T, sym)}} from the short alerts the bot logged."""
+    out = defaultdict(set)
+    for d in store.alert_days():
+        day = date.fromisoformat(d)
+        if not (day_from <= day <= day_to):
+            continue
+        for when, book, payload in sd.parse_alerts(store.alerts_on(d)):
+            if (book or "main") != "main":
+                continue
+            for s in str(payload.get("stocks") or "").split(","):
+                if s.strip():
+                    out[day].add((_mark(when), s.strip().upper()))
+    return out
+
+
+def check(rebuilt, live, universe, out=print, detail=None):
+    """Match per variant: of the live stock-times, how many the rebuild has (caught), and of the rebuilt ones,
+    how many really came live (real). Returns {variant: (caught, real)}."""
+    uni = set(universe)
+    L = {(d, T, s) for d, pairs in live.items() for T, s in pairs}
+    outside = sorted({s for _, _, s in L if s not in uni})
+    res = {}
+    for v, by_day in rebuilt.items():
+        R = {(d, T, s) for d in live for T, syms in by_day.get(d, {}).items() for s in syms}
+        both = L & R
+        caught = len(both) / len(L) if L else 0.0
+        real = len(both) / len(R) if R else 0.0
+        res[v] = (caught, real)
+        if detail is not None:
+            detail.append(f"== Variant {v}: live {len(L)}, rebuilt {len(R)}, both {len(both)}")
+            for tag, rows in (("LIVE ONLY", L - R), ("REBUILT ONLY", R - L)):
+                for d, T, s in sorted(rows):
+                    detail.append(f"{tag:<13}{d} {T // 60:02d}:{T % 60:02d} {s}")
+        out(f"Variant {v}: live stock-times {len(L)}, rebuilt {len(R)}, in both {len(both)}  ->  "
+            f"caught {caught:.0%} of live, {real:.0%} of rebuilt were real")
+    if outside:
+        out(f"  ({len(outside)} live stock(s) not in x_short_universe.txt, can never match: {', '.join(outside[:8])})")
+    return res
+
+
+# ---------- replay ----------
+def to_alerts(by_day):
+    """{day: {T: {sym: price}}} -> {day: [(alert time, "main", payload)]}: what live Chartink would have sent."""
+    out = {}
+    for d, marks in by_day.items():
+        rows = []
+        for T in sorted(marks):
+            syms = sorted(marks[T])
+            when = datetime.combine(d, time(T // 60, T % 60, 9), IST)
+            rows.append((when, "main", {"stocks": ",".join(syms),
+                                        "trigger_prices": ",".join(f"{marks[T][s]:.2f}" for s in syms),
+                                        "scan_name": SCAN_NAME}))
+        if rows:
+            out[d] = rows
+    return out
+
+
+def replay(cfg, store, client, alerts, out=print, csv_path=None):
+    sd.use_live_circuits(store, list(alerts))
+    sd.load_bands(store)
+    seen = set()
+
+    def progress(msg):
+        head = msg.split(":")[0]
+        if head.startswith("Day") and head not in seen:
+            seen.add(head)
+            out(f"Replaying {head}…")
+    res = sd.simulate_range(cfg, alerts, client, progress=progress)
+    trades = [o for o in res["opportunities"] if o["taken"]]
+    daily = defaultdict(float)
+    for o in trades:
+        daily[o["day"]] += o["net"] or 0
+    months = defaultdict(lambda: [0, 0, 0.0])
+    for o in trades:
+        m = months[o["day"][:7]]
+        m[0] += 1
+        m[1] += (o["net"] or 0) > 0
+        m[2] += o["net"] or 0
+    out("")
+    out(f"{'Month':<9}{'Trades':>7}{'Wins':>6}{'Net':>12}")
+    for k in sorted(months):
+        t, w, n = months[k]
+        out(f"{k:<9}{t:>7}{w:>6}{'₹{:,.0f}'.format(n):>12}")
+    total = sum(daily.values())
+    out(f"{'TOTAL':<9}{len(trades):>7}{sum(1 for o in trades if (o['net'] or 0) > 0):>6}{'₹{:,.0f}'.format(total):>12}")
+    peak = run = dd = 0.0
+    for d in sorted(daily):
+        run += daily[d]
+        peak = max(peak, run)
+        dd = min(dd, run - peak)
+    days = len(alerts)
+    losing = [d for d in daily if daily[d] < 0]
+    out(f"Days replayed {days}, days with trades {len(daily)}, losing days {len(losing)}, "
+        f"worst day ₹{min(daily.values(), default=0):,.0f}, biggest drop from a high ₹{dd:,.0f}")
+    big = [d for d in daily if daily[d] <= -(cfg.daily_loss_limit or 3000)]
+    if big:
+        out(f"Days losing ₹{cfg.daily_loss_limit or 3000:,.0f} or more: {len(big)} ({', '.join(sorted(big)[:6])})")
+    if csv_path:
+        with open(csv_path, "w", newline="") as fh:
+            w = csv.writer(fh)
+            w.writerow(["day", "symbol", "side", "entry_time", "entry_price", "exit_time", "exit_price", "net", "exit_reason"])
+            for o in trades:
+                w.writerow([o["day"], o["symbol"], o["side"], o["entry_time"], o["entry_price"], o["exit_time"],
+                            o["exit_price"], o["net"], o["exit_reason"]])
+        out(f"Every trade: {csv_path}")
+    return dict(trades=trades, daily=dict(daily), total=round(total, 2), drawdown=round(dd, 2))
+
+
+def run(cfg, store, client, day_from, day_to, out=print, force=False, check_only=False, data_dir=None,
+        universe=None):
+    data_dir = data_dir or os.path.join(HERE, "data")
+    universe = universe or load_universe()
+    live_days = sorted(date.fromisoformat(d) for d in store.alert_days() if date.fromisoformat(d) >= CHECK_FROM)
+    end = max([day_to] + live_days)
+    out(f"Rebuilding X_SHORT for {len(universe)} stocks, {day_from} to {end} (+{WARM_DAYS} days warm-up)…")
+    rebuilt, info = rebuild(client, universe, day_from, end, os.path.join(data_dir, "rebuild"), out)
+    if info["no_data"]:
+        out(f"No prices for {len(info['no_data'])} stock(s): {', '.join(info['no_data'][:10])}")
+    for p in info["problems"][:5]:
+        out(f"  problem: {p}")
+    tdays = info["trading_days"]
+    out(f"Groww prices start {info['first_day']}; trading days in range: {len(tdays)}"
+        + (f" ({tdays[0]} to {tdays[-1]})" if tdays else ""))
+    if not tdays or tdays[0] > day_from + timedelta(days=10):
+        out(f"WARNING: Groww has no prices that far back: the replay can only start {tdays[0] if tdays else '-'}.")
+    out("")
+    out(f"CHECK against the live alerts from {CHECK_FROM} (the truth for this scan):")
+    live = live_pairs(store, CHECK_FROM, end)
+    if not live:
+        out("No live short alerts logged from that day: nothing to check against. Stopping.")
+        return None
+    detail = []
+    scores = check(rebuilt, live, universe, out, detail)
+    with open(os.path.join(data_dir, "rebuild_check.txt"), "w") as fh:
+        fh.write("\n".join(detail) + "\n")
+    best = max(scores, key=lambda v: min(scores[v]))
+    caught, real = scores[best]
+    ok = min(caught, real) >= PASS_MATCH
+    out(f"Best: variant {best} ({min(caught, real):.0%}). Needed {PASS_MATCH:.0%}: {'PASSED' if ok else 'NOT PASSED'}."
+        f" Mismatches listed in data/rebuild_check.txt")
+    if check_only or not (ok or force):
+        if not ok and not check_only:
+            out("Not replaying: a rebuild that doesn't match live would give made-up profit numbers.")
+        return dict(scores=scores, best=best)
+    if not ok:
+        out("--force: replaying anyway. THE RESULT CAN'T BE TRUSTED (the rebuild doesn't match live well).")
+    alerts = to_alerts({d: m for d, m in rebuilt[best].items() if day_from <= d <= day_to})
+    out("")
+    out(f"REPLAY {day_from} to {day_to}: {len(alerts)} days with rebuilt alerts, your .env settings, short side only, "
+        "Groww 1-minute prices, net after charges (no slippage)…")
+    r = replay(cfg, store, client, alerts, out, csv_path=os.path.join(data_dir, "rebuild_trades.csv"))
+    return dict(scores=scores, best=best, replay=r)
+
+
+def main(argv):
+    force, check_only = "--force" in argv, "--check-only" in argv
+    argv = [a for a in argv if not a.startswith("--")]
+    if not argv:
+        print(__doc__)
+        return 1
+    day_from = date.fromisoformat(argv[0])
+    day_to = date.fromisoformat(argv[1]) if len(argv) > 1 else now_ist().date()
+    from broker import GrowwBroker
+    from config import Config
+    from store import Store
+    cfg = Config.from_env()
+    store = Store(cfg.db_path)
+    out = lambda msg: print(msg, flush=True)
+    run(cfg, store, GrowwBroker(cfg).client(), day_from, day_to, out=out, force=force, check_only=check_only)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
