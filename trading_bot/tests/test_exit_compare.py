@@ -58,3 +58,21 @@ def test_entry_rules_replay(tmp_path):
     assert entry["Every stock in the alert"] == ["11:00"]
     assert entry["In 2 alerts in a row"] == ["11:05"] and entry["In 3 alerts in a row"] == ["11:10"]
     assert r["Every stock in the alert"]["mine"] and not r["In 2 alerts in a row"]["mine"]
+
+
+def test_no_profit_lock_option(tmp_path):
+    cfg = make_cfg(max_prior_move_pct=0, fresh_signal_only=False, stop_loss_pct=0, daily_loss_limit=0,
+                   alert_interval_minutes=5, profit_lock=100)
+    cfg.signal_timeout_minutes = 0
+    store = Store(str(tmp_path / "t.db"))
+    for i in range(10):
+        at = datetime(2026, 12, 18, 11, 0, 9, tzinfo=IST) + timedelta(minutes=5 * i)
+        store.log_alert(at.isoformat(), json.dumps({"stocks": "AAA", "trigger_prices": ""}), "main")
+    lines = []
+    locked = exit_compare.compare(cfg, store, Flat(), date(2026, 12, 18), date(2026, 12, 18), counts=(5,),
+                                  out=lines.append)
+    free = exit_compare.compare(cfg, store, Flat(), date(2026, 12, 18), date(2026, 12, 18), counts=(5,),
+                                out=lines.append, base=dict(profit_lock=0.0, long_profit_lock=0.0))
+    assert locked[5]["trades"][0]["exit_reason"] == "profit lock"
+    assert free[5]["trades"][0]["exit_reason"] != "profit lock" and free[5]["net"] > locked[5]["net"]
+    assert any("PROFIT LOCK OFF" in l for l in lines)
