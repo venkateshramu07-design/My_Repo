@@ -6,6 +6,8 @@ Exit: EXIT_AFTER_MISSED_ALERTS = 1, 2, 3, 4, 5
     .venv/bin/python exit_compare.py 2026-12-18 2026-12-24    # a range
 Entry: which alert signals are entered (every stock / only new ones / only after 2 or 3 alerts in a row)
     .venv/bin/python exit_compare.py entry 2026-12-18
+Grid: enter after 1, 2, 3 alerts in a row x exit after 1-5 missed alerts (15 replays, a table of nets)
+    .venv/bin/python exit_compare.py grid 2026-12-18
 Add --no-profit-lock to replay with PROFIT_LOCK off (every row):
     .venv/bin/python exit_compare.py entry 2026-12-18 --no-profit-lock
 
@@ -33,7 +35,7 @@ def alerts_by_day(store, day_from, day_to):
     return by_day, rejects
 
 
-def replay_rules(cfg, store, client, day_from, day_to, variants, out=print, base=None):
+def replay_rules(cfg, store, client, day_from, day_to, variants, out=print, base=None, details=True):
     """variants: [(label, {config field: value})]. Each is the whole range replayed with those settings."""
     by_day, rejects = alerts_by_day(store, day_from, day_to)
     if not by_day:
@@ -58,7 +60,7 @@ def replay_rules(cfg, store, client, day_from, day_to, variants, out=print, base
         wins = sum(1 for o in r["trades"] if (o["net"] or 0) > 0)
         out(f"{label:<{width}}{len(r['trades']):>7}{wins:>6}{'₹{:,.0f}'.format(r['net']):>22}"
             + ("  <- your setting" if r["mine"] else ""))
-    for label, r in results.items():
+    for label, r in (results.items() if details else ()):
         out("")
         out(f"--- {label} ---")
         for o in r["trades"]:
@@ -88,13 +90,32 @@ def compare_entry(cfg, store, client, day_from, day_to, out=print, base=None):
     return replay_rules(cfg, store, client, day_from, day_to, ENTRY_RULES, out, base)
 
 
+def compare_grid(cfg, store, client, day_from, day_to, out=print, base=None, confirms=(1, 2, 3),
+                 misses=(1, 2, 3, 4, 5)):
+    """Every entry (in N alerts in a row) x exit (missing from M alerts) combination. Returns {(N, M): result}."""
+    variants = [(f"in {n} row / exit {m} missed", dict(fresh_signal_only=False, confirm_alerts=n, exit_after_missed=m))
+                for n in confirms for m in misses]
+    res = replay_rules(cfg, store, client, day_from, day_to, variants, out, base, details=False)
+    if not res:
+        return {}
+    grid = {(n, m): res[f"in {n} row / exit {m} missed"] for n in confirms for m in misses}
+    out("")
+    out("Net after charges (rows: enter after N alerts in a row; columns: exit after M missed alerts)")
+    out(f"{'':<12}" + "".join(f"{'exit ' + str(m):>10}" for m in misses))
+    for n in confirms:
+        out(f"{'enter ' + str(n):<12}" + "".join(
+            f"{'₹{:,.0f}'.format(grid[(n, m)]['net']) + ('*' if grid[(n, m)]['mine'] else ''):>10}" for m in misses))
+    out("* = your setting")
+    return grid
+
+
 def main(argv):
     base = None
     if "--no-profit-lock" in argv:
         argv = [a for a in argv if a != "--no-profit-lock"]
         base = dict(profit_lock=0.0, long_profit_lock=0.0)
-    entry = bool(argv) and argv[0] == "entry"
-    argv = argv[1:] if entry else argv
+    mode = argv[0] if argv and argv[0] in ("entry", "grid") else "exit"
+    argv = argv[1:] if mode != "exit" else argv
     if not argv:
         print(__doc__)
         return 1
@@ -102,7 +123,8 @@ def main(argv):
     day_to = date.fromisoformat(argv[1]) if len(argv) > 1 else day_from
     cfg = Config.from_env()
     store = Store(cfg.db_path)
-    (compare_entry if entry else compare)(cfg, store, GrowwBroker(cfg).client(), day_from, day_to, base=base)
+    run = dict(exit=compare, entry=compare_entry, grid=compare_grid)[mode]
+    run(cfg, store, GrowwBroker(cfg).client(), day_from, day_to, base=base)
     return 0
 
 

@@ -76,3 +76,21 @@ def test_no_profit_lock_option(tmp_path):
     assert locked[5]["trades"][0]["exit_reason"] == "profit lock"
     assert free[5]["trades"][0]["exit_reason"] != "profit lock" and free[5]["net"] > locked[5]["net"]
     assert any("PROFIT LOCK OFF" in l for l in lines)
+
+
+def test_grid_entry_by_exit(tmp_path):
+    cfg = make_cfg(max_prior_move_pct=0, fresh_signal_only=False, stop_loss_pct=0, daily_loss_limit=0,
+                   alert_interval_minutes=5, exit_after_missed=2)
+    cfg.signal_timeout_minutes = 0
+    store = Store(str(tmp_path / "t.db"))
+    for i in range(12):   # AAA in 3 alerts in a row, then gone (other stocks keep the alerts coming)
+        at = datetime(2026, 12, 18, 11, 0, 9, tzinfo=IST) + timedelta(minutes=5 * i)
+        store.log_alert(at.isoformat(), json.dumps({"stocks": "AAA" if i < 3 else "ZZZ", "trigger_prices": ""}), "main")
+    lines = []
+    g = exit_compare.compare_grid(cfg, store, Flat(), date(2026, 12, 18), date(2026, 12, 18), out=lines.append,
+                                  confirms=(1, 3), misses=(1, 2))
+    aaa = {k: next(o for o in v["trades"] if o["symbol"] == "AAA") for k, v in g.items()}
+    assert aaa[(1, 1)]["entry_time"] == "11:00" and aaa[(3, 1)]["entry_time"] == "11:10"
+    assert aaa[(1, 1)]["exit_time"] < aaa[(1, 2)]["exit_time"]
+    assert g[(1, 2)]["mine"] and not g[(1, 1)]["mine"]
+    assert any(l.startswith("enter 3") for l in lines) and not any(l.startswith("---") for l in lines)
