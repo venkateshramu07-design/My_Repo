@@ -15,6 +15,8 @@ still forming at the alert time.
 
 Run it after 15:35 or on a holiday / weekend. It takes 1-3 hours the first time; run it in the background:
     nohup .venv/bin/python scan_rebuild.py 2026-06-22 2026-12-18 > data/rebuild.log 2>&1 &
+When it finishes, the result comes to the bot's Telegram chat (message + files). Send it again:
+    .venv/bin/python scan_rebuild.py --send
 """
 import csv
 import gzip
@@ -454,21 +456,72 @@ def run(cfg, store, client, day_from, day_to, out=print, force=False, check_only
     return dict(scores=scores, best=best, replay=r)
 
 
+def send_telegram(cfg, text, files, post=None):
+    """The result as a Telegram message (split to fit) plus the detail files, to the bot's chat. True if sent."""
+    if not (cfg.telegram_bot_token and cfg.telegram_chat_id):
+        print("Telegram is not set up in .env: result only in data/rebuild_summary.txt")
+        return False
+    if post is None:
+        import requests
+        post = requests.post
+    base = f"https://api.telegram.org/bot{cfg.telegram_bot_token}"
+    try:
+        for i in range(0, len(text), 3500):   # Telegram's limit is 4096 characters a message
+            post(f"{base}/sendMessage", json={"chat_id": cfg.telegram_chat_id, "text": text[i:i + 3500]},
+                 timeout=15).raise_for_status()
+        for path in files:
+            if os.path.exists(path):
+                with open(path, "rb") as fh:
+                    post(f"{base}/sendDocument", data={"chat_id": cfg.telegram_chat_id},
+                         files={"document": (os.path.basename(path), fh)}, timeout=60).raise_for_status()
+        return True
+    except Exception as e:   # never print the token: only the kind of error
+        print(f"Telegram send failed: {type(e).__name__}")
+        return False
+
+
+def summary_lines(lines):
+    """The lines worth reading on a phone: no per-stock download progress, no per-day replay progress."""
+    keep = [l for l in lines if not l.startswith(("Prices: ", "Replaying Day"))]
+    done = [l for l in lines if l.startswith("Prices: ")][-1:]
+    return done + keep
+
+
 def main(argv):
-    force, check_only = "--force" in argv, "--check-only" in argv
+    force, check_only, resend = "--force" in argv, "--check-only" in argv, "--send" in argv
     argv = [a for a in argv if not a.startswith("--")]
+    from broker import GrowwBroker
+    from config import Config
+    from store import Store
+    cfg = Config.from_env()
+    data = os.path.join(HERE, "data")
+    summary = os.path.join(data, "rebuild_summary.txt")
+    files = [os.path.join(data, "rebuild_check.txt"), os.path.join(data, "rebuild_trades.csv")]
+    if resend:   # send the last result to Telegram again
+        with open(summary) as fh:
+            return 0 if send_telegram(cfg, fh.read(), [summary] + files) else 1
     if not argv:
         print(__doc__)
         return 1
     day_from = date.fromisoformat(argv[0])
     day_to = date.fromisoformat(argv[1]) if len(argv) > 1 else now_ist().date()
-    from broker import GrowwBroker
-    from config import Config
-    from store import Store
-    cfg = Config.from_env()
-    store = Store(cfg.db_path)
-    out = lambda msg: print(msg, flush=True)
-    run(cfg, store, GrowwBroker(cfg).client(), day_from, day_to, out=out, force=force, check_only=check_only)
+    lines = []
+
+    def out(msg):
+        lines.append(msg)
+        print(msg, flush=True)
+    for f in files:   # never send an older run's files with this run's result
+        if os.path.exists(f):
+            os.remove(f)
+    try:
+        run(cfg, Store(cfg.db_path), GrowwBroker(cfg).client(), day_from, day_to, out=out, force=force,
+            check_only=check_only)
+    except Exception as e:
+        out(f"STOPPED by an error: {type(e).__name__}: {str(e)[:200]}")
+    text = "SCAN REBUILD RESULT\n" + "\n".join(summary_lines(lines))
+    with open(summary, "w") as fh:
+        fh.write(text + "\n")
+    send_telegram(cfg, text, [summary] + files)
     return 0
 
 

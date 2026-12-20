@@ -183,3 +183,24 @@ def test_live_alert_times_map_to_their_5_minute_mark():
     assert rb._mark(datetime(2026, 12, 18, 10, 5, 9)) == 10 * 60 + 5
     assert rb._mark(datetime(2026, 12, 18, 10, 4, 58)) == 10 * 60 + 5
     assert rb._mark(datetime(2026, 12, 18, 10, 6, 40)) == 10 * 60 + 5
+
+
+def test_result_goes_to_telegram_without_progress_lines(tmp_path):
+    cfg = make_cfg(telegram_bot_token="tok", telegram_chat_id="1")
+    (tmp_path / "rebuild_check.txt").write_text("x")
+    sent = []
+
+    class R:
+        def raise_for_status(self):
+            pass
+
+    def post(url, **k):
+        sent.append((url.rsplit("/", 1)[1], k.get("json", {}).get("text") or k["files"]["document"][0]))
+        return R()
+    lines = ["Rebuilding…", "Prices: 25 of 589", "Prices: 589 of 589", "Variant A: caught 85%",
+             "Replaying Day 1 of 2…", "TOTAL 5"]
+    text = "\n".join(rb.summary_lines(lines))
+    assert "25 of 589" not in text and "589 of 589" in text and "Replaying" not in text and "TOTAL 5" in text
+    assert rb.send_telegram(cfg, text, [str(tmp_path / "rebuild_check.txt"), str(tmp_path / "missing.csv")], post)
+    assert [s[0] for s in sent] == ["sendMessage", "sendDocument"] and sent[1][1] == "rebuild_check.txt"
+    assert not rb.send_telegram(make_cfg(), text, [], post)
