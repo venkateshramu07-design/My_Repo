@@ -165,6 +165,16 @@ class Store:
             self.db.execute("UPDATE inbox_ids SET alert_id=? WHERE book=? AND event_id=?", (row.lastrowid,book,event_id))
             return row.lastrowid
 
+    def expire_unhandled(self, day, books, reason):
+        """Give today's alerts that never got a decision (the bot stopped in between) this reason."""
+        if not books:
+            return
+        with self.lock:
+            marks = ",".join("?" for _ in books)
+            self.db.execute(f"UPDATE alerts SET result = ? WHERE result IS NULL AND received_at LIKE ? "
+                            f"AND COALESCE(book,'main') IN ({marks})", (reason, f"{day}%", *books))
+            self.db.commit()
+
     def log_alert(self, when, payload, book="main"):
         with self.lock:
             cur = self.db.execute("INSERT INTO alerts (received_at, payload, book) VALUES (?, ?, ?)", (when, payload, book))
@@ -292,7 +302,8 @@ class Store:
     def count_trades(self, day, book=None):
         """Trades actually entered on this day (failed orders don't count)."""
         with self.lock:
-            q = "SELECT COUNT(*) FROM trades WHERE day = ? AND status != 'FAILED'"
+            q = ("SELECT COUNT(*) FROM trades WHERE day = ? AND status != 'FAILED' "
+                 "AND COALESCE(note,'') NOT LIKE 'part of trade %'")   # a part-filled stop isn't a new trade
             args = [day]
             if book is not None:
                 q += " AND COALESCE(book,'main') = ?"

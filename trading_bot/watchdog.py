@@ -27,6 +27,7 @@ HERE = Path(__file__).parent
 STATE = HERE / "data" / "watchdog_state.json"
 URL = "http://127.0.0.1:8000/heartbeat"
 STUCK_SECONDS = 180
+STARTUP_GRACE_SECONDS = 120   # a bot that just started has this long to run its first check
 FAILS_BEFORE_ALERT = 2
 REPEAT_MINUTES = 15
 RESTART_EVERY_MINUTES = 15   # a STUCK bot (its checks stopped, so no exits / loss limit) is restarted, at most this often
@@ -56,6 +57,9 @@ def check(url=URL):
     age = data.get("loop_age")
     if age is not None and age > STUCK_SECONDS:
         return f"STUCK: its checks haven't run for {age / 60:.0f} min"
+    up = data.get("uptime")
+    if age is None and (up is None or up > STARTUP_GRACE_SECONDS):
+        return "STUCK: its checks never started"   # answering, but no stop-loss / exit / loss-limit checks
     return None
 
 

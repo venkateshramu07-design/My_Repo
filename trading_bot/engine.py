@@ -119,6 +119,11 @@ class Engine:
                 self.paper_broker = PaperBroker(cfg, data=broker)
             self.paper_broker.restore(store.active_trades("long"))
         opened = store.active_trades() if store is not None else []
+        if store is not None and hasattr(store, "expire_unhandled"):
+            # alerts saved but never handled (the bot stopped in between): stale now, so never traded late;
+            # recorded with the reason so every alert has a decision
+            store.expire_unhandled(self.now().date().isoformat(), list(self.books),
+                                   "not handled: the bot stopped before deciding (stale alert, no trade)")
         if hasattr(broker, "restore"):
             broker.restore(self._in_group(opened, "live"))
         for t in opened:
@@ -232,10 +237,17 @@ class Engine:
     @staticmethod
     def parse_alert(payload):
         """Chartink sends comma-separated 'stocks' and 'trigger_prices'. Returns [(symbol, price)]."""
-        stocks = [s.strip().upper() for s in str(payload.get("stocks", "")).split(",") if s.strip()]
+        raw = [s.strip().upper() for s in str(payload.get("stocks", "")).split(",")]
         prices = [p.strip() for p in str(payload.get("trigger_prices", "")).split(",")]
-        out = []
-        for i, sym in enumerate(stocks):
+        if prices == [""]:
+            prices = []
+        if prices and len(prices) != len(raw):
+            prices = []   # stocks and prices don't line up: use no Chartink price (the live price is read instead)
+        out, seen = [], set()
+        for i, sym in enumerate(raw):   # blanks are skipped AFTER pairing, so a blank never shifts the prices
+            if not sym or sym in seen:  # a stock listed twice is one signal (never two orders)
+                continue
+            seen.add(sym)
             try:
                 price = float(prices[i])
                 if not math.isfinite(price) or price <= 0:
@@ -1151,11 +1163,18 @@ class Engine:
                 trade.update(sl_order_id=found, sl_price=trigger, sl_ref=None)
                 self.log.info("Stop-loss of %s found at Groww by its reference (%s)", trade["symbol"], found)
                 return True
+        qty = trade["qty"]
+        try:   # never protect more shares than are really held (e.g. after a part fill)
+            net = self.broker.net_position(trade["symbol"])
+        except Exception:
+            net = None
+        if net and ((trade["side"] == "SELL" and net < 0) or (trade["side"] == "BUY" and net > 0)):
+            qty = min(qty, abs(net))
         ref = uuid.uuid4().hex[:12]
         self.store.update_trade(trade["id"], sl_ref=ref)   # saved BEFORE sending: survives a lost reply and a restart
         trade["sl_ref"] = ref
         try:
-            oid = self.broker.stop_loss_order(trade["symbol"], exit_side, trade["qty"], trigger, ref,
+            oid = self.broker.stop_loss_order(trade["symbol"], exit_side, qty, trigger, ref,
                                               limit=self.stop_limit(trigger, exit_side))
         except Exception as e:
             self.log.exception("Stop-loss order failed for %s", trade["symbol"])
@@ -1280,6 +1299,9 @@ class Engine:
             where = "your paper account" if self.cfg.dry_run and getattr(self.cfg, "paper_capital", 0) else "Groww"
             self.notify(f"SKIPPED {symbol}: not enough margin in {where} (needs ~₹{need:,.0f}, free ₹{free:,.0f})")
             return f"no entry: not enough margin for {symbol} (needs ~₹{need:,.0f}, free ₹{free:,.0f})"
+        late = self._entry_blocked(self.now(), B)
+        if late:   # the checks above took time (prices, margin): e.g. the entry window may have closed meanwhile
+            return f"no entry: {late}"
         order_id = None
         ref = uuid.uuid4().hex[:12]
         # saved BEFORE the order is sent: if the bot dies right after Groww takes it, the restart finds this
@@ -1503,11 +1525,13 @@ class Engine:
     # ---------- exits ----------
     def _stop_hit(self, trade):
         """If the stop-loss order has filled, record the exit and return True."""
-        status, _, avg = self.broker.order_state(trade["sl_order_id"])
+        status, done, avg = self.broker.order_state(trade["sl_order_id"])
         if status in FILLED:
             why = f"{self.cfg.stop_loss_pct:g}% stop-loss"
             self._close(trade, why, avg or trade["sl_price"])
             return True
+        if status in DEAD and done and 0 < done < trade["qty"]:
+            self._split_partial(trade, done, avg or trade.get("sl_price"))
         if status in DEAD:   # rejected (or cancelled outside the bot): the trade has no stop; place a new one
             self.log.warning("Stop-loss order of %s is %s: placing a new one", trade["symbol"], status)
             # Groww cancels the stop itself when you close the position in the app: record that, no warning
@@ -1529,6 +1553,22 @@ class Engine:
             self.store.update_trade(trade["id"], sl_order_id=None)
             trade["sl_order_id"] = None
         return False
+
+    def _split_partial(self, trade, done, price):
+        """The stop-loss filled `done` shares and was then cancelled / rejected: record those shares as closed
+        (so the day's P&L and loss limit include them) and keep the trade open for the rest only, so the new
+        stop-loss covers the remaining shares, never more."""
+        keep = ("day", "symbol", "side", "scan_name", "entry_time", "entry_price", "last_signal_at", "book",
+                "nifty_day", "nifty_open")
+        self.store.add_trade(**{k: trade.get(k) for k in keep}, qty=done, status="CLOSED",
+                             exit_time=self.now().isoformat(timespec="seconds"), exit_price=price,
+                             exit_reason=f"{self.cfg.stop_loss_pct:g}% stop-loss (part filled)",
+                             note=f"part of trade {trade['id']}")
+        rest = trade["qty"] - done
+        self.store.update_trade(trade["id"], qty=rest)
+        trade["qty"] = rest
+        self.notify(f"WARNING: the stop-loss of {trade['symbol']} filled {done} shares and was then cancelled; "
+                    f"recorded those, and the bot is protecting the other {rest}.")
 
     CANCEL_WAIT_SECONDS = 8
 

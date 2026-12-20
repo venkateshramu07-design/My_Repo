@@ -223,6 +223,11 @@ class Config:
         return self.signal_timeout_minutes + (max(1, self.exit_after_missed) - 1) * self.alert_interval_minutes
 
     def validate(self):
+        import math
+        bad = [k.upper() for k, v in vars(self).items()
+               if isinstance(v, float) and not math.isfinite(v)]
+        if bad:
+            raise ValueError(f"{', '.join(bad)} must be a number (got nan/inf)")
         if len(self.webhook_secret) < 16 or self.webhook_secret.startswith("change-me"):
             raise ValueError("Set WEBHOOK_SECRET to a random string of at least 16 characters")
         if self.side not in ("BUY", "SELL"):

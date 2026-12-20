@@ -70,7 +70,8 @@ def test_stuck_loop_and_down_detection(monkeypatch):
 def test_heartbeat_endpoint(monkeypatch):
     from test_engine import Bot
     b = Bot(monkeypatch)
-    assert b.client.get("/heartbeat").get_json() == {"loop_age": None}
+    hb = b.client.get("/heartbeat").get_json()
+    assert hb["loop_age"] is None and hb["uptime"] >= 0
     import time
     b.app.engine.last_loop = time.monotonic() - 10
     assert 9 <= b.client.get("/heartbeat").get_json()["loop_age"] <= 12

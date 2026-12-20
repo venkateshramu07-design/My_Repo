@@ -62,6 +62,7 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024   # room for uploaded Chartink exports
     app.engine = engine
+    started = time.monotonic()
     _attach_event_log(store, engine.now)
 
     def check_secret(secret):
@@ -247,7 +248,8 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
     def heartbeat():
         """For watchdog.py: seconds since the background loop (stop-loss, exits, square-off) last ran."""
         last = getattr(engine, "last_loop", None)
-        return {"loop_age": None if last is None else round(time.monotonic() - last, 1)}
+        return {"loop_age": None if last is None else round(time.monotonic() - last, 1),
+                "uptime": round(time.monotonic() - started, 1)}
 
     if start_timer:
         engine.start_notifier()
