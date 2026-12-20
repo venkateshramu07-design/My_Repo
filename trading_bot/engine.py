@@ -182,6 +182,36 @@ class Engine:
             return "warning"
         return None
 
+    def redact(self, text):
+        """Text with the Telegram bot token hidden (network errors quote the URL, which holds the token)."""
+        text = str(text)
+        token = getattr(self.cfg, "telegram_bot_token", "")
+        return text.replace(token, "<telegram-token>") if token else text
+
+    def start_notifier(self):
+        """Live server: Telegram messages go out from their own thread, in order, so a slow Telegram never holds up
+        the stop-loss, exit and loss-limit checks (they run under the same lock as the code that sends messages)."""
+        import queue
+        if getattr(self, "_tg_queue", None) is not None:
+            return
+        self._tg_queue = queue.Queue()
+
+        def worker():
+            while True:
+                text = self._tg_queue.get()
+                self._send_telegram(text)
+        threading.Thread(target=worker, daemon=True, name="telegram").start()
+
+    def _send_telegram(self, text):
+        try:
+            requests.post(
+                f"https://api.telegram.org/bot{self.cfg.telegram_bot_token}/sendMessage",
+                json={"chat_id": self.cfg.telegram_chat_id, "text": text},
+                timeout=10,
+            )
+        except requests.RequestException as e:
+            self.log.warning("Telegram failed: %s", self.redact(e))
+
     def notify(self, text):
         if self.quiet:
             return
@@ -193,14 +223,11 @@ class Engine:
             except Exception as e:
                 self.log.warning("Could not record alert: %s", e)
         if self.cfg.telegram_bot_token and self.cfg.telegram_chat_id:
-            try:
-                requests.post(
-                    f"https://api.telegram.org/bot{self.cfg.telegram_bot_token}/sendMessage",
-                    json={"chat_id": self.cfg.telegram_chat_id, "text": text},
-                    timeout=5,
-                )
-            except requests.RequestException as e:
-                self.log.warning("Telegram failed: %s", e)
+            q = getattr(self, "_tg_queue", None)
+            if q is not None:
+                q.put(text)
+            else:
+                self._send_telegram(text)
 
     @staticmethod
     def parse_alert(payload):
@@ -1114,12 +1141,13 @@ class Engine:
             self.notify(f"SKIPPED {symbol}: not enough margin in {where} (needs ~₹{need:,.0f}, free ₹{free:,.0f})")
             return f"no entry: not enough margin for {symbol} (needs ~₹{need:,.0f}, free ₹{free:,.0f})"
         order_id = None
+        ref = uuid.uuid4().hex[:12]
         try:
-            order_id = self.broker.market_order(symbol, side, qty, uuid.uuid4().hex[:12])
+            order_id = self.broker.market_order(symbol, side, qty, ref)
             filled, avg = self.broker.wait_for_fill(order_id)
             filled = filled or qty   # Groww didn't say how many: the whole order
         except Exception as e:
-            late = self._late_entry(symbol, side, order_id, qty)
+            late = self._late_entry(symbol, side, order_id, qty, ref)
             if late:   # Groww answered slowly but the order DID fill: track it like any trade (with a stop-loss)
                 filled, avg = late
                 self.notify(f"WARNING: Groww was slow to confirm the {symbol} entry ({e}); the order filled "
@@ -1129,10 +1157,21 @@ class Engine:
         return self._record_entry(symbol, side, filled, avg or price, scan, now, B, note, stretch, nifty_range,
                                   run5, signal_candle, per_share, how)
 
-    def _late_entry(self, symbol, side, order_id, qty):
+    def _late_entry(self, symbol, side, order_id, qty, ref=None):
         """After an entry error: (filled qty, avg price) if the order filled anyway, else None. An order still
-        waiting is cancelled, so it can't fill later without a stop-loss."""
+        waiting is cancelled, so it can't fill later without a stop-loss. When Groww's reply was lost (no order id),
+        the order is looked up by its reference first, so a pending order can still be cancelled."""
         status = ""
+        resolve = getattr(self.broker, "resolve_reference", None)
+        if not order_id and ref and resolve:
+            for wait in (0, 2):
+                time.sleep(wait)
+                try:
+                    order_id = resolve(ref)
+                except Exception as e:
+                    self.log.warning("Could not look up the %s entry order %s: %s", symbol, ref, e)
+                if order_id:
+                    break
         if order_id:
             try:
                 status, done, avg = self.broker.order_state(order_id)
@@ -1413,6 +1452,12 @@ class Engine:
                     price = self.broker.ltp(t["symbol"])
                 except Exception:
                     price = None
+                # a failed price must not hide an open loss from the daily loss limit: use the last good one
+                seen = self.__dict__.setdefault("_last_px", {})
+                if price:
+                    seen[t["id"]] = price
+                else:
+                    price = seen.get(t["id"])
             else:
                 continue
             if not (price and t.get("entry_price")):

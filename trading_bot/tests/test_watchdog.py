@@ -97,3 +97,27 @@ def test_server_problems_reads_disk_and_memory(tmp_path, monkeypatch):
     mem.write_text("MemTotal:  1000000 kB\nMemAvailable:  500000 kB\n")
     monkeypatch.setattr(watchdog, "DISK_WARN_PCT", 101)
     assert watchdog.server_problems(str(tmp_path), str(mem)) == []
+
+
+def test_stuck_bot_is_restarted_at_most_every_15_minutes(tmp_path, monkeypatch):
+    health = ["STUCK: its checks haven't run for 4 min"]
+    env, sent, sender = setup(tmp_path, monkeypatch, health, [("AAA", "SELL", 10, 100.0, "OPEN")])
+    restarts = []
+    r = lambda e: restarts.append(1) or True
+    watchdog.run(0, env=env, sender=sender, restarter=r)
+    assert restarts == []                              # one bad check: wait
+    watchdog.run(60, env=env, sender=sender, restarter=r)
+    assert restarts == [1] and any("restarted it automatically" in t and "AAA" in t for t in sent)
+    watchdog.run(120, env=env, sender=sender, restarter=r)
+    assert restarts == [1]                             # not again within 15 minutes
+    watchdog.run(60 + 15 * 60, env=env, sender=sender, restarter=r)
+    assert restarts == [1, 1]
+
+
+def test_down_bot_is_left_to_systemd(tmp_path, monkeypatch):
+    health = ["DOWN: the bot is not answering (URLError)"]
+    env, sent, sender = setup(tmp_path, monkeypatch, health)
+    restarts = []
+    for t in (0, 60, 120):
+        watchdog.run(t, env=env, sender=sender, restarter=lambda e: restarts.append(1) or True)
+    assert restarts == []

@@ -17,6 +17,7 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
 import time
 import urllib.parse
 import urllib.request
@@ -28,6 +29,8 @@ URL = "http://127.0.0.1:8000/heartbeat"
 STUCK_SECONDS = 180
 FAILS_BEFORE_ALERT = 2
 REPEAT_MINUTES = 15
+RESTART_EVERY_MINUTES = 15   # a STUCK bot (its checks stopped, so no exits / loss limit) is restarted, at most this often
+SERVICE = "tradebot"
 
 
 def read_env(path=HERE / ".env"):
@@ -144,7 +147,18 @@ def save_state(state):
     STATE.write_text(json.dumps(state))
 
 
-def run(now=None, url=URL, env=None, sender=send):
+def restart(env):
+    """Restart the bot's service (the cron job runs as root). The bot saves open trades, pending exits and the day's
+    limits in its database, so it carries on where it stopped. True when systemctl accepted it."""
+    try:
+        return subprocess.run(["systemctl", "restart", env.get("TRADEBOT_SERVICE") or SERVICE],
+                              timeout=60, capture_output=True).returncode == 0
+    except Exception as e:
+        print("Restart failed:", e)
+        return False
+
+
+def run(now=None, url=URL, env=None, sender=send, restarter=restart):
     now = now if now is not None else time.time()
     env = env if env is not None else read_env()
     state = load_state()
@@ -157,6 +171,13 @@ def run(now=None, url=URL, env=None, sender=send):
         save_state(state)
         return "ok"
     state["fails"] = state.get("fails", 0) + 1
+    if problem.startswith("STUCK") and state["fails"] >= FAILS_BEFORE_ALERT and (
+            not state.get("restarted_at") or now - state["restarted_at"] >= RESTART_EVERY_MINUTES * 60):
+        state["restarted_at"] = now
+        ok = restarter(env)
+        sender(env, "🔁 Tradebot was STUCK (its stop-loss / exit checks had stopped): "
+               + ("restarted it automatically." if ok else "automatic restart FAILED, restart it by hand.")
+               + "\n" + describe_trades(env))
     due = state["fails"] >= FAILS_BEFORE_ALERT and (
         not state.get("alerted_at") or now - state["alerted_at"] >= REPEAT_MINUTES * 60)
     if due:

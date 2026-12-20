@@ -154,7 +154,9 @@ The dashboard's 📋 Report takes a date range (From / To), or `/api/report/<sec
 `watchdog.py` runs every minute from cron, separately from the bot. If the bot doesn't answer, or its background
 checks (stop-loss, signal exits, square-off) haven't run for 3 minutes, two checks in a row, it sends a Telegram
 message with the open trades read straight from the database; it repeats every 15 minutes and says when the bot is
-back. It uses the same `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` as the bot. Install:
+back. When the bot is STUCK (it answers, but its checks stopped) it also restarts the `tradebot` service by itself,
+at most every 15 minutes (the bot keeps open trades, pending exits and the day's limits in its database). It uses the
+same `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` as the bot. Install:
 
     (crontab -l 2>/dev/null | grep -v watchdog.py; echo "* * * * * cd $HOME/My_Repo/trading_bot && /usr/bin/python3 watchdog.py >> data/watchdog.log 2>&1") | crontab -
 

@@ -204,6 +204,10 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
             return jsonify(state="error", error="Use dates like 2026-11-30"), 400
         if day_to < day_from:
             return jsonify(state="error", error="The 'to' date must be on or after the 'from' date"), 400
+        now = engine.now()
+        if not cfg.dry_run and now.weekday() < 5 and MARKET_BUSY[0] <= now.time().replace(tzinfo=None) <= MARKET_BUSY[1]:
+            return jsonify(state="error", error="Trading real money: run the Simulator after 15:35, so it can't slow "
+                                                "down the live stop-loss and exit checks"), 409
         uploads = {k: v for k, v in (("main", p.get("short_csv")), ("long", p.get("long_csv"))) if v} or None
         return jsonify(simulate_day.start_job(engine, store, day_from, day_to, uploads=uploads))
 
@@ -246,10 +250,14 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
         return {"loop_age": None if last is None else round(time.monotonic() - last, 1)}
 
     if start_timer:
+        engine.start_notifier()
         threading.Thread(target=_timer_loop, args=(engine,), daemon=True).start()
         if cfg.telegram_bot_token and cfg.telegram_chat_id:
             threading.Thread(target=_telegram_loop, args=(engine, cfg), daemon=True).start()
     return app
+
+
+MARKET_BUSY = (datetime.strptime("09:05", "%H:%M").time(), datetime.strptime("15:35", "%H:%M").time())
 
 
 def _safe(fn, *args):
@@ -289,8 +297,8 @@ def _telegram_loop(engine, cfg):
                 if reply:
                     requests.post(f"{base}/sendMessage", json={"chat_id": cfg.telegram_chat_id, "text": reply},
                                   timeout=10)
-        except Exception:
-            log.exception("Telegram command check failed")
+        except Exception as e:   # usually a short Telegram hiccup; retried in 10 s. Never log the token (it's in the URL)
+            log.warning("Telegram command check failed: %s", engine.redact(e))
             time.sleep(10)
 
 
