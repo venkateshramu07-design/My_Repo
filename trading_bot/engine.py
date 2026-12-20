@@ -380,6 +380,16 @@ class Engine:
                 candidates = [(s, p) for s, p in candidates if s not in manual]
                 if not candidates:
                     return done("no entry: every signal is a stock you closed yourself earlier today")
+            failed = {}
+            for t in self.store.trades_on(now.date().isoformat()):
+                if t["status"] == "FAILED" and (t.get("book") or "main") == book:
+                    failed[t["symbol"]] = failed.get(t["symbol"], 0) + 1
+            again = [s for s, _ in candidates if failed.get(s, 0) >= self.MAX_FAILED_ENTRIES]
+            if again:   # Groww keeps refusing it (e.g. not allowed intraday today): stop sending orders for it
+                results.append(f"skipped {', '.join(again)}: entry failed {self.MAX_FAILED_ENTRIES} times today")
+                candidates = [(s, p) for s, p in candidates if s not in again]
+                if not candidates:
+                    return done("no entry: every signal is a stock whose entry kept failing today")
             if getattr(self.cfg, "no_reentry_after_loss", False):
                 lost = {t["symbol"] for t in self._in_group(self.store.trades_on(now.date().isoformat()), self.group(B.name))
                         if t["status"] == "CLOSED" and not self._won(t)}
@@ -1130,6 +1140,17 @@ class Engine:
         if qty < 1:
             return f"no entry: margin too small for 1 share of {symbol} @ {price} ({how})"
         need = per_share * qty
+        if not self.is_paper(B.name) and not getattr(self.cfg, "margin_from_groww", False) \
+                and hasattr(self.broker, "margin_per_share"):
+            # the size stays MARGIN_PER_TRADE x LEVERAGE, but Groww gives many stocks less than 5x: check the margin
+            # Groww will really block for this stock, so a short account skips cleanly instead of being rejected
+            try:
+                real = self.broker.margin_per_share(symbol, side, price, qty)
+            except Exception as e:
+                self.log.warning("Groww margin check failed for %s (%s); using leverage %g", symbol, e, self.cfg.leverage)
+                real = None
+            if real and real > 0:
+                need = real * qty
         try:
             free = (self.paper_free_margin(self.group(B.name)) if self.cfg.dry_run and getattr(self.cfg, "paper_capital", 0)
                     else self.broker.available_margin())
@@ -1156,6 +1177,8 @@ class Engine:
                 return self._entry_failed(symbol, side, qty, scan, now, B, e)
         return self._record_entry(symbol, side, filled, avg or price, scan, now, B, note, stretch, nifty_range,
                                   run5, signal_candle, per_share, how)
+
+    MAX_FAILED_ENTRIES = 2   # a stock whose entry failed this many times today is skipped for the rest of the day
 
     def _late_entry(self, symbol, side, order_id, qty, ref=None):
         """After an entry error: (filled qty, avg price) if the order filled anyway, else None. An order still

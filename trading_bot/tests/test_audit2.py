@@ -85,3 +85,28 @@ def test_simulator_refused_during_market_hours_when_live(monkeypatch):
     b.at("11:00")
     r = b.client.post(f"/api/simulate/{SECRET}", json={"day": DAY})
     assert r.status_code == 409 and "after 15:35" in r.get_json()["error"]
+
+
+def test_live_margin_check_uses_groww_real_margin(monkeypatch):
+    """5x is assumed for the size, but a stock Groww gives only 2x needs more margin: skip it cleanly."""
+    b = Bot(monkeypatch, stop_loss_pct=0, margin_per_trade=40000, leverage=5)
+    e = b.app.engine
+    e.cfg.dry_run = False
+    b.broker.ltp = lambda s: 1000.
+    b.broker.available_margin = lambda: 60000.
+    b.broker.margin_per_share = lambda symbol, side, price, qty: price / 2     # Groww: 2x for this stock
+    out = b.alert("AAA")
+    assert "not enough margin" in out and not b.store.active_trades()
+
+
+def test_stock_whose_entry_keeps_failing_is_skipped(monkeypatch):
+    b = Bot(monkeypatch, stop_loss_pct=0, fresh_signal_only=False, exit_after_missed=1)
+    def reject(*a):
+        raise RuntimeError("RMS: not allowed intraday")
+    b.broker.market_order = reject
+    b.broker.net_position = lambda s: 0
+    assert "entry failed" in b.alert("AAA")
+    b.at("11:05")
+    assert "entry failed" in b.alert("AAA")
+    b.at("11:10")
+    assert "kept failing" in b.alert("AAA")
