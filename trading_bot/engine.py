@@ -84,8 +84,6 @@ class Engine:
         self._last_pos_check = {}   # trade id -> monotonic seconds of the last Groww position check
         self._last_stop_check = {}  # trade id -> monotonic seconds of the last stop-loss check
         self._peak = {}  # trade id -> best price seen since entry (LONG_BREAKEVEN_AT / LONG_TRAIL_PCT; kept in memory)
-        if hasattr(broker, "restore"):  # paper mode: rebuild pretend orders after a restart
-            broker.restore(store.active_trades())
         self.books = {"main": Book("main", cfg.side, cfg.max_open_trades, cfg.max_trades_per_day,
                                    getattr(cfg, "confirm_alerts", 1),
                                    second_only_after_win=getattr(cfg, "second_only_after_win", False),
@@ -109,10 +107,25 @@ class Engine:
                 tot = int(getattr(cfg, "total_max_open", 0) or 0)
                 self.books["long"].max_open = min(cap, tot) if tot else cap
             self.books["long"].own_slots = True
-            if not cfg.dry_run:
+            if cfg.dry_run:
+                from copy import copy
+                self.paper_broker = copy(broker)
+                self.paper_broker.positions = {}
+                self.paper_broker.stops = {}
+                self.paper_broker.orders = []
+                self.paper_broker.ltp = lambda symbol: broker.ltp(symbol)
+            else:
                 from broker import PaperBroker
                 self.paper_broker = PaperBroker(cfg, data=broker)
-                self.paper_broker.restore(store.active_trades("long"))
+            self.paper_broker.restore(store.active_trades("long"))
+        opened = store.active_trades() if store is not None else []
+        if hasattr(broker, "restore"):
+            broker.restore(self._in_group(opened, "live"))
+        for t in opened:
+            if t.get("pending_reason"):
+                self._pending_exit[t["id"]] = t["pending_reason"]
+            if t.get("pending_order"):
+                self._exit_orders[t["id"]] = t["pending_order"]
 
     def is_paper(self, book):
         """True when this book's trades are pretend (DRY_RUN, or the long side with LONG_PAPER)."""
@@ -133,6 +146,8 @@ class Engine:
         """Orders of a LONG_PAPER book go to the paper broker while the rest of the bot trades live."""
         pb = getattr(self, "paper_broker", None)
         if pb is not None and (book or "main") in self.paper_books and self.broker is not pb:
+            if self.cfg.dry_run:
+                pb.data = self.broker.data
             saved, self.broker = self.broker, pb
             try:
                 yield
@@ -196,6 +211,8 @@ class Engine:
         for i, sym in enumerate(stocks):
             try:
                 price = float(prices[i])
+                if not math.isfinite(price) or price <= 0:
+                    price = None
             except (IndexError, ValueError):
                 price = None
             out.append((sym, price))
@@ -261,9 +278,13 @@ class Engine:
                     self.store.update_trade(trade["id"], last_signal_at=now.isoformat(timespec="seconds"), missed=0)
                     results.append(f"holding {trade['symbol']}: signal still true")
                     continue
+                slot = int(now.timestamp() // (60 * self.cfg.alert_interval_minutes))
+                if need > 1 and trade.get("last_miss_slot") is not None and slot <= trade["last_miss_slot"]:
+                    results.append(f"holding {trade['symbol']}: already counted this interval")
+                    continue
                 missed = (trade.get("missed") or 0) + 1
                 if missed < need:
-                    self.store.update_trade(trade["id"], missed=missed)
+                    self.store.update_trade(trade["id"], missed=missed, last_miss_slot=slot)
                     results.append(f"holding {trade['symbol']}: missing from {missed} alert(s), exits after {need}")
                 elif self.exit(trade, "signal no longer true" if need == 1 else f"missing from {need} alerts",
                                dict(signals)):
@@ -762,6 +783,8 @@ class Engine:
             return f"outside {word}entry window {start:%H:%M}-{end:%H:%M}"
         day = now.date().isoformat()
         grp = self.group(B.name)
+        if any(t.get("pending_reason") for t in self._in_group(self.store.active_trades(), grp)):
+            return "pending exit needs reconciliation"
         target = getattr(self.cfg, "stop_after_profit", 0) or 0
         if target:
             booked = self.day_pnl(now, live=False, group=grp)
@@ -1074,7 +1097,7 @@ class Engine:
         except Exception as e:
             self.log.warning("Live price failed for %s (%s); using Chartink price", symbol, e)
             price = alert_price
-        if not price:
+        if not price or not math.isfinite(price) or price <= 0:
             return f"no entry: no price for {symbol}"
         qty, per_share, how = self.sizing(symbol, side, price)
         if qty < 1:
@@ -1247,24 +1270,50 @@ class Engine:
     POSITION_CHECK_SECONDS = 20
 
     def exit(self, trade, reason, prices=None):
-        with self._on(trade.get("book")):
-            return self._exit(trade, reason, prices)
+        with self.lock, self._on(trade.get("book")):
+            current = self.store.get_trade(trade["id"])
+            if current["status"] != "OPEN":
+                return True
+            if not current.get("pending_reason"):
+                self.store.update_trade(current["id"], pending_reason=reason)
+            return self._exit(current, current.get("pending_reason") or reason, prices)
+
+    def _flat_now(self, symbol):
+        """True when the broker shows no position left in `symbol`: the exit order did its job even if the order's
+        reported filled quantity looks odd, so the trade can close instead of freezing new entries for the day."""
+        try:
+            return self.broker.net_position(symbol) == 0
+        except Exception:
+            return False
 
     def _exit(self, trade, reason, prices=None):
         symbol, side = trade["symbol"], trade["side"]
         exit_side = "BUY" if side == "SELL" else "SELL"
         try:
-            sent = self._exit_orders.get(trade["id"])
+            sent = trade.get("pending_order") or self._exit_orders.get(trade["id"])
+            ref = trade.get("exit_ref")
+            if ref and not sent:
+                resolve = getattr(self.broker, "resolve_reference", None)
+                sent = resolve(ref) if resolve else None
+                if not sent:
+                    raise RuntimeError(f"exit {ref} unresolved, verify broker orders before intervening")
+                self.store.update_trade(trade["id"], pending_order=sent)
+                self._exit_orders[trade["id"]] = sent
             if sent:   # an exit order from an earlier attempt: never send a second one while it may still fill
-                status, _, avg = self.broker.order_state(sent)
+                status, done, avg = self.broker.order_state(sent)
                 if status in FILLED:
+                    if done != trade.get("exit_qty") and not self._flat_now(symbol):
+                        raise RuntimeError(f"exit {sent} filled quantity needs reconciliation")
                     self._exit_orders.pop(trade["id"], None)
                     self._pending_exit.pop(trade["id"], None)
                     self._close(trade, reason, avg or self._price_now(trade, prices))
                     return True
                 if status not in DEAD:
                     raise RuntimeError(f"exit order {sent} still {status or 'pending'} at Groww")
-                self._exit_orders.pop(trade["id"], None)   # rejected/cancelled: try again below
+                if done:
+                    raise RuntimeError(f"partial exit {sent} requires manual reconciliation")
+                self.store.update_trade(trade["id"], pending_order=None, exit_ref=None, exit_qty=None)
+                self._exit_orders.pop(trade["id"], None)
             if trade.get("sl_order_id"):
                 # Cancel the stop-loss first, so the position is never bought back twice.
                 if self._stop_hit(trade):
@@ -1292,16 +1341,29 @@ class Engine:
                 qty = 0  # already flat (e.g. closed by hand in the app)
             avg = None
             if qty:
-                order_id = self.broker.market_order(symbol, exit_side, qty, uuid.uuid4().hex[:12])
+                ref = uuid.uuid4().hex[:12]
+                self.store.update_trade(trade["id"], exit_ref=ref, exit_qty=qty)
+                try:
+                    order_id = self.broker.market_order(symbol, exit_side, qty, ref)
+                except RuntimeError:
+                    # Only a synchronous local paper rejection can be retried without a broker lookup.
+                    from broker import PaperBroker
+                    if (self.is_paper(trade.get("book")) and isinstance(self.broker, PaperBroker)
+                            and self.broker.net_position(symbol) == net):
+                        self.store.update_trade(trade["id"], exit_ref=None, exit_qty=None)
+                    raise
                 self._exit_orders[trade["id"]] = order_id
-                _, avg = self.broker.wait_for_fill(order_id)
+                self.store.update_trade(trade["id"], pending_order=order_id)
+                done, avg = self.broker.wait_for_fill(order_id)
+                if done != qty and not self._flat_now(symbol):
+                    raise RuntimeError(f"exit {order_id} filled quantity needs reconciliation")
                 self._exit_orders.pop(trade["id"], None)
         except Exception as e:
             self.log.exception("Exit failed for %s", symbol)
             self._pending_exit[trade["id"]] = reason
             if trade["id"] not in self._warned_exit_fail:
                 self._warned_exit_fail.add(trade["id"])
-                self.notify(f"URGENT: could not exit {symbol} ({e}). Retrying; close it in the Groww app if needed.")
+                self.notify(f"URGENT: could not exit {symbol} ({e}). Check Groww orders and net quantity before intervening.")
             return False
         self._pending_exit.pop(trade["id"], None)
         self._close(trade, reason, avg or self._price_now(trade, prices))
@@ -1625,6 +1687,9 @@ class Engine:
         hit = self._hit_of(group)
         if hit and hit[0] == day:
             return hit[1]
+        saved = self.store.get_setting("loss_hit_" + group) or ""
+        if saved.startswith(day + " "):
+            return float(saved.split()[1])
         booked = self.day_pnl(now, live=False, group=group)
         return booked if booked <= -limit else None
 
@@ -1731,6 +1796,7 @@ class Engine:
             if group == "live":
                 self.check_loss_warning(pnl, now)
             return False
+        self.store.set_setting("loss_hit_" + group, f"{now.date().isoformat()} {pnl}")
         if group == "live":
             self._loss_hit = (now.date().isoformat(), pnl)
         else:
@@ -1852,6 +1918,18 @@ class Engine:
 
     def _tick_one_now(self, active):
         now = self.now()
+        group = self.group(active.get("book"))
+        reason = self._pending_exit.get(active["id"]) or active.get("pending_reason")
+        if not reason and self.halted():
+            reason = "panic button"
+        today = now.date().isoformat() + " "
+        if not reason and (self.store.get_setting("loss_hit_" + group) or "").startswith(today):
+            reason = "daily loss limit"
+        if not reason and (self.store.get_setting(self._lock_key(group)) or "").startswith(today):
+            reason = "profit lock"
+        if reason:
+            self.exit(active, reason)
+            return
         if active.get("sl_order_id") and time.monotonic() - self._last_stop_check.get(active["id"], float("-inf")) >= 15:
             self._last_stop_check[active["id"]] = time.monotonic()
             try:
@@ -1873,9 +1951,6 @@ class Engine:
                     return
             except Exception as e:
                 self.log.warning("Could not check the Groww position of %s: %s", active["symbol"], e)
-        if active["id"] in self._pending_exit:  # an earlier exit failed: keep trying
-            self.exit(active, self._pending_exit[active["id"]])
-            return
         if now.time() >= self.cfg.square_off_time or active["day"] != now.date().isoformat():
             self.exit(active, f"{self.cfg.square_off_time:%H:%M} square-off")
             return

@@ -73,13 +73,25 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
         payload = request.get_json(silent=True)
         if payload is None:  # some senders post form data
             payload = request.form.to_dict() or {}
+        if not isinstance(payload, dict) or not isinstance(payload.get("stocks"), str):
+            return jsonify(ok=False, error="Expected stocks as a comma-separated string"), 400
+        # An explicit empty list is valid. Missing data must never count as a missed scan.
+        event_id = payload.get("event_id")
+        if event_id is not None and (not isinstance(event_id, str) or not event_id.strip() or len(event_id)>200):
+            return jsonify(ok=False, error="Invalid event_id"), 400
         if book not in engine.books:
             if book == "long":   # long side off: keep the alert for the long paper replay, never trade it
                 store.log_alert(engine.now().isoformat(timespec="seconds"), json.dumps(payload), book)
                 log.info("Alert [long, paper only] %s: %s", payload.get("scan_name"), payload.get("stocks"))
                 return jsonify(ok=True, result="logged for the long paper replay (LONG_ENABLED=false)")
             abort(404)
-        alert_id = store.log_alert(engine.now().isoformat(timespec="seconds"), json.dumps(payload), book)
+        when = engine.now().isoformat(timespec="seconds")
+        if event_id is None:
+            alert_id = store.log_alert(when, json.dumps(payload), book)
+        else:
+            alert_id = store.log_unique_alert(when, json.dumps(payload), book, event_id.strip())
+            if alert_id is None:
+                return jsonify(ok=True, result="duplicate event_id ignored")
         log.info("Alert [%s] %s: %s", book, payload.get("scan_name"), payload.get("stocks"))
         def run():
             result = engine.handle_alert(payload, alert_id, book)

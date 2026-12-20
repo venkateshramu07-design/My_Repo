@@ -87,6 +87,9 @@ class Store:
                                ("trades", "nifty_day", "REAL"), ("trades", "nifty_open", "REAL"),
                                ("trades", "run5", "REAL"), ("trades", "be_moved", "INTEGER DEFAULT 0"),
                                ("trades", "signal_candle", "REAL"), ("trades", "features", "TEXT"),
+                               ("trades", "last_miss_slot", "INTEGER"),
+                               ("trades", "pending_reason", "TEXT"), ("trades", "exit_ref", "TEXT"),
+                               ("trades", "pending_order", "TEXT"), ("trades", "exit_qty", "INTEGER"),
                                ("trades", "model_score", "REAL")):
             cols = {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}
             if col not in cols:
@@ -148,6 +151,17 @@ class Store:
             else:
                 self.db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, str(value)))
             self.db.commit()
+
+    def log_unique_alert(self, when, payload, book, event_id):
+        """Commit event identity and inbox row together. Retain unresolved deliveries."""
+        with self.lock, self.db:
+            self.db.execute("CREATE TABLE IF NOT EXISTS inbox_ids (book TEXT, event_id TEXT, alert_id INTEGER, PRIMARY KEY(book,event_id))")
+            cur = self.db.execute("INSERT OR IGNORE INTO inbox_ids(book,event_id) VALUES (?,?)", (book,event_id))
+            if not cur.rowcount:
+                return None
+            row = self.db.execute("INSERT INTO alerts (received_at,payload,book) VALUES (?,?,?)", (when,payload,book))
+            self.db.execute("UPDATE inbox_ids SET alert_id=? WHERE book=? AND event_id=?", (row.lastrowid,book,event_id))
+            return row.lastrowid
 
     def log_alert(self, when, payload, book="main"):
         with self.lock:

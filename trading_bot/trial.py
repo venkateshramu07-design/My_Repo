@@ -101,6 +101,11 @@ def evening(engine, day, sim=None):
         r = (sim or replay)(engine, day)
     except Exception as e:
         r = dict(error=f"{type(e).__name__}: {str(e)[:150]}")
+    import math
+    if not isinstance(r, dict) or ("error" not in r and (
+            not isinstance(r.get("net"), (int, float)) or not math.isfinite(r["net"]) or
+            not isinstance(r.get("trades"), list) or any(not isinstance(s,str) for s in r["trades"]))):
+        r = dict(error="Malformed replay result")
     if "error" in r:
         rec["replay_error"] = r["error"]
     else:
@@ -108,10 +113,30 @@ def evening(engine, day, sim=None):
         rec["only_replay"] = [s for s in r["trades"] if s not in traded]
         rec["only_paper"] = [s for s in traded if s not in r["trades"]]
         rec["match"] = abs(paper - r["net"]) <= max(MATCH_RUPEES, MATCH_SHARE * abs(r["net"]))
+    alerts = store.alerts_on(day)
+    if alerts and not traded and not any(book == "main" for _, _, book in alerts):
+        rec["excluded"] = True
+        return rec
+    rec["miss_threshold"] = engine.cfg.exit_after_missed
+    rec["rules"] = rule_snapshot(engine.cfg)   # kept for the record only; a rule change alone never fails the trial
+    if not any(book == "main" for _, _, book in alerts):
+        rec["issues"].append("No recorded main alert to verify")
+    if not traded and paper:
+        rec["issues"].append("Nonzero paper result without trades")
     days = _log(store)
     days[day] = rec
     _save(store, days)
     return rec
+
+
+def rule_snapshot(cfg):
+    # Explicit allowlist. Never include credentials or payloads in trial metadata.
+    fields = ("side", "margin_per_trade", "leverage", "entry_start", "entry_end", "square_off_time",
+              "exit_after_missed", "daily_loss_limit", "profit_lock", "stop_after_profit", "stop_loss_pct",
+              "max_open_trades", "max_trades_per_day", "pick_order", "confirm_alerts", "long_enabled",
+              "long_paper", "signal_timeout_minutes", "total_max_open", "total_max_per_day",
+              "paper_shared_risk", "long_profit_lock", "fresh_signal_only", "alert_interval_minutes")
+    return {k: str(getattr(cfg, k, None)) for k in fields}
 
 
 def state(cfg, store):
@@ -127,6 +152,12 @@ def state(cfg, store):
                worst_day=min((v["paper"] for v in days), default=0), verdict=None, reasons=[])
     if len(days) >= cfg.paper_trial_days:
         reasons = []
+        incomplete = [v["day"] for v in days if v.get("replay_error") or v.get("replay") is None
+                      or v.get("match") is None]
+        if incomplete:
+            reasons.append("incomplete replay: " + ", ".join(incomplete))
+        if not any(v.get("trades") for v in days):
+            reasons.append("no trades to evaluate")
         if total <= 0:
             reasons.append(f"paper total ₹{total:,.0f} is not positive")
         if len(mism) > MAX_MISMATCH_DAYS:
@@ -363,10 +394,16 @@ def run(engine, day):
     if not _running.acquire(blocking=False):
         return
     try:
+        if engine.store.get_setting("paper_trial_checked") == day:
+            return
         rec = evening(engine, day)
+        engine.store.set_setting("paper_trial_checked", day)
         st = state(engine.cfg, engine.store)
-        engine.notify(message(rec, st))
-        if datetime.strptime(day, "%Y-%m-%d").weekday() == 4 or st["day_n"] == st["of"]:
+        if rec.get("excluded"):
+            engine.notify("Short trial paused: no short evidence for " + day)
+        else:
+            engine.notify(message(rec, st))
+        if not rec.get("excluded") and (datetime.strptime(day, "%Y-%m-%d").weekday() == 4 or st["day_n"] == st["of"]):
             text = weekly(engine, st["start"], day)
             if text:
                 engine.notify(text)
@@ -390,7 +427,8 @@ def check(engine, background=True):
     day = due(engine, engine.now())
     if not day:
         return False
-    engine.store.set_setting("paper_trial_checked", day)
+    if _running.locked():
+        return False
     if background:
         threading.Thread(target=run, args=(engine, day), daemon=True, name="simulator").start()
     else:

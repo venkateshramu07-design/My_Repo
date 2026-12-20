@@ -69,7 +69,7 @@ class _Relogin:
                 try:
                     out = getattr(self._g, name)(*a, **k)
                 except Exception as e:
-                    if not _auth_failed(e):
+                    if name == "place_order" or not _auth_failed(e):
                         raise
                     self._g = self._b._relogin(self._g)
                     out = getattr(self._g, name)(*a, **k)
@@ -389,6 +389,13 @@ class GrowwBroker:
             raise BrokerError(f"No order id in Groww response: {resp}")
         return order_id
 
+    def resolve_reference(self, ref):
+        g = self.client()
+        record = g.get_order_status_by_reference(order_reference_id=ref, segment=g.SEGMENT_CASH, timeout=5)
+        if not record or record.get("order_reference_id") != ref:
+            return None
+        return record.get("groww_order_id")
+
     def order_state(self, order_id):
         """(status, filled_qty, avg_price) for any order."""
         g = self.client()
@@ -566,7 +573,10 @@ class PaperBroker:
         return oid
 
     def stop_loss_order(self, symbol, side, qty, trigger, ref, limit=None):
-        oid = f"PAPER-SL-{len(self.stops) + 1}"
+        index = len(self.stops) + 1
+        while f"PAPER-SL-{index}" in self.stops:
+            index += 1
+        oid = f"PAPER-SL-{index}"
         self.stops[oid] = {"symbol": symbol, "side": side, "qty": qty, "trigger": trigger, "status": "OPEN"}
         log.info("[PAPER] stop-loss %s %s x%s @ %.2f", side, symbol, qty, trigger)
         return oid

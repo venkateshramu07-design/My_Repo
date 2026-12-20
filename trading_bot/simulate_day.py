@@ -52,8 +52,49 @@ class SimBroker(PaperBroker):
 
     def stop_loss_order(self, symbol, side, qty, trigger, ref, limit=None):
         oid = f"PAPER-SL-{len(self.stops) + 1}"
-        self.stops[oid] = {"symbol": symbol, "side": side, "qty": qty, "trigger": trigger, "status": "OPEN"}
+        self.stops[oid] = dict(symbol=symbol, side=side, qty=qty, trigger=trigger, status="OPEN",
+                               limit=limit, since=self.clock[0] if self.clock else None)
         return oid
+
+    def order_state(self, order_id):
+        """OHLC approximation. Only count full bars that started after the stop was active."""
+        import bisect
+        stop = self.stops.get(order_id)
+        if not stop or not stop.get("since") or not isinstance(self.data, HistoryPrices):
+            return super().order_state(order_id)
+        if stop["status"] != "OPEN":
+            return super().order_state(order_id)
+        sym, trigger = stop["symbol"], stop["trigger"]
+        buy, limit = stop["side"] == "BUY", stop["limit"]
+        data = self.data._load(sym)
+        times = data["times"]
+        now = self.clock[0]
+        step = timedelta(minutes=self.data.used.get(sym) or 1)
+        start = bisect.bisect_left(times, stop["since"])
+        end = bisect.bisect_right(times, now - step)
+        for i in range(start, end):
+            stop["since"] = times[i] + step
+            extreme = data["highs" if buy else "lows"][i]
+            if extreme is None or extreme <= 0:
+                self.data._note(f"{sym}: missing bar extreme, stop crossing unknown")
+                continue
+            if not stop.get("triggered") and (extreme < trigger if buy else extreme > trigger):
+                continue
+            opening = data["opens"][i]
+            px = opening if stop.get("triggered") else (max(opening, trigger) if buy else min(opening, trigger))
+            stop["triggered"] = True
+            if limit and (px > limit if buy else px < limit):
+                self.data._note(f"{sym}: gap beyond stop limit, awaiting executable quote")
+                continue
+            self.data._note(f"{sym}: stop fill estimated from completed bar at {times[i]:%H:%M}")
+            self.trigger_stop(order_id, px)
+            return super().order_state(order_id)
+        px = self.data.ltp(sym)
+        if px and (stop.get("triggered") or (px >= trigger if buy else px <= trigger)):
+            stop["triggered"] = True
+            if not limit or (px <= limit if buy else px >= limit):
+                self.trigger_stop(order_id, px)
+        return stop["status"], stop["qty"] if stop["status"] == "EXECUTED" else 0, stop.get("price", 0.0)
 
 
 _leverage = {}   # (symbol, side) -> Groww's intraday leverage today (price / margin per share), shared by runs
