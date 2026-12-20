@@ -40,4 +40,21 @@ def test_each_missed_setting_replays_the_day(tmp_path):
     aaa = {n: next(o for o in r[n]["trades"] if o["symbol"] == "AAA") for n in r}
     assert aaa[1]["exit_time"] < aaa[2]["exit_time"] < aaa[3]["exit_time"]   # 1 missed exits first
     assert aaa[1]["net"] < aaa[3]["net"]                                       # the falling stock: holding longer wins
-    assert any("Exit after" in l for l in lines)
+    assert any(l.startswith("1 missed") for l in lines)
+
+
+def test_entry_rules_replay(tmp_path):
+    cfg = make_cfg(max_prior_move_pct=0, fresh_signal_only=False, stop_loss_pct=0, daily_loss_limit=0,
+                   alert_interval_minutes=5)
+    cfg.signal_timeout_minutes = 0
+    store = Store(str(tmp_path / "t.db"))
+    # AAA in 3 alerts in a row (11:00-11:10), then gone
+    for i in range(10):
+        at = datetime(2026, 12, 18, 11, 0, 9, tzinfo=IST) + timedelta(minutes=5 * i)
+        store.log_alert(at.isoformat(), json.dumps({"stocks": "AAA" if i < 3 else "", "trigger_prices": ""}), "main")
+    lines = []
+    r = exit_compare.compare_entry(cfg, store, Flat(), date(2026, 12, 18), date(2026, 12, 18), out=lines.append)
+    entry = {k: [o["entry_time"] for o in v["trades"]] for k, v in r.items()}
+    assert entry["Every stock in the alert"] == ["11:00"]
+    assert entry["In 2 alerts in a row"] == ["11:05"] and entry["In 3 alerts in a row"] == ["11:10"]
+    assert r["Every stock in the alert"]["mine"] and not r["In 2 alerts in a row"]["mine"]
