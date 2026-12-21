@@ -258,3 +258,19 @@ def test_calibrate_tries_each_formula_and_restores_the_setting(tmp_path, monkeyp
     mine = next(r for r in rows if r[0] == before)
     assert mine[1:] == (1.0, 1.0)
     assert any("<- now used" in l for l in lines)
+
+
+def test_final_run_calibrates_then_replays(tmp_path, monkeypatch):
+    cfg, store, g = _setup(tmp_path, monkeypatch)
+    want = rb.rebuild_stock(series("FALL", date(2026, 11, 1), DAY), [DAY])["A"][DAY]
+    _log_live(store, [(T, "FALL") for T in want])
+    rb.Prices(g, str(tmp_path / "rebuild")).candles("FALL", DAY - timedelta(days=rb.WARM_DAYS), DAY)
+    before = dict(rb.PARAMS)
+    lines = []
+    try:
+        r = rb.final_run(cfg, store, g, DAY, DAY, lines.append, data_dir=str(tmp_path), universe=["FALL", "FLAT"])
+    finally:
+        rb.PARAMS.clear()
+        rb.PARAMS.update(before)
+    assert any(l.startswith("STEP 1 of 2") for l in lines) and any(l.startswith("STEP 2 of 2") for l in lines)
+    assert "replay" in r and any(l.startswith("TOTAL") for l in lines)

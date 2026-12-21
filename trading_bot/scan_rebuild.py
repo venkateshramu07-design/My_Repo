@@ -13,6 +13,8 @@ still forming at the alert time.
     add --force to replay even when the check is below 80% (the result then can't be trusted)
     add --check-only to stop after the check
     .venv/bin/python scan_rebuild.py --calibrate
+    .venv/bin/python scan_rebuild.py 2026-06-22 2026-12-21 --final
+        calibrate, then replay with the best formula (even below 80%, labelled approximate)
         tries each formula choice (DI / ATR smoothing, Aroon ties) against the live alerts (saved prices only)
 
 Run it after 15:35 or on a holiday / weekend. It takes 1-3 hours the first time; run it in the background:
@@ -625,6 +627,31 @@ def send_telegram(cfg, text, files, post=None):
         return False
 
 
+def final_run(cfg, store, client, day_from, day_to, out=print, data_dir=None, universe=None):
+    """The last step: pick the formula that matches live best, then replay with it. The replay runs even below
+    80% match, and the result says how far it can be trusted."""
+    data_dir = data_dir or os.path.join(HERE, "data")
+    universe = universe or load_universe()
+    last_full = now_ist().date() if now_ist().time() >= time(15, 35) else now_ist().date() - timedelta(days=1)
+    live = {d: p for d, p in live_pairs(store, CHECK_FROM, last_full).items() if d <= last_full}
+    if not live:
+        out("No live short alerts to calibrate against. Stopping.")
+        return None
+    out(f"STEP 1 of 2: calibrating on the live alerts of {', '.join(str(d) for d in sorted(live))}…")
+    rows = calibrate(client, universe, live, data_dir, out)
+    best, c, r = max(rows, key=lambda x: min(x[1], x[2]))
+    PARAMS.update(best)
+    out(f"Using DI {best['di']}, ATR {best['atr']}, Aroon ties {best['aroon']} (match: caught {c:.0%}, real {r:.0%}).")
+    out("")
+    out("STEP 2 of 2: replay with that formula.")
+    res = run(cfg, store, client, day_from, day_to or last_full, out=out, force=True, data_dir=data_dir,
+              universe=universe)
+    if min(c, r) < PASS_MATCH:
+        out("")
+        out(f"NOTE: the rebuild matches live {min(c, r):.0%} (below 80%): treat these profit numbers as APPROXIMATE.")
+    return res
+
+
 def summary_lines(lines):
     """The lines worth reading on a phone: no per-stock download progress, no per-day replay progress."""
     keep = [l for l in lines if not l.startswith(("Prices: ", "Replaying Day", "Calibrating: "))]
@@ -634,7 +661,7 @@ def summary_lines(lines):
 
 def main(argv):
     force, check_only, resend = "--force" in argv, "--check-only" in argv, "--send" in argv
-    calib = "--calibrate" in argv
+    calib, final = "--calibrate" in argv, "--final" in argv
     argv = [a for a in argv if not a.startswith("--")]
     from broker import GrowwBroker
     from config import Config
@@ -647,7 +674,7 @@ def main(argv):
     if resend:   # send the last result to Telegram again
         with open(summary) as fh:
             return 0 if send_telegram(cfg, fh.read(), [summary] + files) else 1
-    if not argv and not calib:
+    if not argv and not (calib or final):
         print(__doc__)
         return 1
     day_from = date.fromisoformat(argv[0]) if argv else None
@@ -661,7 +688,9 @@ def main(argv):
         if os.path.exists(f):
             os.remove(f)
     try:
-        if calib:
+        if final:   # calibrate, use the best formula, replay the 6 months whatever the match (labelled)
+            final_run(cfg, Store(cfg.db_path), GrowwBroker(cfg).client(), day_from, day_to, out)
+        elif calib:
             store = Store(cfg.db_path)
             live = live_pairs(store, CHECK_FROM, now_ist().date())
             last_full = now_ist().date() if now_ist().time() >= time(15, 35) else now_ist().date() - timedelta(days=1)
