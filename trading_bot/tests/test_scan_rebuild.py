@@ -216,3 +216,19 @@ def test_check_skips_days_without_prices_and_stocks_not_in_the_list():
     assert any("no Groww prices yet" in l and str(d2) in l for l in lines)
     assert any("EMUDHRA" in l and "not counted" in l for l in lines)
     assert any("never live most: FALL 1" in l for l in lines)
+
+
+def test_why_lists_the_conditions_behind_each_mismatch(tmp_path, monkeypatch):
+    cfg, store, g = _setup(tmp_path, monkeypatch)
+    want = sorted(rb.rebuild_stock(series("FALL", date(2026, 11, 1), DAY), [DAY])["A"][DAY])
+    _log_live(store, [(10 * 60, "FALL")] + [(T, "FALL") for T in want[:2]])   # 10:00: the stock was not falling yet
+    lines = []
+    r = rb.run(cfg, store, g, DAY, DAY, out=lines.append, data_dir=str(tmp_path), universe=["FALL", "FLAT"],
+               check_only=True)
+    assert "replay" not in r
+    text = (tmp_path / "rebuild_why.txt").read_text()
+    assert "LIVE ONLY    2026-12-18 10:00 FALL" in text and "REBUILT ONLY" in text
+    live_row = next(l for l in text.splitlines() if l.startswith("LIVE ONLY"))
+    assert "1h" in live_row and "(-" in live_row             # a failed condition, with how far it missed
+    assert any(l.startswith("WHY LIVE ONLY (1)") for l in lines)
+    assert any(l.startswith("WHY REBUILT ONLY") for l in lines)

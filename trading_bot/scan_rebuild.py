@@ -107,12 +107,13 @@ def _merge(a, b):
 
 
 # ---------- the scan, candle by candle ----------
-def rebuild_stock(candles, days, variants=("A", "B")):
+def rebuild_stock(candles, days, variants=("A", "B"), probe=None):
     """candles: [(datetime IST, o, h, l, c)] 5-minute candles by START time, sorted, several days.
     Returns {variant: {day: {alert minute-of-day: price}}} for the days in `days`.
     Alert minute T = the 5-minute mark the live alert belongs to (it arrives a few seconds after T).
       A: [0] candles hold everything up to T (the 5-min candle that just closed, bigger ones still forming)
-      B: [0] candles are the ones that started at T (one tick old): the 5-min candle is just its first price"""
+      B: [0] candles are the ones that started at T (one tick old): the 5-min candle is just its first price
+    probe: {(day, T): None} filled with variant A's values on every timeframe at those marks (for --why)"""
     state = {tf: dict(EMPTY) for tf in TFS}
     out = {v: defaultdict(dict) for v in variants}
     by_day = defaultdict(list)
@@ -143,6 +144,8 @@ def rebuild_stock(candles, days, variants=("A", "B")):
                     part[tf] = None
             if not live:
                 continue
+            if probe is not None and (day, T) in probe:
+                probe[(day, T)] = {tf: vals_a.get(tf) or step(state[tf], part[tf])[1] for tf in TFS}
             if "A" in out:
                 ok = short_ok(vals_a[5])
                 for tf in TFS[1:]:
@@ -290,7 +293,7 @@ def rebuild(client, symbols, day_from, day_to, folder, out=print):
             out(f"Prices: {n} of {len(symbols)} stocks done ({prices.calls} Groww requests"
                 + (f", {len(problems)} problems" if problems else "") + ")")
     first = min(seen_days) if seen_days else None
-    return res, dict(problems=problems, no_data=no_data, first_day=first,
+    return res, dict(problems=problems, no_data=no_data, first_day=first, fetch=(fetch_from, day_to),
                      trading_days=sorted(d for d in seen_days if day_from <= d <= day_to))
 
 
@@ -360,6 +363,70 @@ def check(rebuilt, live, universe, out=print, detail=None, days=None):
         if top:
             out("   rebuilt but never live most: " + ", ".join(f"{s} {n}" for s, n in top))
     return res
+
+
+# ---------- why: which condition makes the rebuild differ from live ----------
+CONDS = [   # (name, margin: > 0 passes, "close to the limit" when margin <= this)
+    ("SMI %K < -40", lambda v: -40 - v["k"], 5),
+    ("SMI %D < -40", lambda v: -40 - v["d"], 5),
+    ("DI- > 30", lambda v: v["dim"] - 30, 3),
+    ("%K < %D", lambda v: v["d"] - v["k"], 2),
+    ("Aroon Down > 95", lambda v: v["aroon"] - 95, 2),
+    ("Close < Supertrend", lambda v: (v["st"] - v["close"]) / v["close"] * 100, 0.2),
+]
+TF_NAME = {5: "5m", 15: "15m", 30: "30m", 60: "1h"}
+
+
+def why(rebuilt, live, universe, candles_of, days, out=print, detail=None):
+    """For each mismatch of variant A: a live-only stock-time -> the conditions the rebuild says FAILED;
+    a rebuilt-only one -> the conditions that passed only just (close to the limit). Tallied by condition and
+    timeframe: if one condition on one timeframe stands out, that is where Chartink and the rebuild differ."""
+    uni = set(universe)
+    L = {(d, T, s) for d, pairs in live.items() if d in days for T, s in pairs if s in uni}
+    R = {(d, T, s) for d in days for T, syms in rebuilt.get(d, {}).items() for s in syms}
+    groups = (("LIVE ONLY", L - R), ("REBUILT ONLY", R - L))
+    by_sym = defaultdict(set)
+    for _, rows in groups:
+        for d, T, s in rows:
+            by_sym[s].add((d, T))
+    vals = {}
+    for s, marks in sorted(by_sym.items()):
+        candles = candles_of(s)
+        if not candles:
+            continue
+        probe = dict.fromkeys(marks)
+        rebuild_stock(candles, sorted({d for d, _ in marks}), variants=("A",), probe=probe)
+        for (d, T), v in probe.items():
+            if v:
+                vals[(d, T, s)] = v
+    for tag, rows in groups:
+        tally, single = defaultdict(int), defaultdict(int)
+        for d, T, s in sorted(rows):
+            v = vals.get((d, T, s))
+            if v is None:
+                tally["no 5-min candle at that time"] += 1
+                hits = ["no candle"]
+            else:
+                hits = []
+                for tf in TFS:
+                    if v[tf]["n"] < WARM_BARS:
+                        hits.append(f"{TF_NAME[tf]} too little history")
+                    for name, f, near in CONDS:
+                        m = f(v[tf])
+                        if (m <= 0) if tag == "LIVE ONLY" else (m <= near):
+                            hits.append(f"{TF_NAME[tf]} {name} ({m:+.2f})")
+                for h in hits:
+                    tally[h.split(" (")[0]] += 1
+                if len(hits) == 1:
+                    single[hits[0].split(" (")[0]] += 1
+                if not hits:
+                    tally["nothing close to a limit"] += 1
+            if detail is not None:
+                detail.append(f"{tag:<13}{d} {T // 60:02d}:{T % 60:02d} {s:<12} " + "; ".join(hits or ["-"]))
+        what = "failed in the rebuild" if tag == "LIVE ONLY" else "passed only just"
+        out(f"WHY {tag} ({len(rows)}), conditions that {what}, most common:")
+        for k, n in sorted(tally.items(), key=lambda x: -x[1])[:8]:
+            out(f"   {k}: {n}" + (f" (the only one in {single[k]})" if single.get(k) else ""))
 
 
 # ---------- replay ----------
@@ -458,6 +525,15 @@ def run(cfg, store, client, day_from, day_to, out=print, force=False, check_only
     with open(os.path.join(data_dir, "rebuild_check.txt"), "w") as fh:
         fh.write("\n".join(detail) + "\n")
     best = max(scores, key=lambda v: min(scores[v]))
+    if min(scores[best]) < PASS_MATCH and "A" in rebuilt:
+        prices = Prices(client, os.path.join(data_dir, "rebuild"), out)
+        f0, f1 = info["fetch"]
+        reasons = []
+        out("")
+        why(rebuilt["A"], live, universe, lambda s: prices.candles(s, f0, f1)[0], set(tdays), out, reasons)
+        with open(os.path.join(data_dir, "rebuild_why.txt"), "w") as fh:
+            fh.write("\n".join(reasons) + "\n")
+        out("")
     caught, real = scores[best]
     ok = min(caught, real) >= PASS_MATCH
     out(f"Best: variant {best} ({min(caught, real):.0%}). Needed {PASS_MATCH:.0%}: {'PASSED' if ok else 'NOT PASSED'}."
@@ -516,7 +592,8 @@ def main(argv):
     cfg = Config.from_env()
     data = os.path.join(HERE, "data")
     summary = os.path.join(data, "rebuild_summary.txt")
-    files = [os.path.join(data, "rebuild_check.txt"), os.path.join(data, "rebuild_trades.csv")]
+    files = [os.path.join(data, "rebuild_check.txt"), os.path.join(data, "rebuild_why.txt"),
+             os.path.join(data, "rebuild_trades.csv")]
     if resend:   # send the last result to Telegram again
         with open(summary) as fh:
             return 0 if send_telegram(cfg, fh.read(), [summary] + files) else 1
