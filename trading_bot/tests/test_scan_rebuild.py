@@ -204,3 +204,15 @@ def test_result_goes_to_telegram_without_progress_lines(tmp_path):
     assert rb.send_telegram(cfg, text, [str(tmp_path / "rebuild_check.txt"), str(tmp_path / "missing.csv")], post)
     assert [s[0] for s in sent] == ["sendMessage", "sendDocument"] and sent[1][1] == "rebuild_check.txt"
     assert not rb.send_telegram(make_cfg(), text, [], post)
+
+
+def test_check_skips_days_without_prices_and_stocks_not_in_the_list():
+    d2 = DAY + timedelta(days=3)
+    live = {DAY: {(600, "FALL"), (605, "FALL"), (600, "EMUDHRA")}, d2: {(600, "FALL")}}
+    rebuilt = {"A": {DAY: {600: {"FALL": 1}, 605: {"FALL": 1}, 610: {"FALL": 1}}}}
+    lines = []
+    r = rb.check(rebuilt, live, ["FALL"], lines.append, days={DAY})
+    assert r["A"] == (1.0, 2 / 3)
+    assert any("no Groww prices yet" in l and str(d2) in l for l in lines)
+    assert any("EMUDHRA" in l and "not counted" in l for l in lines)
+    assert any("never live most: FALL 1" in l for l in lines)

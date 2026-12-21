@@ -317,12 +317,23 @@ def live_pairs(store, day_from, day_to):
     return out
 
 
-def check(rebuilt, live, universe, out=print, detail=None):
+def check(rebuilt, live, universe, out=print, detail=None, days=None):
     """Match per variant: of the live stock-times, how many the rebuild has (caught), and of the rebuilt ones,
-    how many really came live (real). Returns {variant: (caught, real)}."""
+    how many really came live (real). Returns {variant: (caught, real)}.
+    Only days the rebuild has Groww prices for (`days`), and only stocks in the stock list: a day without
+    prices or a stock not in the list can never match, so counting them would only hide the real match."""
     uni = set(universe)
-    L = {(d, T, s) for d, pairs in live.items() for T, s in pairs}
-    outside = sorted({s for _, _, s in L if s not in uni})
+    if days is not None:
+        skipped = sorted(d for d in live if d not in days)
+        if skipped:
+            out(f"  (not checked, no Groww prices yet: {', '.join(str(d) for d in skipped)})")
+        live = {d: p for d, p in live.items() if d in days}
+    L_all = {(d, T, s) for d, pairs in live.items() for T, s in pairs}
+    outside = sorted({s for _, _, s in L_all if s not in uni})
+    L = {x for x in L_all if x[2] in uni}
+    if outside:
+        out(f"  ({len(L_all) - len(L)} live stock-times of {len(outside)} stock(s) not in x_short_universe.txt, "
+            f"not counted: {', '.join(outside[:8])})")
     res = {}
     for v, by_day in rebuilt.items():
         R = {(d, T, s) for d in live for T, syms in by_day.get(d, {}).items() for s in syms}
@@ -337,8 +348,17 @@ def check(rebuilt, live, universe, out=print, detail=None):
                     detail.append(f"{tag:<13}{d} {T // 60:02d}:{T % 60:02d} {s}")
         out(f"Variant {v}: live stock-times {len(L)}, rebuilt {len(R)}, in both {len(both)}  ->  "
             f"caught {caught:.0%} of live, {real:.0%} of rebuilt were real")
-    if outside:
-        out(f"  ({len(outside)} live stock(s) not in x_short_universe.txt, can never match: {', '.join(outside[:8])})")
+        for d in sorted(live):
+            l = {x for x in L if x[0] == d}
+            r = {x for x in R if x[0] == d}
+            b = l & r
+            out(f"   {d}: caught {len(b)}/{len(l)}, real {len(b)}/{len(r)}")
+        extra = {}
+        for _, _, s in R - L:
+            extra[s] = extra.get(s, 0) + 1
+        top = sorted(extra.items(), key=lambda x: -x[1])[:5]
+        if top:
+            out("   rebuilt but never live most: " + ", ".join(f"{s} {n}" for s, n in top))
     return res
 
 
@@ -434,7 +454,7 @@ def run(cfg, store, client, day_from, day_to, out=print, force=False, check_only
         out("No live short alerts logged from that day: nothing to check against. Stopping.")
         return None
     detail = []
-    scores = check(rebuilt, live, universe, out, detail)
+    scores = check(rebuilt, live, universe, out, detail, days=set(tdays))
     with open(os.path.join(data_dir, "rebuild_check.txt"), "w") as fh:
         fh.write("\n".join(detail) + "\n")
     best = max(scores, key=lambda v: min(scores[v]))
