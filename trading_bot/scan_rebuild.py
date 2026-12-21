@@ -12,6 +12,8 @@ still forming at the alert time.
         3. only if the check matches 80%+ : replays every day with your .env settings, short side only
     add --force to replay even when the check is below 80% (the result then can't be trusted)
     add --check-only to stop after the check
+    .venv/bin/python scan_rebuild.py --calibrate
+        tries each formula choice (DI / ATR smoothing, Aroon ties) against the live alerts (saved prices only)
 
 Run it after 15:35 or on a holiday / weekend. It takes 1-3 hours the first time; run it in the background:
     nohup .venv/bin/python scan_rebuild.py 2026-06-22 2026-12-18 > data/rebuild.log 2>&1 &
@@ -49,6 +51,17 @@ def _rma(prev, x, n):
     return x if prev is None else prev + (x - prev) / n
 
 
+# Formula choices where Chartink's exact method is not published; --calibrate tries each against live alerts.
+PARAMS = dict(di="wilder", atr="wilder", aroon="latest")
+CALIBRATE = [dict(di=di, atr=atr, aroon=ar) for di in ("wilder", "ema") for atr in ("wilder", "ema")
+             for ar in ("latest", "earliest")]
+EPS = 0.01   # "%K < %D" needs a real gap: a frozen price (circuit lock) leaves them equal up to rounding
+
+
+def _smooth(kind, prev, x, n):
+    return _ema(prev, x, n) if kind == "ema" else _rma(prev, x, n)
+
+
 EMPTY = dict(n=0, hl=(), e1r=None, e2r=None, e1g=None, e2g=None, smid=None, ph=None, pl=None, pc=None,
              rtr=None, rmdm=None, atr=None, fu=None, fl=None, down=None)
 
@@ -73,12 +86,13 @@ def step(s, bar):
         tr = max(h - l, abs(h - pc), abs(l - pc))
         up, dn = h - s["ph"], s["pl"] - l
         mdm = dn if dn > up and dn > 0 else 0.0
-    rtr, rmdm = _rma(s["rtr"], tr, 14), _rma(s["rmdm"], mdm, 14)
+    rtr, rmdm = _smooth(PARAMS["di"], s["rtr"], tr, 14), _smooth(PARAMS["di"], s["rmdm"], mdm, 14)
     dim = 100 * rmdm / rtr if rtr else 0.0
     lows = [x[1] for x in win]
-    low_at = max(i for i, v in enumerate(lows) if v == min(lows))   # the latest candle with the lowest low
+    at = [i for i, v in enumerate(lows) if v == min(lows)]
+    low_at = at[0] if PARAMS["aroon"] == "earliest" else at[-1]   # which candle counts when lows tie
     aroon = 100.0 * (25 - (len(win) - 1 - low_at)) / 25
-    atr = _rma(s["atr"], tr, 7)
+    atr = _smooth(PARAMS["atr"], s["atr"], tr, 7)
     mid = (h + l) / 2
     bu, bl = mid + 3 * atr, mid - 3 * atr
     if s["fu"] is None:
@@ -91,13 +105,13 @@ def step(s, bar):
     n = s["n"] + 1
     new = dict(n=n, hl=win[-25:], e1r=e1r, e2r=e2r, e1g=e1g, e2g=e2g, smid=d, ph=h, pl=l, pc=c,
                rtr=rtr, rmdm=rmdm, atr=atr, fu=fu, fl=fl, down=down)
-    return new, dict(n=n, k=k, d=d, dim=dim, aroon=aroon, st=st, close=c)
+    return new, dict(n=n, k=k, d=d, dim=dim, aroon=aroon, st=st, close=c, flat=hh == ll)
 
 
 def short_ok(v):
     """X_SHORT's conditions on one timeframe."""
-    return (v["n"] >= WARM_BARS and v["k"] < -40 and v["d"] < -40 and v["dim"] > 30 and v["k"] < v["d"]
-            and v["aroon"] > 95 and v["close"] < v["st"])
+    return (v["n"] >= WARM_BARS and not v["flat"] and v["k"] < -40 and v["d"] < -40 and v["dim"] > 30
+            and v["d"] - v["k"] > EPS and v["aroon"] > 95 and v["close"] < v["st"])
 
 
 def _merge(a, b):
@@ -383,7 +397,7 @@ def why(rebuilt, live, universe, candles_of, days, out=print, detail=None):
     timeframe: if one condition on one timeframe stands out, that is where Chartink and the rebuild differ."""
     uni = set(universe)
     L = {(d, T, s) for d, pairs in live.items() if d in days for T, s in pairs if s in uni}
-    R = {(d, T, s) for d in days for T, syms in rebuilt.get(d, {}).items() for s in syms}
+    R = {(d, T, s) for d in days if d in live for T, syms in rebuilt.get(d, {}).items() for s in syms}
     groups = (("LIVE ONLY", L - R), ("REBUILT ONLY", R - L))
     by_sym = defaultdict(set)
     for _, rows in groups:
@@ -427,6 +441,41 @@ def why(rebuilt, live, universe, candles_of, days, out=print, detail=None):
         out(f"WHY {tag} ({len(rows)}), conditions that {what}, most common:")
         for k, n in sorted(tally.items(), key=lambda x: -x[1])[:8]:
             out(f"   {k}: {n}" + (f" (the only one in {single[k]})" if single.get(k) else ""))
+
+
+def calibrate(client, universe, live, data_dir, out=print):
+    """Each formula choice in CALIBRATE, rebuilt on the live days only, matched against the live alerts.
+    Prices come from the saved downloads (run the normal rebuild first). Returns [(choice, caught, real)]."""
+    days = sorted(live)
+    prices = Prices(client, os.path.join(data_dir, "rebuild"), out)
+    f0, f1 = days[0] - timedelta(days=WARM_DAYS), days[-1]
+    got = [defaultdict(lambda: defaultdict(dict)) for _ in CALIBRATE]
+    keep = dict(PARAMS)
+    try:
+        for n, sym in enumerate(universe, 1):
+            candles, _ = prices.candles(sym, f0, f1)
+            if candles:
+                for i, choice in enumerate(CALIBRATE):
+                    PARAMS.update(choice)
+                    for d, marks in rebuild_stock(candles, days, variants=("A",))["A"].items():
+                        for T, px in marks.items():
+                            got[i][d][T][sym] = px
+            if n % 100 == 0 or n == len(universe):
+                out(f"Calibrating: {n} of {len(universe)} stocks")
+    finally:
+        PARAMS.clear()
+        PARAMS.update(keep)
+    rows = []
+    for choice, by_day in zip(CALIBRATE, got):
+        sc = check({"A": by_day}, live, universe, out=lambda m: None, days=set(days))["A"]
+        rows.append((choice, sc[0], sc[1]))
+    out("")
+    out("CALIBRATE: each formula choice vs the live alerts (caught = live it has, real = its alerts that came live)")
+    for choice, c, r in sorted(rows, key=lambda x: -min(x[1], x[2])):
+        mark = "  <- now used" if choice == keep else ""
+        out(f"   DI {choice['di']:<6} ATR {choice['atr']:<6} Aroon ties {choice['aroon']:<8} "
+            f"caught {c:.0%}  real {r:.0%}{mark}")
+    return rows
 
 
 # ---------- replay ----------
@@ -578,13 +627,14 @@ def send_telegram(cfg, text, files, post=None):
 
 def summary_lines(lines):
     """The lines worth reading on a phone: no per-stock download progress, no per-day replay progress."""
-    keep = [l for l in lines if not l.startswith(("Prices: ", "Replaying Day"))]
+    keep = [l for l in lines if not l.startswith(("Prices: ", "Replaying Day", "Calibrating: "))]
     done = [l for l in lines if l.startswith("Prices: ")][-1:]
     return done + keep
 
 
 def main(argv):
     force, check_only, resend = "--force" in argv, "--check-only" in argv, "--send" in argv
+    calib = "--calibrate" in argv
     argv = [a for a in argv if not a.startswith("--")]
     from broker import GrowwBroker
     from config import Config
@@ -597,10 +647,10 @@ def main(argv):
     if resend:   # send the last result to Telegram again
         with open(summary) as fh:
             return 0 if send_telegram(cfg, fh.read(), [summary] + files) else 1
-    if not argv:
+    if not argv and not calib:
         print(__doc__)
         return 1
-    day_from = date.fromisoformat(argv[0])
+    day_from = date.fromisoformat(argv[0]) if argv else None
     day_to = date.fromisoformat(argv[1]) if len(argv) > 1 else now_ist().date()
     lines = []
 
@@ -611,8 +661,16 @@ def main(argv):
         if os.path.exists(f):
             os.remove(f)
     try:
-        run(cfg, Store(cfg.db_path), GrowwBroker(cfg).client(), day_from, day_to, out=out, force=force,
-            check_only=check_only)
+        if calib:
+            store = Store(cfg.db_path)
+            live = live_pairs(store, CHECK_FROM, now_ist().date())
+            last_full = now_ist().date() if now_ist().time() >= time(15, 35) else now_ist().date() - timedelta(days=1)
+            live = {d: p for d, p in live.items() if d <= last_full}
+            out(f"Calibrating on the live alerts of {', '.join(str(d) for d in sorted(live))}…")
+            calibrate(GrowwBroker(cfg).client(), load_universe(), live, data, out)
+        else:
+            run(cfg, Store(cfg.db_path), GrowwBroker(cfg).client(), day_from, day_to, out=out, force=force,
+                check_only=check_only)
     except Exception as e:
         out(f"STOPPED by an error: {type(e).__name__}: {str(e)[:200]}")
     text = "SCAN REBUILD RESULT\n" + "\n".join(summary_lines(lines))

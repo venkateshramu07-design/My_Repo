@@ -232,3 +232,29 @@ def test_why_lists_the_conditions_behind_each_mismatch(tmp_path, monkeypatch):
     assert "1h" in live_row and "(-" in live_row             # a failed condition, with how far it missed
     assert any(l.startswith("WHY LIVE ONLY (1)") for l in lines)
     assert any(l.startswith("WHY REBUILT ONLY") for l in lines)
+
+
+def test_frozen_price_is_not_a_signal():
+    """A stock locked at its lower circuit: the price stops moving, %K and %D meet. Chartink sends no alert."""
+    s, v = dict(rb.EMPTY), None
+    for i in range(80):
+        p = 1000 - 0.05 * i * i     # falling faster and faster: %K keeps dropping below %D
+        s, v = rb.step(s, (p, p + 0.5, p - 2.5, p - 2))
+    assert rb.short_ok(v)
+    for i in range(12):
+        s, v = rb.step(s, (838, 838, 838, 838))
+    assert v["flat"] and not rb.short_ok(v)
+
+
+def test_calibrate_tries_each_formula_and_restores_the_setting(tmp_path, monkeypatch):
+    cfg, store, g = _setup(tmp_path, monkeypatch)
+    want = rb.rebuild_stock(series("FALL", date(2026, 11, 1), DAY), [DAY])["A"][DAY]
+    _log_live(store, [(T, "FALL") for T in want])
+    rb.Prices(g, str(tmp_path / "rebuild")).candles("FALL", DAY - timedelta(days=rb.WARM_DAYS), DAY)
+    before = dict(rb.PARAMS)
+    lines = []
+    rows = rb.run.__globals__["calibrate"](g, ["FALL"], rb.live_pairs(store, DAY, DAY), str(tmp_path), lines.append)
+    assert len(rows) == len(rb.CALIBRATE) and rb.PARAMS == before
+    mine = next(r for r in rows if r[0] == before)
+    assert mine[1:] == (1.0, 1.0)
+    assert any("<- now used" in l for l in lines)
