@@ -2142,10 +2142,14 @@ def test_reset_trades_only_keeps_earlier_alerts(tmp_path):
     s.log_alert("2026-12-18T10:00:00+05:30", '{"stocks": "A"}')
     s.set_setting("paper_trial", "{}")
     s.set_setting("halted_at", "x")
+    for k in ("profit_lock_hit", "profit_lock_hit_paper", "loss_hit_live", "loss_hit_paper"):
+        s.set_setting(k, "2026-12-18 4000")
     reset_dashboard.reset(db, trades_only=True, today="2026-12-18")
     s2 = S(db)
     assert not s2.trades_on("2026-12-18") and s2.alert_days() == ["2026-12-17"]
     assert s2.get_setting("paper_trial") is None and s2.get_setting("halted_at") == "x"
+    assert all(s2.get_setting(k) is None for k in ("profit_lock_hit", "profit_lock_hit_paper", "loss_hit_live",
+                                                   "loss_hit_paper"))   # today's locks cleared too
 
 
 def test_exit_avg_skips_groww_empty_position_record(monkeypatch):

@@ -14,7 +14,8 @@ from datetime import datetime
 from config import Config
 
 TABLES = ("trades", "alerts", "events", "recorded_alerts")
-TRADE_SETTINGS = ("paper_trial", "paper_trial_checked", "profit_lock_hit", "summary_sent")
+TRADE_SETTINGS = ("paper_trial", "paper_trial_checked", "profit_lock_hit", "profit_lock_hit_paper", "loss_hit_live",
+                  "loss_hit_paper", "summary_sent")
 
 
 def reset(db, trades_only=False, today=None):
