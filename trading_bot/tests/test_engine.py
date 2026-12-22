@@ -3389,6 +3389,34 @@ def test_long_profit_lock_is_separate(monkeypatch):
     assert e._lock_limit("paper") == 0 and e._lock_limit("live") == 500
 
 
+def test_short_profit_lock_stops_paper_longs_too(monkeypatch):
+    b = both(monkeypatch, long_paper=True, fresh_signal_only=False, max_open_trades=3, total_max_open=3,
+             profit_lock=500, long_profit_lock=0, stop_loss_pct=0, daily_loss_limit=0, profit_lock_all=True)
+    b.broker.ltp = lambda s: 1000.0
+    b.at("10:00")
+    assert "entered BUY DABUR" in b.along("DABUR")
+    assert "entered SELL INFY" in b.alert("INFY")
+    b.broker.ltp = lambda s: 990.0                                  # the short makes ~₹1,000, the long loses
+    b.at("10:05"); b.tick()
+    assert not b.store.active_trades("main") and not b.store.active_trades("long")   # both closed
+    b.at("10:10")
+    r = b.along("ITC")
+    assert "short profit lock reached" in r and "entered" not in r  # no new long today
+
+
+def test_short_profit_lock_leaves_longs_when_off(monkeypatch):
+    b = both(monkeypatch, long_paper=True, fresh_signal_only=False, max_open_trades=3, total_max_open=3,
+             profit_lock=500, long_profit_lock=0, stop_loss_pct=0, daily_loss_limit=0)
+    b.broker.ltp = lambda s: 1000.0
+    b.at("10:00")
+    b.along("DABUR"); b.alert("INFY")
+    b.broker.ltp = lambda s: 990.0
+    b.at("10:05"); b.tick()
+    assert not b.store.active_trades("main") and b.store.active_trades("long")
+    b.at("10:10")
+    assert "entered BUY ITC" in b.along("DABUR,ITC")
+
+
 def test_paper_longs_never_block_real_shorts(monkeypatch):
     b = both(monkeypatch, long_paper=True, fresh_signal_only=False, max_open_trades=3, total_max_open=3,
              no_reentry_after_loss=True, stop_loss_pct=0, daily_loss_limit=0, paper_capital=100000)

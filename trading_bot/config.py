@@ -104,6 +104,7 @@ class Config:
     short_model_min: object = None       # SHORT_MODEL_MIN: skip shorts the short trade model expects below this ₹ (None = off)
     long_model_min: object = None        # LONG_MODEL_MIN: skip longs the long trade model expects below this ₹ (None = off)
     long_profit_lock: object = None      # LONG_PROFIT_LOCK: the paper longs' own profit lock (None = PROFIT_LOCK, 0 = off)
+    profit_lock_all: bool = False        # PROFIT_LOCK_STOPS_ALL: once the short side's PROFIT_LOCK is reached, the paper longs stop too
     long_paper: bool = False             # LONG_PAPER: the long side trades on paper only, beside the short side
     paper_trial_start: str = ""          # PAPER_TRIAL_START=YYYY-MM-DD: automatic paper-trial checks from that day ("" = off)
     paper_trial_days: int = 10           # trading days in the paper trial before the go-live verdict
@@ -197,6 +198,7 @@ class Config:
         cfg.short_model_min = float(raw) if raw not in ("", "off", "none") else None
         raw = os.getenv("LONG_PROFIT_LOCK", "").strip()
         cfg.long_profit_lock = float(raw) if raw else None
+        cfg.profit_lock_all = _bool("PROFIT_LOCK_STOPS_ALL", False)
         cfg.paper_trial_start = os.getenv("PAPER_TRIAL_START", "").strip()
         cfg.paper_trial_days = int(os.getenv("PAPER_TRIAL_DAYS", "10").strip() or 10)
         cfg.long_entry_start = _time("LONG_ENTRY_START", "09:15") if os.getenv("LONG_ENTRY_START", "").strip() else None

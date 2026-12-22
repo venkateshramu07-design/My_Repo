@@ -847,6 +847,11 @@ class Engine:
         if locked is not None:
             return (f"profit lock reached (today ₹{locked:,.0f}, lock ₹{self._lock_limit(grp):,.0f}): "
                     f"no new trades today")
+        if grp == "paper" and getattr(self.cfg, "profit_lock_all", False):
+            locked = self._profit_locked(now, "live")
+            if locked is not None:
+                return (f"short profit lock reached (today ₹{locked:,.0f}, lock ₹{self._lock_limit('live'):,.0f}): "
+                        f"no new long trades today")
         hit = self._loss_limit_hit(now, grp)
         if hit is not None:
             return f"daily loss limit hit (today ₹{hit:,.0f}, limit −₹{self.cfg.daily_loss_limit:,.0f})"
@@ -2109,6 +2114,9 @@ class Engine:
                     + (" [PAPER]" if group == "paper" else ""))
         for t in open_trades:
             self.exit(t, "profit lock")
+        if group == "live" and getattr(self.cfg, "profit_lock_all", False):
+            for t in self._in_group(self.store.active_trades(), "paper"):   # PROFIT_LOCK_STOPS_ALL: longs stop too
+                self.exit(t, "profit lock")
         return True
 
     def halted(self):

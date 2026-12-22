@@ -595,6 +595,7 @@ def build(engine, store, cfg):
             model_min_score=getattr(cfg, "model_min_score", None),
             profit_lock=getattr(cfg, "profit_lock", 0) or 0,
             long_profit_lock=getattr(cfg, "long_profit_lock", None),
+            profit_lock_all=getattr(cfg, "profit_lock_all", False),
             long_max_rise5=getattr(cfg, "long_max_rise5", 0) or 0,
             long_breakeven_at=getattr(cfg, "long_breakeven_at", 0) or 0,
             long_trail_pct=getattr(cfg, "long_trail_pct", 0) or 0,
