@@ -2125,9 +2125,12 @@ def test_reset_dashboard_backs_up_and_clears(tmp_path):
                 last_signal_at="2026-12-10T09:30:00+05:30", status="OPEN", book="main")
     s.add_event("2026-12-10T09:30:00+05:30", "warning", "x")
     s.set_setting("halted_at", "2026-12-10T10:00:00+05:30")
+    s.set_setting("profit_lock_hit", "2026-12-10 4000"); s.set_setting("paper_trial", "{}")
+    s.log_alert("2026-12-09T10:00:00+05:30", '{"stocks": "A"}')
     backup = reset_dashboard.reset(db)
     s2 = S(db)
     assert not s2.trades_on("2026-12-10") and not s2.events() and s2.get_setting("halted_at")
+    assert not s2.alert_days() and s2.get_setting("profit_lock_hit") is None and s2.get_setting("paper_trial") is None
     assert S(backup).trades_on("2026-12-10")
 
 

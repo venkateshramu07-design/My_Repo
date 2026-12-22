@@ -13,7 +13,7 @@ from datetime import datetime
 
 from config import Config
 
-TABLES = ("trades", "alerts", "events", "recorded_alerts")
+TABLES = ("trades", "alerts", "events", "recorded_alerts", "shadow")
 TRADE_SETTINGS = ("paper_trial", "paper_trial_checked", "profit_lock_hit", "profit_lock_hit_paper", "loss_hit_live",
                   "loss_hit_paper", "summary_sent")
 
@@ -37,8 +37,8 @@ def reset(db, trades_only=False, today=None):
             counts["of today's alerts"] = con.execute("SELECT COUNT(*) FROM alerts WHERE substr(received_at, 1, 10) = ?",
                                                       (day,)).fetchone()[0]
             con.execute("DELETE FROM alerts WHERE substr(received_at, 1, 10) = ?", (day,))
-        if "settings" in have:
-            con.executemany("DELETE FROM settings WHERE key = ?", [(k,) for k in TRADE_SETTINGS])
+    if "settings" in have:   # the trial record and today's profit / loss locks go in both modes
+        con.executemany("DELETE FROM settings WHERE key = ?", [(k,) for k in TRADE_SETTINGS])
     con.commit()
     con.close()
     print(f"Backup saved: {backup}")
