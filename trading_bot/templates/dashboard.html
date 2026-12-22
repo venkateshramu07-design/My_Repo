@@ -327,7 +327,7 @@
 
   <!-- KPIs -->
   <div class="row kpis">
-    <div class="panel kpi hero" id="kDay"><div class="l">Day P&amp;L · net of charges</div><div class="v num" id="vDay">–</div><div class="s" id="sDay"></div></div>
+    <div class="panel kpi hero" id="kDay"><div class="l">Day P&amp;L · short + long · net of charges</div><div class="v num" id="vDay">–</div><div class="s" id="sDay"></div></div>
     <div class="panel kpi"><div class="l">Open P&amp;L</div><div class="v num" id="vOpen">–</div><div class="s" id="sOpen"></div></div>
     <div class="panel kpi"><div class="l">Realised</div><div class="v num" id="vReal">–</div><div class="s" id="sReal"></div></div>
     <div class="panel kpi"><div class="l">Hit rate today</div><div class="v num" id="vHit">–</div><div class="meter" id="mHit"></div></div>
@@ -600,6 +600,10 @@
     const used = [...(d.open_trades || []), ...(d.closed_today || [])].reduce((a, r) => a + (r.margin || 0), 0) / (d.leverage || 1);
     const deployed = used || (t.entered || 0) * d.margin_per_trade;
     $("sDay").innerHTML = deployed ? `<span class="${cls(t.total)}">${pct(t.total / deployed * 100)}</span> on ${inr(deployed)} margin deployed` : "No trades yet today";
+    const bs = t.by_side;
+    if (bs && (bs.short.trades || bs.long.trades))
+      $("sDay").innerHTML = `<div style="font-size:1.15em;margin:2px 0 4px"><b>Short</b> <span class="${cls(bs.short.net)}">${sgn(bs.short.net)}</span>`
+        + ` &nbsp;·&nbsp; <b>Long${bs.long.paper ? " (paper)" : ""}</b> <span class="${cls(bs.long.net)}">${sgn(bs.long.net)}</span></div>` + $("sDay").innerHTML;
     $("kDay").style.setProperty("--glow", t.total > 0 ? "linear-gradient(135deg, var(--up-bg), transparent 60%)" : t.total < 0 ? "linear-gradient(135deg, var(--down-bg), transparent 60%)" : "transparent");
     tween($("vOpen"), t.unrealized, v => `<span class="${cls(v)}">${sgn(v)}</span>`);
     $("sOpen").textContent = t.open ? `${t.open} position${t.open > 1 ? "s" : ""} running` : "Flat: no open positions";

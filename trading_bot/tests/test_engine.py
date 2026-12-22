@@ -556,6 +556,19 @@ def test_dashboard_page_and_numbers(bot):
     assert d["today"]["realized"] == row["net"]
 
 
+def test_dashboard_shows_short_and_long_separately(monkeypatch):
+    b = both(monkeypatch, long_paper=True, fresh_signal_only=False, max_open_trades=3, total_max_open=3,
+             stop_loss_pct=0, daily_loss_limit=0)
+    b.broker.ltp = lambda s: 1000.0
+    b.at("10:00")
+    b.along("DABUR"); b.alert("INFY")
+    b.broker.ltp = lambda s: 990.0                       # short wins, long loses
+    d = b.client.get(f"/api/dashboard/{SECRET}").get_json()["today"]
+    s, l = d["by_side"]["short"], d["by_side"]["long"]
+    assert s["trades"] == 1 and s["net"] > 0 and l["trades"] == 1 and l["net"] < 0 and l["paper"] is True
+    assert round(s["net"] + l["net"], 2) == d["total"]
+
+
 def test_dashboard_charges_match_groww_formula():
     import dashboard
     # short 100 @ 1000, cover @ 990: brokerage 20+20, STT 0.025% of 1,00,000, stamp 0.003% of 99,000

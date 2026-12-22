@@ -490,6 +490,10 @@ def build(engine, store, cfg):
 
     realized = sum(r["net"] or 0 for r in todays)
     unrealized = sum(r["net"] or 0 for r in open_rows if r["net"] is not None)
+    def _side_net(side):   # short = SELL, long = BUY; booked + open, after charges
+        rows = [r for r in todays + open_rows if r["side"] == side and r["net"] is not None]
+        return dict(net=round(sum(r["net"] for r in rows), 2), trades=len(rows))
+    by_side = dict(short=_side_net("SELL"), long=dict(_side_net("BUY"), paper=bool(getattr(cfg, "long_paper", False))))
     wins = sum(1 for r in todays if (r["net"] or 0) > 0)
     losses = sum(1 for r in todays if r["net"] is not None and r["net"] <= 0)
 
@@ -564,7 +568,7 @@ def build(engine, store, cfg):
                    total=round(realized + unrealized, 2), closed=len(todays), wins=wins, losses=losses,
                    open=len(open_rows), margin_in_use=round(margin_in_use, 2), capacity=capacity,
                    entered=sum(1 for t in trades_today if t["status"] != "FAILED"),
-                   charges=round(sum(r["charges"] for r in todays), 2)),
+                   charges=round(sum(r["charges"] for r in todays), 2), by_side=by_side),
         equity=_equity_curve(today, todays, realized + unrealized, now),
         open_trades=open_rows, closed_today=todays, failed_today=failed, events=events,
         history=history[-30:], stats=stats(all_rows, history), alerts=alerts[:40],
