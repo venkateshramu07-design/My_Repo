@@ -4,13 +4,13 @@ These are the bot's rules at the start of the paper trial. They come from the bo
 (`simulation_2026-11-17_to_2026-12-23_export_2.json`). Don't change any rule during the trial: a change makes
 the trial days stop being comparable.
 
-Bot version (Rules tab): **1c817b1**. Mode: paper (`DRY_RUN=true`). Longs are paper too (`LONG_PAPER=true`).
+Bot version (Rules tab): see the commit that loads `MARGIN_FROM_BALANCE` (24 Dec, before the open). Mode: paper (`DRY_RUN=true`). Longs are paper too (`LONG_PAPER=true`).
 
 ## Size
 | Rule | Value |
 |---|---|
-| Margin per trade | ₹40,000 |
-| Leverage | 5× (about ₹2,00,000 a trade) |
+| Margin per trade | Groww free margin ÷ open slots left (`MARGIN_FROM_BALANCE=true`). Paper: the Groww balance minus what the open paper trades hold. If Groww can't say: the last margin per trade (₹40,000 at the start) |
+| Leverage | 5× |
 
 ## When it trades
 | Rule | Value |
