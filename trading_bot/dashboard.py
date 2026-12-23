@@ -478,6 +478,8 @@ def build(engine, store, cfg):
     for t in store.active_trades():
         live, source = _price(engine, t, alert_price)
         row = _trade_row(t, live, source, cfg=cfg)
+        if (t.get("book") or "main") in (getattr(engine, "paper_books", None) or ()):
+            row["paper"] = True      # open paper longs carry the tag too
         with _lock:
             pts = list(_samples["spark"].get(t["id"], [])) if _samples["day"] == today else []
         row["spark"] = [dict(t=_hms(t["entry_time"]), p=t["entry_price"])] + [dict(t=a, p=b) for a, b in pts]
