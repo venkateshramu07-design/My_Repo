@@ -220,7 +220,7 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
     @app.get("/api/simulate/<secret>")
     def simulate_status(secret):
         check_secret(secret)
-        return jsonify(dict(simulate_day.job_status(), days_available=store.alert_days()))
+        return jsonify(dict(simulate_day.job_status(engine), days_available=store.alert_days()))
 
     @app.get("/api/report/<secret>")
     def day_report(secret):

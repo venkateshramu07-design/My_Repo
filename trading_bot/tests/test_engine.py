@@ -3607,3 +3607,20 @@ def test_day_pack_holds_the_day_and_goes_to_telegram(monkeypatch, tmp_path):
     monkeypatch.setattr(day_export, "send", lambda *a, **k: True)
     monkeypatch.setattr(day_export, "save", lambda pack, data_dir=None: str(tmp_path / "x.json"))
     b.at("15:46"); assert day_export.check(e, background=False) and not day_export.check(e, background=False)
+
+
+def test_simulator_run_survives_a_restart(monkeypatch, tmp_path):
+    import simulate_day, json
+    class E:
+        class cfg: db_path = str(tmp_path / "trades.db")
+    f = tmp_path / "sim_job.json"
+    monkeypatch.setattr(simulate_day, "_job", {"state": "idle"})
+    monkeypatch.setattr(simulate_day, "_job_file", None)
+    f.write_text(json.dumps({"state": "running", "progress": "Day 7 of 26", "saved_at": "2026-12-24 16:00:00"}))
+    j = simulate_day.job_status(E)                        # the bot restarted in the middle of a run
+    assert j["state"] == "error" and "Day 7 of 26" in j["error"] and "restarted" in j["error"]
+    monkeypatch.setattr(simulate_day, "_job", {"state": "idle"})
+    f.write_text(json.dumps({"state": "done", "result": {"opportunities": []}, "finished": "16:05:00"}))
+    assert simulate_day.job_status(E)["state"] == "done"  # a finished report is still there after a restart
+    simulate_day._job_update(state="running", progress="Day 2 of 5")
+    assert json.loads(f.read_text())["progress"] == "Day 2 of 5"

@@ -895,6 +895,30 @@ def _model_report(learned, model_days, min_signals=None):
 # ---------- dashboard jobs (one simulation at a time, in the background) ----------
 _job = {"state": "idle"}
 _job_lock = threading.Lock()
+_job_file = None   # data/sim_job.json: the run's progress and result survive a page refresh and a bot restart
+
+
+def _job_path(engine):
+    db = getattr(engine.cfg, "db_path", "") or ""
+    return os.path.join(os.path.dirname(os.path.abspath(db)), "sim_job.json") if db and db != ":memory:" else None
+
+
+def _save_job():
+    """Write the job to disk (small while running; the full report once at the end)."""
+    if not _job_file:
+        return
+    try:
+        tmp = _job_file + ".tmp"
+        with open(tmp, "w") as fh:
+            json.dump(dict(_job, saved_at=now_ist().strftime("%Y-%m-%d %H:%M:%S")), fh, default=str)
+        os.replace(tmp, _job_file)
+    except Exception as e:
+        import logging; logging.getLogger("simulator").warning("Could not save the simulator job: %s", e)
+
+
+def _job_update(**kw):
+    _job.update(**kw)
+    _save_job()
 
 
 CANDLE_SIZES = (1, 2, 3, 5, 10, 15, 30, 60, 75)
@@ -982,6 +1006,8 @@ def code_version():
 
 def start_job(engine, store, day_from, day_to=None, uploads=None, only_books=None):
     """uploads: {"main": csv_text, "long": csv_text} to replay Chartink exports instead of the logged live alerts."""
+    global _job_file
+    _job_file = _job_path(engine)
     from dashboard import _groww
     day_to = day_to or day_from
     with _job_lock:
@@ -1061,7 +1087,7 @@ def start_job(engine, store, day_from, day_to=None, uploads=None, only_books=Non
             smem_path = base_path.replace("model.json", "short_signals.json") if base_path else None
             memory = load_long_memory(mem_path) if mem_path else {}
             smemory = load_long_memory(smem_path) if smem_path else {}
-            res = simulate_range(cfg, by_day, g.client(), progress=lambda msg: _job.update(progress=msg), tests=tests,
+            res = simulate_range(cfg, by_day, g.client(), progress=lambda msg: _job_update(progress=msg), tests=tests,
                                  rejects_by_day=rejects_by_day, prior_long=memory, prior_short=smemory)
             # every signal is remembered per side, so the trade models keep learning run after run
             for book, p, mem, key in (("long", mem_path, memory, "long_model"), ("main", smem_path, smemory, "short_model")):
@@ -1108,17 +1134,18 @@ def start_job(engine, store, day_from, day_to=None, uploads=None, only_books=Non
             if long_test:
                 res["long_test"] = True
                 res["source"] += " · long side tested in the simulator only (it stays off for live trading)"
-            _job.update(state="done", result=res, finished=now_ist().strftime("%H:%M:%S"))
+            _job_update(state="done", result=res, finished=now_ist().strftime("%H:%M:%S"))
         except Stopped:
-            _job.update(state="error", error="Simulation stopped.")
+            _job_update(state="error", error="Simulation stopped.")
         except Exception as e:
-            _job.update(state="error", error=str(e)[:300])
+            _job_update(state="error", error=str(e)[:300])
         finally:
             for k in [k for k in _candles if len(by_day) > 1]:
                 _candles.pop(k, None)
             if len(by_day) > 1:
                 _ranges.clear()
 
+    _save_job()
     threading.Thread(target=work, daemon=True, name="simulator").start()
     return dict(_job)
 
@@ -1131,7 +1158,26 @@ def stop_job():
     return dict(_job)
 
 
-def job_status():
+def job_status(engine=None):
+    """The current run. After a bot restart the last run comes back from disk: a finished report as it was, a run
+    that was still going when the bot restarted as an error that says where it stopped."""
+    global _job_file
+    if engine is not None and _job_file is None:
+        _job_file = _job_path(engine)
+    if _job.get("state") == "idle" and _job_file and os.path.exists(_job_file):
+        try:
+            with open(_job_file) as fh:
+                saved = json.load(fh)
+        except Exception:
+            saved = None
+        if saved and saved.get("state") == "running":
+            saved = dict(state="error", error=f"The last simulation was cut off at \"{saved.get('progress', '')}\" "
+                         f"(saved {saved.get('saved_at', '')}) because the bot restarted or ran out of memory. "
+                         "Press Run again; a shorter date range uses less memory.")
+        if saved:
+            with _job_lock:
+                if _job.get("state") == "idle":
+                    _job.clear(); _job.update(saved)
     return dict(_job)
 
 
