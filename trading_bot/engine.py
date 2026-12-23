@@ -2295,6 +2295,11 @@ class Engine:
                 trial.check(self)
             except Exception:
                 self.log.exception("Paper trial check failed")
+            try:
+                import day_export
+                day_export.check(self)
+            except Exception:
+                self.log.exception("Day pack check failed")
 
     GROWW_DOWN_WARN_SECONDS = 120
 

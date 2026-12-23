@@ -3579,3 +3579,31 @@ def test_short_model_skips_shorts_it_expects_to_lose(monkeypatch):
     from simulate_day import miss_reason
     assert miss_reason(r, None, e.cfg, "BAD") == "Short model expects a loss"
     assert "entered BUY BAD" in b.along("BAD")            # longs never use the short model
+
+
+def test_day_pack_holds_the_day_and_goes_to_telegram(monkeypatch, tmp_path):
+    import day_export, json
+    b = Bot(monkeypatch, fresh_signal_only=False, max_prior_move_pct=0, stop_loss_pct=0)
+    b.broker.ltp = lambda s: 1000.0
+    b.at("11:05"); b.alert("INFY")
+    b.broker.ltp = lambda s: 990.0
+    b.at("11:10"); b.alert("TCS")
+    from datetime import datetime as dt
+    b.broker.candles = lambda s, now, m=15: [(dt(2026, 11, 27, 11, 5), 1000, 1001, 989, 990, 5000)]
+    e = b.app.engine
+    pack = day_export.build(e, "2026-11-27", pause=0)
+    assert pack["trades"][0]["symbol"] == "INFY" and pack["trades"][0]["net"] is not None
+    assert [a["stocks"] for a in pack["alerts"]] == ["INFY", "TCS"] and pack["alerts"][0]["result"]
+    assert pack["candles"]["INFY"][0][:2] == ["11:05", 1000.0] and "webhook_secret" not in json.dumps(pack)
+    path = day_export.save(pack, str(tmp_path))
+    assert json.load(open(path))["day"] == "2026-11-27"
+    sent = []
+    class R:
+        def raise_for_status(self): pass
+    e.cfg.telegram_bot_token, e.cfg.telegram_chat_id = "x", "1"
+    assert day_export.send(e, pack, path, post=lambda url, **k: sent.append(url) or R())
+    assert any(u.endswith("sendDocument") for u in sent)
+    b.at("15:40"); assert not day_export.check(e, background=False)       # before 15:45
+    monkeypatch.setattr(day_export, "send", lambda *a, **k: True)
+    monkeypatch.setattr(day_export, "save", lambda pack, data_dir=None: str(tmp_path / "x.json"))
+    b.at("15:46"); assert day_export.check(e, background=False) and not day_export.check(e, background=False)
