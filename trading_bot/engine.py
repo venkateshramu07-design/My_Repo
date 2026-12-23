@@ -102,12 +102,11 @@ class Engine:
         self.paper_books, self.paper_broker = set(), None
         if getattr(cfg, "long_paper", False) and "long" in self.books:
             self.paper_books = {"long"}
-            tot = int(getattr(cfg, "total_max_open", 0) or 0)
             if not own:   # mirror the shorts: as many longs open as shorts may be open
                 cap = self.books["main"].max_open
+                tot = int(getattr(cfg, "total_max_open", 0) or 0)
                 self.books["long"].max_open = min(cap, tot) if tot else cap
-            # SHARED_SLOTS (with TOTAL_MAX_OPEN, LONG_MAX_OPEN=0): paper longs and shorts share the TOTAL_MAX_OPEN slots
-            self.books["long"].own_slots = bool(own) or not (tot and getattr(cfg, "shared_slots", False))
+            self.books["long"].own_slots = True
             if cfg.dry_run:
                 from copy import copy
                 self.paper_broker = copy(broker)
