@@ -638,7 +638,7 @@
       const risk = r.risk_used_pct || 0;
       return `
       <div class="pos s-${r.side}">
-        <div class="r1">${sideTag(r.side)}${r.paper || D.dry_run ? '<span class="status st-CLOSED" title="Paper trade: no real order sent to Groww">PAPER</span>' : ""}<span class="sym">${esc(r.symbol)}</span>
+        <div class="r1">${sideTag(r.side)}${r.paper ? '<span class="status st-CLOSED" title="Paper trade (LONG_PAPER): no real order">PAPER</span>' : ""}<span class="sym">${esc(r.symbol)}</span>
           <span style="font-size:11px;white-space:nowrap">${r.price_source === "live" ? '<span class="up">● LIVE</span>' : `<span class="muted">${esc(r.price_source || "no price")}</span>`}</span>
           <div class="pnl"><div class="big num ${cls(r.net)}">${r.net == null ? "–" : sgn(r.net)}</div>
             <div class="pct num ${cls(r.move_pct)}">${r.move_pct == null ? "" : pct(r.move_pct) + (r.move_pct >= 0 ? " in favour" : " against")}</div></div></div>
@@ -706,7 +706,7 @@
     });
     $("cBlot").textContent = rows.length;
     $("blotter").innerHTML = rows.length ? rows.map(r => `<tr>
-      <td><span class="status st-${r.status}">${r.status}</span></td><td>${sideTag(r.side)}${r.paper || D.dry_run ? ' <span class="status st-CLOSED" title="Paper trade: no real order sent to Groww">PAPER</span>' : ""}</td><td><b>${esc(r.symbol)}</b>${r.stretch != null ? `<div class="muted mono" style="font-size:10px" title="how far it had already moved your way today, in normal daily ranges">stretch ${r.stretch.toFixed(2)}×</div>` : ""}${r.nifty_open != null ? `<div class="muted mono" style="font-size:10px" title="Nifty's move since today's open when this trade was entered (recorded only)">Nifty ${r.nifty_open >= 0 ? "+" : ""}${r.nifty_open.toFixed(2)}% since open</div>` : ""}</td>
+      <td><span class="status st-${r.status}">${r.status}</span></td><td>${sideTag(r.side)}${r.paper ? ' <span class="status st-CLOSED" title="Paper trade (LONG_PAPER): no real order">PAPER</span>' : ""}</td><td><b>${esc(r.symbol)}</b>${r.stretch != null ? `<div class="muted mono" style="font-size:10px" title="how far it had already moved your way today, in normal daily ranges">stretch ${r.stretch.toFixed(2)}×</div>` : ""}${r.nifty_open != null ? `<div class="muted mono" style="font-size:10px" title="Nifty's move since today's open when this trade was entered (recorded only)">Nifty ${r.nifty_open >= 0 ? "+" : ""}${r.nifty_open.toFixed(2)}% since open</div>` : ""}</td>
       <td class="r num">${r.qty}</td><td class="num">${esc(r.entry_time)}</td><td class="num">${esc(r.exit_time) || '<span class="muted">open</span>'}</td>
       <td class="r num">${px(r.entry_price)}</td><td class="r num">${px(r.out)}${r.price_source && r.price_source !== "live" ? `<div class="muted" style="font-size:10px">${esc(r.price_source)}</div>` : ""}</td>
       <td class="r num ${cls(r.move_pct)}">${pct(r.move_pct)}</td><td class="r num">${money(r.gross)}</td><td class="r num dim">${inr(r.charges)}</td>
