@@ -544,6 +544,13 @@ def build(engine, store, cfg):
     if getattr(cfg, "total_max_open", 0):
         capacity = min(capacity, cfg.total_max_open)
     capacity = None if capacity >= NO_LIMIT else capacity * cfg.margin_per_trade   # None: no limit on open trades
+    if getattr(cfg, "margin_from_balance", False) and hasattr(engine, "groww_balance"):
+        bal = engine.groww_balance()   # the real Groww margin is the capacity; trades get it ÷ the open slots left
+        if bal and bal > 0:
+            capacity = bal
+            main = engine.books.get("main")
+            if main and not engine.store.active_trades("main"):
+                cfg.margin_per_trade = round(bal / engine.slots_left(main), 2)
     if cfg.dry_run and getattr(cfg, "paper_capital", 0):   # the paper account only holds PAPER_CAPITAL
         capacity = min(capacity or cfg.paper_capital, cfg.paper_capital)
     sources = {r["price_source"] for r in open_rows}

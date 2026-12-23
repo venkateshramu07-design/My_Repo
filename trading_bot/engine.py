@@ -1114,6 +1114,26 @@ class Engine:
                    for t in self._in_group(self.store.active_trades(), self.group(B.name)))
         return bal - used
 
+    def groww_balance(self, max_age=60):
+        """MARGIN_FROM_BALANCE: the Groww account's intraday margin (free + what the bot's real open trades hold),
+        read at most once a minute. Paper: Groww's free margin as it is (paper trades don't touch it). None if
+        Groww can't say."""
+        c = getattr(self, "_balance_cache", None)
+        if c and time.time() - c[0] < max_age:
+            return c[1]
+        src = self.broker if not self.cfg.dry_run else (getattr(self.broker, "data", None) or self.broker)
+        f = getattr(src, "available_margin", None)
+        try:
+            bal = f() if f else None
+        except Exception as e:
+            self.log.warning("Groww balance check failed (%s)", type(e).__name__)
+            bal = None
+        if bal is not None and not self.cfg.dry_run:
+            bal += sum((t.get("entry_price") or 0) * (t.get("qty") or 0) / (self.cfg.leverage or 1)
+                       for t in self._in_group(self.store.active_trades(), "live"))
+        self._balance_cache = (time.time(), bal)
+        return bal
+
     def slots_left(self, B):
         """Trades this side may still open now (at least 1)."""
         left = B.max_open - len(self.store.active_trades(B.name))

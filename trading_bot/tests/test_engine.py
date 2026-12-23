@@ -521,6 +521,13 @@ def test_margin_from_groww_balance_spreads_over_open_slots(monkeypatch):
     assert b.app.engine.cfg.margin_per_trade == 50000      # shown on the dashboard, used by the Simulator
 
 
+def test_dashboard_exposure_uses_groww_balance(monkeypatch):
+    b = Bot(monkeypatch, margin_from_balance=True, max_open_trades=3, margin_per_trade=40000)
+    b.broker.available_margin = lambda: 150000.0
+    d = b.client.get(f"/api/dashboard/{SECRET}").get_json()
+    assert d["today"]["capacity"] == 150000 and d["margin_per_trade"] == 50000   # before any trade: ÷ 3 slots
+
+
 def test_margin_from_balance_falls_back_when_groww_cant_say(monkeypatch):
     b = Bot(monkeypatch, margin_from_balance=True, margin_per_trade=40000, fresh_signal_only=False, max_prior_move_pct=0)
     b.broker.ltp = lambda s: 1000.0                        # PaperBroker without a Groww login: no balance
