@@ -3376,6 +3376,17 @@ class _CircuitPastUp(_CircuitPast):
         return dict(prev_close=100.0, range=2.0, bars=bars)
 
 
+def test_shared_slots_pool_longs_and_shorts(monkeypatch):
+    b = both(monkeypatch, long_paper=True, shared_slots=True, fresh_signal_only=False, max_open_trades=4,
+             total_max_open=4, stop_loss_pct=0, daily_loss_limit=0)
+    assert not b.app.engine.books["long"].own_slots
+    b.broker.ltp = lambda s: 1000.0
+    b.at("10:00"); b.along("DABUR,ITC,TCS"); b.alert("INFY,WIPRO")
+    d = b.client.get(f"/api/dashboard/{SECRET}").get_json()
+    assert len(d["open_trades"]) == 4                         # 3 longs + 1 short fill the 4 shared slots
+    assert sum(r["side"] == "SELL" for r in d["open_trades"]) == 1
+
+
 def test_long_side_mirrors_the_short_rules(monkeypatch):
     """Mirror: past upper circuit for longs, Nifty filter the other way, shorts' open cap, own daily caps."""
     b = both(monkeypatch, long_paper=True, fresh_signal_only=False, max_open_trades=3, total_max_open=2,

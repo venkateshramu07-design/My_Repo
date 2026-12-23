@@ -114,6 +114,7 @@ class Config:
     long_entry_start: object = None
     long_entry_end: object = None
     long_max_open: int = 0
+    shared_slots: bool = False    # SHARED_SLOTS: paper longs use the same TOTAL_MAX_OPEN slots as the shorts
     total_max_open: int = 0       # long + short open at the same time; 0 = only the per-side limits
     total_max_per_day: int = 0    # long + short trades a day; 0 = only the per-side limits
     # "keep going until a loss" for long + short together: the first TOTAL_INITIAL_TRADES of the day freely, then
@@ -163,6 +164,7 @@ class Config:
         cfg.margin_from_groww = _bool("MARGIN_FROM_GROWW", False)
         cfg.paper_capital = float(os.getenv("PAPER_CAPITAL", "0") or 0)
         cfg.total_max_open = int(os.getenv("TOTAL_MAX_OPEN", "0") or 0)
+        cfg.shared_slots = _bool("SHARED_SLOTS", False)
         cfg.total_max_per_day = int(os.getenv("TOTAL_MAX_PER_DAY", "0") or 0)
         cfg.total_stop_after_loss = _bool("TOTAL_STOP_AFTER_LOSS", False)
         cfg.total_initial_trades = int(os.getenv("TOTAL_INITIAL_TRADES", "2").strip() or 2)   # 0 = never one at a time
