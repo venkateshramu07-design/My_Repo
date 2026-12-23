@@ -569,6 +569,15 @@ def test_dashboard_shows_short_and_long_separately(monkeypatch):
     assert round(s["net"] + l["net"], 2) == d["total"]
 
 
+def test_dashboard_marks_open_paper_longs(monkeypatch):
+    b = both(monkeypatch, long_paper=True, fresh_signal_only=False, max_open_trades=3, total_max_open=3)
+    b.broker.ltp = lambda s: 1000.0
+    b.at("10:00"); b.along("DABUR"); b.alert("INFY")
+    d = b.client.get(f"/api/dashboard/{SECRET}").get_json()
+    tags = {r["symbol"]: bool(r.get("paper")) for r in d["open_trades"]}
+    assert tags == {"DABUR": True, "INFY": False} and d["dry_run"] is True   # shorts show PAPER via dry_run
+
+
 def test_dashboard_charges_match_groww_formula():
     import dashboard
     # short 100 @ 1000, cover @ 990: brokerage 20+20, STT 0.025% of 1,00,000, stamp 0.003% of 99,000
