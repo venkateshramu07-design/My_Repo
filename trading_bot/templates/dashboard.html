@@ -367,9 +367,9 @@
     </div>
 
     <div class="pane pb" id="pane-blotter">
-      <div class="scroll"><table class="sortable" id="blotTable">
-        <thead><tr><th data-k="status">Status</th><th data-k="side">Side</th><th data-k="symbol">Stock</th><th class="r" data-k="qty">Qty</th><th data-k="entry_at">In</th><th data-k="exit_time">Out</th><th class="r" data-k="entry_price">Entry</th><th class="r" data-k="out">Exit / LTP</th>
-          <th class="r" data-k="move_pct">Move</th><th class="r" data-k="gross">Gross</th><th class="r" data-k="charges">Charges</th><th class="r" data-k="net">Net</th><th class="r" data-k="held_min">Held</th><th data-k="reason">Reason</th></tr></thead>
+      <div class="scroll"><table>
+        <thead><tr><th>Status</th><th>Side</th><th>Stock</th><th class="r">Qty</th><th>In</th><th>Out</th><th class="r">Entry</th><th class="r">Exit / LTP</th>
+          <th class="r">Move</th><th class="r">Gross</th><th class="r">Charges</th><th class="r">Net</th><th class="r">Held</th><th>Reason</th></tr></thead>
         <tbody id="blotter"></tbody>
       </table></div>
       <div class="muted" id="failed" style="margin-top:8px;font-size:12px"></div>
@@ -686,24 +686,6 @@
   function renderBlotter() {
     const rows = [...D.open_trades.map(r => ({...r, out: r.live_price})), ...D.closed_today.map(r => ({...r, out: r.exit_price}))]
       .sort((a, b) => (b.entry_at || "").localeCompare(a.entry_at || ""));
-    const [sk, sd] = (store.get("tb-blot-sort") || "entry_at:desc").split(":");
-    const val = r => sk === "held_min" && r.status === "OPEN" && r.entry_at ? (Date.now() - Date.parse(r.entry_at)) / 60000 : r[sk];
-    rows.sort((a, b) => {   // empty values always last; ties keep newest first
-      const x = val(a), y = val(b);
-      if (x == null || x === "") return (y == null || y === "") ? 0 : 1;
-      if (y == null || y === "") return -1;
-      const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y));
-      return sd === "asc" ? c : -c;
-    });
-    document.querySelectorAll("#blotTable thead th[data-k]").forEach(th => {
-      const lbl = th.dataset.label || (th.dataset.label = th.textContent);
-      th.innerHTML = esc(lbl) + (th.dataset.k === sk ? `<span class="ar">${sd === "asc" ? "▲" : "▼"}</span>` : "");
-      th.title = "Tap to sort";
-      th.onclick = () => {
-        const nd = th.dataset.k === sk ? (sd === "asc" ? "desc" : "asc") : (["symbol", "status", "side", "reason"].includes(th.dataset.k) ? "asc" : "desc");
-        store.set("tb-blot-sort", th.dataset.k + ":" + nd); renderBlotter();
-      };
-    });
     $("cBlot").textContent = rows.length;
     $("blotter").innerHTML = rows.length ? rows.map(r => `<tr>
       <td><span class="status st-${r.status}">${r.status}</span></td><td>${sideTag(r.side)}${r.paper ? ' <span class="status st-CLOSED" title="Paper trade (LONG_PAPER): no real order">PAPER</span>' : ""}</td><td><b>${esc(r.symbol)}</b>${r.stretch != null ? `<div class="muted mono" style="font-size:10px" title="how far it had already moved your way today, in normal daily ranges">stretch ${r.stretch.toFixed(2)}×</div>` : ""}${r.nifty_open != null ? `<div class="muted mono" style="font-size:10px" title="Nifty's move since today's open when this trade was entered (recorded only)">Nifty ${r.nifty_open >= 0 ? "+" : ""}${r.nifty_open.toFixed(2)}% since open</div>` : ""}</td>
