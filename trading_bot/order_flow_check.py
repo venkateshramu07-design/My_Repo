@@ -38,7 +38,7 @@ def run(cfg, broker, symbol, now=None, wait=time.sleep):
                               telegram_chat_id="", db_path=":memory:", daily_loss_limit=0)
     store = Store(":memory:")
     eng = Engine(cfg, broker, store, clock=lambda: now, quiet=True)
-    eng.sizing = lambda s, side, price: (1, price / (cfg.leverage or 1), "test: 1 share")
+    eng.sizing = lambda s, side, price, margin=None: (1, price / (cfg.leverage or 1), "test: 1 share")
     trade = None
     try:
         price = broker.ltp(symbol)

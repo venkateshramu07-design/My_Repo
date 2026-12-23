@@ -509,6 +509,25 @@ def both(monkeypatch, **over):
     return b
 
 
+def test_margin_from_groww_balance_spreads_over_open_slots(monkeypatch):
+    b = Bot(monkeypatch, margin_from_balance=True, max_open_trades=3, fresh_signal_only=False, stop_loss_pct=0,
+            daily_loss_limit=0, max_prior_move_pct=0, max_trades_per_day=10)
+    b.broker.available_margin = lambda: 150000.0          # paper: the real Groww balance, untouched by paper trades
+    b.broker.ltp = lambda s: 1000.0
+    r1 = (b.at("11:05"), b.alert("INFY"))[1]
+    r2 = (b.at("11:10"), b.alert("INFY,TCS"))[1]
+    qty = {t["symbol"]: t["qty"] for t in b.store.active_trades()}
+    assert qty == {"INFY": 250, "TCS": 250}, (r1, r2)               # 150000 / 3 slots = 50000 x 5 / 1000; then 100000 / 2 slots
+    assert b.app.engine.cfg.margin_per_trade == 50000      # shown on the dashboard, used by the Simulator
+
+
+def test_margin_from_balance_falls_back_when_groww_cant_say(monkeypatch):
+    b = Bot(monkeypatch, margin_from_balance=True, margin_per_trade=40000, fresh_signal_only=False, max_prior_move_pct=0)
+    b.broker.ltp = lambda s: 1000.0                        # PaperBroker without a Groww login: no balance
+    b.at("11:05"); b.alert("INFY")
+    assert [t["qty"] for t in b.store.active_trades()] == [200]
+
+
 def test_long_webhook_is_off_unless_enabled(bot):
     r = bot.client.post(f"/webhook-long/{SECRET}", json={"stocks": "INFY"})
     assert r.status_code == 200 and "long paper replay" in r.get_json()["result"]

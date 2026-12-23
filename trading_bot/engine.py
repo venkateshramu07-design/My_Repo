@@ -1095,9 +1095,52 @@ class Engine:
                 return f"hit lower circuit on {d:%d %b} (low ₹{low:,.2f}, limit about ₹{limit:,.2f})"
         return None
 
-    def quantity(self, price):
+    def quantity(self, price, margin=None):
         """Fixed margin per trade: qty = margin x leverage / price, rounded down."""
-        return math.floor(self.cfg.margin_per_trade * self.cfg.leverage / price)
+        return math.floor((margin or self.cfg.margin_per_trade) * self.cfg.leverage / price)
+
+    def account_free_margin(self, B):
+        """Rupees free in the Groww account for this side's next trade. A real (live) side: Groww's free intraday
+        margin now. A paper side: the Groww balance (paper trades don't touch it) minus the margin its open paper
+        trades hold. None if Groww can't say."""
+        if not self.is_paper(B.name):
+            return self.broker.available_margin()
+        src = getattr(self.broker, "data", None) or self.broker   # paper: the Groww login used for prices
+        f = getattr(src, "available_margin", None)
+        bal = f() if f else None
+        if bal is None:
+            return None
+        used = sum((t.get("entry_price") or 0) * (t.get("qty") or 0) / (self.cfg.leverage or 1)
+                   for t in self._in_group(self.store.active_trades(), self.group(B.name)))
+        return bal - used
+
+    def slots_left(self, B):
+        """Trades this side may still open now (at least 1)."""
+        left = B.max_open - len(self.store.active_trades(B.name))
+        total = getattr(self.cfg, "total_max_open", 0)
+        if total and not B.own_slots:
+            pooled = [t for t in self.store.active_trades()
+                      if not getattr(self.books.get(t.get("book") or "main"), "own_slots", False)]
+            left = min(left, total - len(pooled))
+        return max(1, left if left < 999 else 1)   # 999 = no limit on open trades: one trade's worth
+
+    def trade_margin(self, B):
+        """(margin for this side's next trade, note). MARGIN_FROM_BALANCE: Groww free margin / slots left, so the
+        account's money is spread evenly over the open-trade slots. The result is kept as the margin per trade
+        (dashboard, Simulator and trial replay use it too). Groww can't say: the last known margin per trade."""
+        if not getattr(self.cfg, "margin_from_balance", False):
+            return self.cfg.margin_per_trade, ""
+        try:
+            free = self.account_free_margin(B)
+        except Exception as e:
+            self.log.warning("Groww balance check failed (%s); using ₹%s a trade", e, f"{self.cfg.margin_per_trade:,.0f}")
+            free = None
+        if not free or free <= 0:
+            return self.cfg.margin_per_trade, "Groww balance unavailable: last margin per trade"
+        left = self.slots_left(B)
+        margin = round(free / left, 2)
+        self.cfg.margin_per_trade = margin
+        return margin, f"Groww free ₹{free:,.0f} ÷ {left} slot(s)"
 
     def paper_free_margin(self, group="live"):
         """Paper mode with PAPER_CAPITAL: that capital minus the margin the open paper trades hold, like Groww's
@@ -1109,22 +1152,23 @@ class Engine:
                    for t in self._in_group(self.store.active_trades(), group))   # paper longs: their own capital
         return cap - used
 
-    def sizing(self, symbol, side, price):
+    def sizing(self, symbol, side, price, margin=None):
         """(qty, margin per share, how). With MARGIN_FROM_GROWW, Groww's margin calculator says what one share
         of this stock really needs intraday (its own leverage); otherwise, or if Groww can't say, LEVERAGE is used."""
+        margin = margin or self.cfg.margin_per_trade
         if getattr(self.cfg, "margin_from_groww", False):
-            guess = max(1, self.quantity(price))
+            guess = max(1, self.quantity(price, margin))
             try:
                 per_share = self.broker.margin_per_share(symbol, side, price, guess)
             except Exception as e:
                 self.log.warning("Groww margin check failed for %s (%s); using leverage %g", symbol, e, self.cfg.leverage)
                 per_share = None
             if per_share and per_share > 0:
-                return (math.floor(self.cfg.margin_per_trade / per_share), per_share,
+                return (math.floor(margin / per_share), per_share,
                         f"Groww leverage {price / per_share:.1f}x")
-            return (self.quantity(price), price / self.cfg.leverage,
+            return (self.quantity(price, margin), price / self.cfg.leverage,
                     f"Groww margin unavailable, used {self.cfg.leverage:g}x")
-        return self.quantity(price), price / self.cfg.leverage, f"{self.cfg.leverage:g}x"
+        return self.quantity(price, margin), price / self.cfg.leverage, f"{self.cfg.leverage:g}x"
 
     @staticmethod
     def tick_size(price):
@@ -1279,7 +1323,10 @@ class Engine:
                     f"{self.QUOTE_STALE_SECONDS}s (new entries wait until prices are back)")
         if not price or not math.isfinite(price) or price <= 0:
             return f"no entry: no price for {symbol}"
-        qty, per_share, how = self.sizing(symbol, side, price)
+        margin, note = self.trade_margin(B)
+        qty, per_share, how = self.sizing(symbol, side, price, margin)
+        if note:
+            how = f"{how}, ₹{margin:,.0f} margin: {note}"
         if qty < 1:
             return f"no entry: margin too small for 1 share of {symbol} @ {price} ({how})"
         need = per_share * qty
@@ -1877,6 +1924,16 @@ class Engine:
             problems.append("the panic button is ON: press ▶ RESUME on the dashboard")
         else:
             good.append("panic OFF")
+        if self.cfg.dry_run and getattr(self.cfg, "margin_from_balance", False):
+            B = self.books["main"]
+            try:
+                free = self.account_free_margin(B)
+            except Exception as e:
+                free = None
+                problems.append(f"Groww balance check failed ({type(e).__name__}): trades use ₹{self.cfg.margin_per_trade:,.0f}")
+            if free and free > 0:
+                self.cfg.margin_per_trade = round(free / self.slots_left(B), 2)
+                good.append(f"Groww balance ₹{free:,.0f}: ₹{self.cfg.margin_per_trade:,.0f} margin a trade")
         if not self.cfg.dry_run:
             try:
                 free = self.broker.available_margin()
@@ -1884,6 +1941,8 @@ class Engine:
                 free = None
                 problems.append(f"Groww login/margin check failed ({str(e)[:80]})")
             slots = getattr(self.cfg, "total_max_open", 0) or 1
+            if getattr(self.cfg, "margin_from_balance", False) and free:
+                self.cfg.margin_per_trade = round(free / max(1, min(slots, self.books["main"].max_open)), 2)
             need = self.cfg.margin_per_trade * slots
             if free is not None:
                 if free < need:

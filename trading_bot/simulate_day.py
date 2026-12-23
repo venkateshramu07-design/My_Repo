@@ -803,6 +803,8 @@ def simulate_range(base, alerts_by_day, client, progress=None, tests=None, rejec
     prior_long: the long model's memory from earlier runs ({day: [[features, net]]}): each day's long model also
     learns from the remembered days BEFORE it (never the day itself or later)."""
     days = sorted(alerts_by_day)
+    if getattr(base, "margin_from_balance", False):   # a replay never asks Groww: it uses the bot's latest margin per trade
+        base = dataclasses.replace(base, margin_from_balance=False)
     run_days = {d.isoformat() for d in days}
     def _prior(mem):
         return sorted(((dd, (f, y)) for dd, v in (mem or {}).items() if dd not in run_days for f, y in v

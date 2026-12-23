@@ -135,7 +135,7 @@ def rule_snapshot(cfg):
               "exit_after_missed", "daily_loss_limit", "profit_lock", "stop_after_profit", "stop_loss_pct",
               "max_open_trades", "max_trades_per_day", "pick_order", "confirm_alerts", "long_enabled",
               "long_paper", "signal_timeout_minutes", "total_max_open", "total_max_per_day",
-              "paper_shared_risk", "long_profit_lock", "profit_lock_all", "fresh_signal_only", "alert_interval_minutes")
+              "paper_shared_risk", "long_profit_lock", "profit_lock_all", "margin_from_balance", "fresh_signal_only", "alert_interval_minutes")
     return {k: str(getattr(cfg, k, None)) for k in fields}
 
 

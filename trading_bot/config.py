@@ -77,6 +77,7 @@ class Config:
     initial_trades: int = 2
     # size each trade with Groww's own intraday margin for that stock (its real leverage) instead of LEVERAGE
     margin_from_groww: bool = False
+    margin_from_balance: bool = False   # MARGIN_FROM_BALANCE: margin per trade = Groww free margin / open slots left
     # paper mode: pretend the Groww account holds this much margin (₹); trades that don't fit are skipped. 0 = no limit
     paper_capital: float = 0.0
     # a trade closes once its stock has been missing from this many alerts in a row (1 = the first alert without it)
@@ -161,6 +162,7 @@ class Config:
         cfg.stop_after_loss = _bool("STOP_AFTER_LOSS", False)
         cfg.initial_trades = int(os.getenv("INITIAL_TRADES", "2"))
         cfg.margin_from_groww = _bool("MARGIN_FROM_GROWW", False)
+        cfg.margin_from_balance = _bool("MARGIN_FROM_BALANCE", False)
         cfg.paper_capital = float(os.getenv("PAPER_CAPITAL", "0") or 0)
         cfg.total_max_open = int(os.getenv("TOTAL_MAX_OPEN", "0") or 0)
         cfg.total_max_per_day = int(os.getenv("TOTAL_MAX_PER_DAY", "0") or 0)
