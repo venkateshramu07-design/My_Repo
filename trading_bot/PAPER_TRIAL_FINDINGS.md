@@ -40,3 +40,20 @@ Size worked: Groww balance ₹1,62,474, so about ₹54,158 margin a trade (₹2.
   all worked as set.
 - Problems logged: only the two loss-limit messages. No Groww errors.
 - Shadow table empty: expected (only recorded with REGIME_LOOKBACK on). The day pack candles cover this.
+
+### Day 1 addendum: live alerts vs the Chartink backtest CSV (two Simulator runs, same day, same rules, 63ce11d)
+| Run | Trades taken | Win rate | Net (taken) |
+|---|---|---|---|
+| Live alerts the bot received | 13 | 8% | −₹10,585 |
+| Chartink backtest CSV | 19 | 58% | +₹8,216 |
+
+**The biggest finding so far: the same scan on the same day gave −₹10,585 live and +₹8,216 in the backtest.**
+The stock lists are almost the same, but the live alerts have short gaps that the backtest doesn't. WAAREERTL is in
+the CSV at 09:25–09:40 but not in the live alerts; PRICOLLTD is in the CSV at 09:20 and 10:15; there were 5 alert
+times (10:15, 11:35, 11:40, 14:35, 14:50) with stocks in the CSV and no live alert at all. Live scans run on the
+candle that is still forming; the backtest uses finished candles. With "exit after 1 missed alert", every gap closes
+the trade, and "no re-entry after a loss" then blocks the comeback. COLPAL (−₹2,694 live) is not in the CSV at all.
+**So the +₹2.54 lakh backtest result overstates what live alerts can do with these exit rules.**
+Estimate (live alerts + day pack candles, my own replay; it gives −₹4,843 for the current rule vs the real −₹5,125):
+exit after 2 missed alerts −₹1,099; exit after 3 missed −₹1,853. One day only: no change during the trial; repeat
+this two-run comparison every day.
