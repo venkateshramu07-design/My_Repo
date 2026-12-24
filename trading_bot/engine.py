@@ -855,6 +855,16 @@ class Engine:
         hit = self._loss_limit_hit(now, grp)
         if hit is not None:
             return f"daily loss limit hit (today ₹{hit:,.0f}, limit −₹{self.cfg.daily_loss_limit:,.0f})"
+        limit = self.cfg.daily_loss_limit
+        if limit:
+            # a new trade costs its charges the moment it opens: no entry when that alone would hit the limit
+            from dashboard import charges
+            notional = self.cfg.margin_per_trade * self.cfg.leverage
+            cost = charges(B.side if B else "SELL", 1000.0, 1000.0, notional / 1000.0)
+            today = self.day_pnl(now, live=True, group=grp)
+            if today - cost <= -limit:
+                return (f"too close to the daily loss limit (today ₹{today:,.0f}, limit −₹{limit:,.0f}): "
+                        f"a new trade's charges (~₹{cost:,.0f}) alone would hit it")
         taken = self.store.count_trades(day, B.name)
         if taken >= B.max_per_day:
             return f"already took {B.max_per_day} trade(s) today"

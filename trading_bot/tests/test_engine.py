@@ -3624,3 +3624,14 @@ def test_simulator_run_survives_a_restart(monkeypatch, tmp_path):
     assert simulate_day.job_status(E)["state"] == "done"  # a finished report is still there after a restart
     simulate_day._job_update(state="running", progress="Day 2 of 5")
     assert json.loads(f.read_text())["progress"] == "Day 2 of 5"
+
+
+def test_no_entry_when_charges_alone_would_hit_the_loss_limit(monkeypatch):
+    b = Bot(monkeypatch, fresh_signal_only=False, max_prior_move_pct=0, stop_loss_pct=0, daily_loss_limit=5000,
+            max_open_trades=3, max_trades_per_day=10, exit_after_missed=1)
+    b.broker.ltp = lambda s: 1000.0
+    b.at("11:05"); b.alert("INFY")
+    b.broker.ltp = lambda s: 1000.0 + 4860 / 100            # INFY short loses ~₹4,860 + charges
+    b.at("11:10"); r = b.alert("TCS")                        # INFY missing: closed; TCS would be next
+    assert "exited INFY" in r or "INFY" in r
+    assert "too close to the daily loss limit" in r and not b.store.active_trades()
