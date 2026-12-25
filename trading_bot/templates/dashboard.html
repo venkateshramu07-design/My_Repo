@@ -394,6 +394,12 @@
             <option value="live">Live alerts the bot received</option>
             <option value="csv">Chartink export files (upload)</option>
           </select></label>
+        <label title="Replay one side alone: its trades are exactly what that side does with the other side switched off">Sides
+          <select id="simSides" style="height:34px;padding:0 10px;border-radius:8px;border:1px solid var(--line-2);background:var(--panel-2);color:var(--text);font:13px Inter,sans-serif">
+            <option value="both">Short + long</option>
+            <option value="short">Short only</option>
+            <option value="long">Long only</option>
+          </select></label>
         <label id="simCsvS" style="display:none">Short export (Test_000…csv)<input type="file" id="simFileS" accept=".csv,text/csv" style="height:auto;padding:6px"></label>
         <label id="simCsvL" style="display:none" title="Your long scan's Chartink backtest. Replayed with the short side's rules mirrored (BUY, stop below, same target and exits)">Long export (X_Long…csv)<input type="file" id="simFileL" accept=".csv,text/csv" style="height:auto;padding:6px"></label>
       </div>
@@ -933,7 +939,7 @@
     $("simRun").disabled = true;
     try {
       const res = await fetch(SIM, {method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify(Object.assign({from: $("simFrom").value, to: $("simTo").value || $("simFrom").value},
+        body: JSON.stringify(Object.assign({from: $("simFrom").value, to: $("simTo").value || $("simFrom").value, sides: $("simSides").value},
           $("simSrc").value === "csv" ? {short_csv: csvText.S || null, long_csv: csvText.L || null} : {}))});
       simShow(await res.json());
     } catch (e) { $("simMsg").innerHTML = `<span class="down">Couldn't start the simulation.</span>`; $("simRun").disabled = false; }

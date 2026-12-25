@@ -1021,7 +1021,7 @@ def start_job(engine, store, day_from, day_to=None, uploads=None, only_books=Non
         by_day, rejects_by_day = {}, {}
         cfg, candle, every = engine.cfg, None, None
         if uploads:
-            texts = {b: t for b, t in uploads.items() if t and b in ("main", "long")}
+            texts = {b: t for b, t in uploads.items() if t and b in ("main", "long") and (not only_books or b in only_books)}
             sizes = {export_candle_minutes(t) for t in texts.values()}
             if len(sizes) > 1:
                 _job.clear()
@@ -1062,7 +1062,8 @@ def start_job(engine, store, day_from, day_to=None, uploads=None, only_books=Non
         if not by_day:
             _job.clear()
             where = "in the uploaded files" if uploads else "logged by the bot"
-            _job.update(state="error", error=f"No Chartink alerts {where} between {day_from} and {day_to}.")
+            side = {("main",): " short", ("long",): " long"}.get(tuple(only_books or ()), "")
+            _job.update(state="error", error=f"No{side} Chartink alerts {where} between {day_from} and {day_to}.")
             return dict(_job)
         if len(by_day) > MAX_RANGE_DAYS:
             _job.clear()
@@ -1071,7 +1072,8 @@ def start_job(engine, store, day_from, day_to=None, uploads=None, only_books=Non
         _job.clear()
         _job.update(state="running", progress="Starting…",
                     params=dict(day_from=day_from.isoformat(), day_to=day_to.isoformat(),
-                                source="Chartink export, every candle" if uploads else "live alerts"))
+                                source=("Chartink export, every candle" if uploads else "live alerts")
+                                + {("main",): ", short only", ("long",): ", long only"}.get(tuple(only_books or ()), "")))
 
     def work():
         try:

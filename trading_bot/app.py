@@ -210,7 +210,8 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
             return jsonify(state="error", error="Trading real money: run the Simulator after 15:35, so it can't slow "
                                                 "down the live stop-loss and exit checks"), 409
         uploads = {k: v for k, v in (("main", p.get("short_csv")), ("long", p.get("long_csv"))) if v} or None
-        return jsonify(simulate_day.start_job(engine, store, day_from, day_to, uploads=uploads))
+        only = {"short": ("main",), "long": ("long",)}.get(p.get("sides") or "both")
+        return jsonify(simulate_day.start_job(engine, store, day_from, day_to, uploads=uploads, only_books=only))
 
     @app.post("/api/simulate/<secret>/stop")
     def simulate_stop(secret):

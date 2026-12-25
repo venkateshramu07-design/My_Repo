@@ -3635,3 +3635,27 @@ def test_no_entry_when_charges_alone_would_hit_the_loss_limit(monkeypatch):
     b.at("11:10"); r = b.alert("TCS")                        # INFY missing: closed; TCS would be next
     assert "exited INFY" in r or "INFY" in r
     assert "too close to the daily loss limit" in r and not b.store.active_trades()
+
+
+def test_simulator_can_replay_one_side_alone(bot, monkeypatch):
+    import simulate_day
+    seen = []
+    monkeypatch.setattr(simulate_day, "start_job",
+                        lambda engine, store, d0, d1, uploads=None, only_books=None: seen.append(only_books) or {"state": "x"})
+    for sides in ("short", "long", "both", None):
+        bot.client.post(f"/api/simulate/{SECRET}", json={"day": DAY, "sides": sides})
+    assert seen == [("main",), ("long",), None, None]
+
+
+def test_simulator_short_only_skips_long_alerts(bot):
+    import simulate_day
+
+    class Data:
+        def ltp(self, s): return None
+        def client(self): return object()
+    bot.broker.data = Data()
+    bot.at("11:00")
+    bot.alert("AAA", "1000")   # a short-side alert only
+    simulate_day.stop_job()
+    r = simulate_day.start_job(bot.app.engine, bot.store, datetime(2026, 11, 27).date(), only_books=("long",))
+    assert r["state"] == "error" and r["error"].startswith("No long Chartink alerts"), r
