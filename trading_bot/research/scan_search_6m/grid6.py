@@ -1,3 +1,4 @@
+import os
 exec(open(os.environ.get('H6','.')+'/bt6.py').read())
 import itertools,pandas as pd
 slot=np.arange(75)[None,:,None]

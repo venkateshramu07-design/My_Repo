@@ -1,3 +1,4 @@
+import os
 exec(open(os.environ.get('H6','.')+'/feat6.py').read())
 # Hold-to-15:15 return of buying/shorting at open of slot T+1 the K stocks strongest/weakest vs market at candle T (finished)
 exit_px=np.where(np.isfinite(O[:,72]),O[:,72],Cf[:,71])

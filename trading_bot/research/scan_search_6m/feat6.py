@@ -1,3 +1,4 @@
+import os
 """Finished-candle features. Value at [d,t,s] uses only candles 0..t of day d and earlier days."""
 exec(open(os.environ.get('H6','.')+'/load6.py').read())
 import warnings; warnings.filterwarnings('ignore')

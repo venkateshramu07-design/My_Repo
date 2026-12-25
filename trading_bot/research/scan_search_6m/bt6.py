@@ -1,3 +1,4 @@
+import os
 exec(open(os.environ.get('H6','.')+'/feat6.py').read())
 COST=0.0013
 def trades(sig,side,H=None,stop=0.015,t0=5,t1=63,rank=None,top=3,delay=0):

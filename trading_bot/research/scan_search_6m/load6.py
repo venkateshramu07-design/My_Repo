@@ -1,3 +1,4 @@
+import os
 """All monthly zips -> arrays [day, slot(0..74 from 09:15), symbol] float32. Cached as npz."""
 import zipfile,glob,os,numpy as np,pandas as pd
 HERE=os.environ.get('H6','.')+''; CACHE=os.path.join(HERE,'h6.npz')

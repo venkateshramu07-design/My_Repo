@@ -1,3 +1,4 @@
+import os
 exec(open(os.environ.get('H6','.')+'/mom.py').read().split('times=')[0])
 lab=lambda T:'%02d:%02d'%divmod(555+5*(T+1),60)
 import pandas as pd
