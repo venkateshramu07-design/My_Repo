@@ -1,0 +1,26 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;background:#f4f6fb;font:15px Arial,sans-serif;color:#222}
+.card{margin:16px;background:#fff;border-radius:12px;padding:16px;box-shadow:0 1px 4px #0002}
+h2{margin:0 0 4px;font-size:18px}.sub{color:#666;font-size:13px;margin-bottom:14px}
+.row{padding:10px 12px;border-radius:8px;margin:8px 0;background:#fafbff;border:1px solid #e3e6f0;line-height:1.7}
+.new{background:#eafbea;border:2px solid #2e9e44}
+.del{background:#fdeaea;border:2px dashed #d33;text-decoration:line-through;color:#999}
+.tf{color:#555}.ind{font-weight:bold}.op{color:#a020d0;font-weight:bold}
+.num{background:#1d2340;color:#fff;border-radius:4px;padding:1px 6px;font-weight:bold}
+.tag{font-size:12px;font-weight:bold;padding:2px 7px;border-radius:10px;margin-left:6px;text-decoration:none;display:inline-block}
+.g{background:#2e9e44;color:#fff}.r{background:#d33;color:#fff}
+.note{font-size:13px;color:#444;margin-top:12px;line-height:1.6}
+</style></head><body><div class="card">
+<h2>XX_L : how it should look</h2><div class="sub">Mock-up, not a real Chartink screenshot. Green = keep/change like this. Red = delete.</div>
+<div class="row del"><span class="tf">[0] 30 minute</span> <span class="ind">Slow Stochastic %K(14,3)</span> <span class="op">Greater than</span> <span class="tf">[0] 30 minute</span> <span class="ind">Slow Stochastic %D(14,3)</span><span class="tag r">DELETE</span></div>
+<div class="row del"><span class="tf">[0] 15 minute</span> <span class="ind">Slow Stochastic %K(14,3)</span> <span class="op">Greater than</span> <span class="tf">[0] 15 minute</span> <span class="ind">Slow Stochastic %D(14,3)</span><span class="tag r">DELETE</span></div>
+<div class="row new"><span class="tf">[0] 30 minute</span> <span class="ind">Slow Stochastic %K(14,3)</span> <span class="op">Greater than equal to</span> <span class="tf">[0] 30 minute</span> <span class="ind">Slow Stochastic %D(14,3)</span> <b>+</b> Number <span class="num">5</span><span class="tag g">CHANGE "Greater than" → "Greater than equal to"</span></div>
+<div class="row new"><span class="tf">[0] 15 minute</span> <span class="ind">Slow Stochastic %K(14,3)</span> <span class="op">Greater than equal to</span> <span class="tf">[0] 15 minute</span> <span class="ind">Slow Stochastic %D(14,3)</span> <b>+</b> Number <span class="num">5</span><span class="tag g">CHANGE "Greater than" → "Greater than equal to"</span></div>
+<div class="row"><span class="ind">Market Cap</span> <span class="op">Greater than</span> Number <span class="num">5000</span></div>
+<div class="row"><span class="tf">1 day ago</span> <span class="ind">Close</span> <span class="op">Greater than</span> Number <span class="num">100</span></div>
+<div class="row"><span class="tf">1 day ago</span> <span class="ind">Close</span> <span class="op">Less than</span> Number <span class="num">2000</span></div>
+<div class="row del"><span class="tf">[-1] 5 minute</span> <span class="ind">Close</span> <span class="op">Greater than</span> Number <span class="num">20</span><span class="tag r">DELETE (optional)</span></div>
+<div class="note"><b>Check:</b> %K 15, %D 10 → 15 ≥ 10 + 5 → ✅ passes.&nbsp; %K 14, %D 10 → ❌ fails.<br>
+<b>How to change:</b> tap the purple "Greater than" word in the row → pick "Greater than equal to".<br>
+<b>Delete a row:</b> tap the ✕ at the end of that row. Then press <b>Save Scan</b>.</div>
+</div></body></html>
