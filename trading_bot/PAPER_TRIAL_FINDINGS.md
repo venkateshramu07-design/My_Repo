@@ -57,3 +57,41 @@ the trade, and "no re-entry after a loss" then blocks the comeback. COLPAL (−�
 Estimate (live alerts + day pack candles, my own replay; it gives −₹4,843 for the current rule vs the real −₹5,125):
 exit after 2 missed alerts −₹1,099; exit after 3 missed −₹1,853. One day only: no change during the trial; repeat
 this two-run comparison every day.
+
+## Day 2: Mon 28 Dec 2026, bot 592f02f
+
+Rules changed by the user since Day 1: enter after 2 alerts in a row (was 1), exit after 3 missed alerts (was 1;
+no-alert timeout 16 min), window back to 09:15-15:00. Fresh-signal-only was off on both days. Day 1 and Day 2 are
+therefore not the same rules.
+
+**Result: +₹2,025.51** (shorts +₹2,167.57 on 7 trades, longs -₹142.06 on 1). Charges ₹1,137 (8 × ~₹142).
+Trial replay: same 7 short trades (match), replay +₹2,962.93 vs paper +₹2,167.57 (₹795 apart: same trades,
+different prices; the pack has no replay prices to split it). Size: Groww free ₹1,61,292 ÷ 3 = ₹53,764 a trade,
+x5 = ~₹2.69 lakh (VOLTAS 240 × ₹1,120). Loss limit and profit lock not reached. No Groww errors, no events.
+
+| Trade | In-out | Net | Best during trade | Worst during trade |
+|---|---|---|---|---|
+| SUPRIYA short | 09:40-10:15 | +₹2,811 | +₹2,974 | ₹0 |
+| TRIVENI short | 10:20-11:01 | +₹2,259 | +₹3,161 | -₹558 |
+| NAUKRI short | 12:25-13:00 | +₹1,636 | +₹2,153 | -₹257 |
+| ROSSTECH short | 11:50-12:30 | +₹11 | +₹2,040 | -₹1,530 |
+| VINATIORGA long | 09:50-10:11 | -₹142 | +₹855 | -₹2,812 |
+| BRIGADE short | 10:00-10:30 | -₹1,198 | +₹402 | -₹2,565 |
+| VOLTAS short | 09:30-10:00 | -₹1,462 | +₹648 | -₹1,824 |
+| SUMICHEM short | 10:10-10:45 | -₹1,889 | +₹1,310 | -₹1,786 |
+
+### Findings
+1. Exit after 3 missed alerts helped today (estimate): the same 8 trades exited at the first missed alert would
+   have made about -₹1,685 instead of +₹2,026 (≈ +₹3,700 better). Winners were held 10 min longer (SUPRIYA +₹1,032,
+   NAUKRI +₹1,334); BRIGADE lost ₹1,208 less. SUMICHEM lost ₹794 more. One day only.
+2. Exits are still early on winners: ROSSTECH was +₹2,040 at best and closed at +₹11; NAUKRI gave back ₹517.
+   Holding to 15:15 would have been worse on 5 of 8 (VOLTAS -₹4,510), so no fix proposed.
+3. No re-entry after a loss saved money (estimate): VINATIORGA "lost" only its ₹142 charges, then the rule
+   blocked its 11:25 re-entry. That entry (~₹1,258.4, out ~12:00 at ~₹1,225) would have lost about ₹7,290.
+4. Chartink alert prices can differ from Groww: SUPRIYA alert ₹645.15, paper fill ₹651.65 = Groww's 09:40 candle
+   open. The fill is real Groww data; it means the alert price shouldn't be used as the fill.
+5. CYIENTDLM sat at its lower circuit (₹745) all day and was skipped in ~30 alerts: correct.
+6. Readiness: paper fills are at Groww's last price with no slippage; real market orders will cost a little more
+   (not measured yet). Shadow list was empty, so skipped signals can't be scored from the pack.
+
+No code fix needed today.
