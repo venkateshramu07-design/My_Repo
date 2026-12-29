@@ -445,18 +445,25 @@ def live_checks(engine, store, cfg, now, last_alert, groww_error, groww):
                     "Open the order in the Groww app to see why (Orders → the order → status).")
     code, _ = phase(cfg, now)
     every = cfg.alert_interval_minutes or 15
-    if code in ("entry", "manage") and now.time() >= (datetime.combine(now.date(), cfg.entry_start)
-                                                     + timedelta(minutes=every * 3)).time():
-        last = last_alert.get("main")
-        today = last and last[:10] == now.date().isoformat()
-        if not today:
-            add("warning", "No Chartink alert received today",
-                "Check that the Chartink alert is switched on and uses the bot's webhook URL.")
-        else:
-            gap = (now - datetime.fromisoformat(last)).total_seconds() / 60
-            if gap > every * 3:
-                add("warning", f"No Chartink alert for {gap:.0f} minutes (last at {last[11:16]})",
-                    "Normal if your scan has no stocks right now; otherwise check the Chartink alert is on.")
+    if code in ("entry", "manage"):
+        books = getattr(engine, "books", None) or {"main": None}
+        for name, B in books.items():
+            side = {"main": "SHORT", "long": "LONG"}.get(name, name.upper())
+            start = (B.start if B is not None and B.start else cfg.entry_start)
+            end = (B.end if B is not None and B.end else cfg.entry_end)
+            if not ((datetime.combine(now.date(), start) + timedelta(minutes=every * 3)).time()
+                    <= now.time().replace(tzinfo=None) <= end):
+                continue
+            last = last_alert.get(name)
+            today = last and last[:10] == now.date().isoformat()
+            if not today:
+                add("warning", f"{side} scan: no Chartink alert received today",
+                    f"Check that the {side} Chartink alert is switched on and uses the bot's {side.lower()} webhook URL.")
+            else:
+                gap = (now - datetime.fromisoformat(last)).total_seconds() / 60
+                if gap > every * 3:
+                    add("warning", f"{side} scan: no Chartink alert for {gap:.0f} minutes (last at {last[11:16]})",
+                        f"Normal if the {side} scan has no stocks right now; otherwise check its Chartink alert is on.")
     if engine.halted() if hasattr(engine, "halted") else False:
         add("info", "Panic button is on: no new trades", "Press ▶ RESUME at the top to trade again.")
     if not cfg.trading_enabled:

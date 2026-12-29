@@ -2101,12 +2101,12 @@ def test_alerts_tab_live_checks(monkeypatch):
     assert "AAA has no stop-loss order in Groww" in titles
     assert "ZZZ (+50) that the bot is not tracking" in titles
     assert "rejected the SL BUY order for AAA" in titles
-    assert "No Chartink alert for 60 minutes" in titles
+    assert "SHORT scan: no Chartink alert for 60 minutes (last at 11:00)" in titles
     assert checks[0]["level"] == "critical"
     e._pending_exit[b.store.active_trades()[0]["id"]] = "panic button"
     titles = " | ".join(c["title"] for c in dash.live_checks(e, b.store, cfg, now, {}, "timeout", dict(available=False)))
     assert "could not close AAA" in titles and "Groww is not answering (timeout)" in titles
-    assert "No Chartink alert received today" in titles
+    assert "SHORT scan: no Chartink alert received today" in titles
 
 
 def test_closed_in_groww_uses_grows_exit_price(monkeypatch):
@@ -3659,3 +3659,43 @@ def test_simulator_short_only_skips_long_alerts(bot):
     simulate_day.stop_job()
     r = simulate_day.start_job(bot.app.engine, bot.store, datetime(2026, 11, 27).date(), only_books=("long",))
     assert r["state"] == "error" and r["error"].startswith("No long Chartink alerts"), r
+
+
+def test_silent_side_names_short_or_long_once_per_gap(monkeypatch):
+    b = both(monkeypatch)                         # both windows 09:40-11:30
+    sent = []
+    monkeypatch.setattr(b.app.engine, "notify", lambda m: sent.append(m))
+    e = b.app.engine
+    b.at("09:45")
+    b.alert("AAA", scan="XX_S")
+    b.along("BBB", scan="XX_L")
+    b.at("10:10")
+    assert e.check_silent_sides() == []           # 25 minutes: not yet
+    b.along("CCC", scan="XX_L")                   # long keeps coming, short goes quiet
+    b.at("10:16")
+    assert e.check_silent_sides() == ["main"]
+    assert sent[-1].startswith("⚠️ SHORT scan XX_S: no alert for 31 min (last at 09:45)")
+    assert e.check_silent_sides() == []           # once per quiet spell
+    b.at("10:40")
+    assert e.check_silent_sides() == ["long"] and sent[-1].startswith("⚠️ LONG scan XX_L: no alert for 30 min")
+    b.alert("AAA", scan="XX_S")                   # short is back: re-armed
+    b.at("11:11")
+    assert e.check_silent_sides() == ["main"] and "(last at 10:40)" in sent[-1]
+    b.at("11:45")
+    assert e.check_silent_sides() == []           # outside the entry window
+
+
+def test_silent_side_when_no_alert_today_and_dashboard_names_side(monkeypatch):
+    import dashboard as dash
+    b = both(monkeypatch)
+    sent = []
+    monkeypatch.setattr(b.app.engine, "notify", lambda m: sent.append(m))
+    e = b.app.engine
+    b.at("10:00")
+    b.along("BBB", scan="XX_L")
+    b.at("10:10")
+    assert e.check_silent_sides() == ["main"] and "SHORT scan: no alert yet today (window opened 09:40)" in sent[-1]
+    b.at("10:30")                                 # the dashboard warns 3 alert intervals into the window
+    now = e.now()
+    titles = " | ".join(c["title"] for c in dash.live_checks(e, b.store, e.cfg, now, {"long": now.isoformat()}, None, {}))
+    assert "SHORT scan: no Chartink alert received today" in titles and "LONG scan" not in titles

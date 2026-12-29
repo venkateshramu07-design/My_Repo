@@ -2018,6 +2018,47 @@ class Engine:
                     f"that the Chartink alert is ON (not expired) and its webhook link is right.")
         return True
 
+    SILENT_MINUTES = 30
+    SIDE_NAME = {"main": "SHORT", "long": "LONG"}
+
+    def check_silent_sides(self):
+        """Telegram: one side's Chartink alerts stopped for SILENT_MINUTES inside that side's entry window. Names the
+        side (SHORT / LONG) and its scan. Once per silent spell: a new alert on that side re-arms it."""
+        now = self.now()
+        if not self.cfg.trading_enabled or now.weekday() >= 5:
+            return []
+        day = now.date().isoformat()
+        alerts = self.store.alerts_on(day)
+        clock = now.replace(tzinfo=None)
+        sent = []
+        for name, B in self.books.items():
+            start = datetime.combine(now.date(), B.start or self.cfg.entry_start)
+            end = datetime.combine(now.date(), B.end or self.cfg.entry_end)
+            if not (start <= clock <= end):
+                continue
+            mine = [(t, p) for t, p, b in alerts if b == name]
+            ref = datetime.fromisoformat(mine[-1][0]).replace(tzinfo=None) if mine else start
+            ref = max(ref, start)
+            if clock - ref < timedelta(minutes=self.SILENT_MINUTES):
+                continue
+            key, mark = f"silent_{name}", f"{day} {ref:%H:%M:%S}"
+            if self.store.get_setting(key) == mark:
+                continue
+            self.store.set_setting(key, mark)
+            scan = ""
+            if mine:
+                try:
+                    scan = json.loads(mine[-1][1]).get("scan_name") or ""
+                except (ValueError, AttributeError):
+                    scan = ""
+            side = self.SIDE_NAME.get(name, name.upper())
+            what = f"no alert for {(clock - ref).total_seconds() / 60:.0f} min (last at {ref:%H:%M})" if mine \
+                else f"no alert yet today (window opened {start:%H:%M})"
+            self.notify(f"⚠️ {side} scan{' ' + scan if scan else ''}: {what}. Normal if the scan has no stocks; "
+                        f"otherwise check the {side} Chartink alert is ON and uses the {side.lower()} webhook link.")
+            sent.append(name)
+        return sent
+
     POSITION_CHECK_EVERY = 120
 
     def check_unknown_positions(self):
@@ -2290,7 +2331,7 @@ class Engine:
             if self.store.active_trades():
                 if not self.check_loss_limit():
                     self.check_profit_lock()
-            for check in (self.check_status_times, self.check_readiness, self.check_no_alerts,
+            for check in (self.check_status_times, self.check_readiness, self.check_no_alerts, self.check_silent_sides,
                           self.check_unknown_positions, self.check_weekly_summary):
                 try:
                     check()
