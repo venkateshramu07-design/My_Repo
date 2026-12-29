@@ -351,7 +351,7 @@ def groww_account(engine, bot_symbols):
 
 # ---------- performance ----------
 REASONS = (("stop-loss", "Stop-loss"), ("square-off", "3:15 square-off"), ("no signal", "Signal timeout"),
-           ("no longer", "Signal stopped"), ("manual", "Manual"), ("loss limit", "Daily loss limit"),
+           ("no longer", "Signal stopped"), ("missing from", "Missed alerts"), ("manual", "Manual"), ("loss limit", "Daily loss limit"),
            ("% target", "Profit target"), ("profit lock", "Profit lock"))
 
 

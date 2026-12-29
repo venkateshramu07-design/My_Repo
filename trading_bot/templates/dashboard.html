@@ -213,6 +213,21 @@
   .cl.now { outline: 1px dashed var(--text-3); outline-offset: 1px; }
   .sp-key { display: flex; gap: 12px; flex-wrap: wrap; font-size: 11px; color: var(--text-2); margin-bottom: 6px; }
   .sp-key span { display: inline-flex; gap: 4px; align-items: center; } .sp-key .cl { height: 12px; }
+  .dy { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 14px; }
+  .dy-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .dy-head .net { font-size: 20px; font-weight: 700; } .dy-head .meta { font-size: 12px; color: var(--text-2); }
+  .tk { margin: 10px 0 4px; padding: 0; list-style: none; }
+  .tk li { font-size: 12.5px; padding: 5px 0 5px 18px; position: relative; line-height: 1.45; }
+  .tk li::before { content: ""; position: absolute; left: 4px; top: 11px; width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
+  .tk li.good::before { background: var(--up); } .tk li.bad::before { background: var(--down); } .tk li.note::before { background: var(--warn); }
+  .dt { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+  .dt th { text-align: left; font-weight: 500; color: var(--text-3); font-size: 10.5px; letter-spacing: .3px; text-transform: uppercase; padding: 4px 6px 4px 0; border-bottom: 1px solid var(--line); }
+  .dt td { padding: 6px 6px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .dt td.r, .dt th.r { text-align: right; } .dt .dsub { color: var(--text-3); font-size: 11px; }
+  .dt td:last-child { font-size: 11.5px; color: var(--text-2); }
+  .dy-rest .tip { color: var(--text-3); font-size: 11.5px; }
+  .dy-rest { font-size: 12px; color: var(--text-2); margin-top: 8px; line-height: 1.6; }
+  .dy-rest b { color: var(--text); font-weight: 600; }
   .sg-log summary { cursor: pointer; font-size: 12.5px; color: var(--text-2); padding: 8px 0; }
   .al { display: grid; grid-template-columns: 64px 1fr; gap: 10px; padding: 10px 4px; border-bottom: 1px solid var(--line); }
   .al:last-child { border-bottom: 0; }
@@ -825,7 +840,7 @@
         items.push(`<div class="nx"><span class="do ${c}">${do_}</span><div>${sideTag(r.side)} <b>${esc(r.symbol)}</b> ${pnl} <span class="why">${why}</span></div></div>`);
       }
       const fresh = S.last && (now - new Date(S.last.at)) / 60000 <= every * 2 + 1;
-      const waiting = fresh && canWait(S.last) ? [...(S.at[hm(S.last.at)] || {stocks: new Set()}).stocks].filter(x => !open.some(r => r.symbol === x) && !lastP.some(p => p.sym === x)) : [];
+      const waiting = fresh && canWait(S.last) ? [...(S.at[hm(S.last.at)] || {stocks: new Set()}).stocks].filter(x => !/^SYMBOL \d+$/i.test(x) && !open.some(r => r.symbol === x) && !lastP.some(p => p.sym === x)) : [];
       const free = (B.max_open || 0) - open.length;
       if (we && nowHm > we) items.push(`<div class="nx"><span class="do no">NO ENTRY</span><div>${sideTag(B.side || (S.book === "long" ? "BUY" : "SELL"))} <span class="why">entry window closed at ${we}</span></div></div>`);
       else if (B.max_open && B.max_open < 999 && free <= 0) items.push(`<div class="nx"><span class="do no">NO ENTRY</span><div>${sideTag(B.side || "SELL")} <span class="why">all ${B.max_open} slots are in use: a new entry needs a trade to close first</span></div></div>`);
@@ -833,43 +848,54 @@
     }
     const lastAny = sides.map(S => S.last && hm(S.last.at)).filter(Boolean).sort().pop();
     $("sgNext").innerHTML = `<h3>At the next alert${lastAny ? ` <small>(due about ${addMin(lastAny, every)})</small>` : ""}</h3>${items.join("") || '<div class="muted" style="font-size:12px">Nothing open and nothing waiting. The bot acts when a stock appears in 2 alerts in a row.</div>'}`;
-    // 3. each stock's signal through the day
+    // 3. today, side by side: conclusions first, then one line per trade
+    const ended = (r) => { const t = (r || "").toLowerCase();
+      return /stop-loss/.test(t) ? "Stop-loss" : /square-off/.test(t) ? "15:15 close" : /no signal/.test(t) ? "Timeout"
+        : /missing from/.test(t) ? "Dropped out" : /no longer/.test(t) ? "Dropped out" : /loss limit/.test(t) ? "Loss limit"
+        : /panic|manual/.test(t) ? "You closed it" : /profit lock/.test(t) ? "Profit lock" : (r || "–"); };
+    const money0 = (n) => `<span class="${cls(n)}">${sgn(n)}</span>`;
     $("sgStrips").innerHTML = sides.map(S => {
-      if (!S.times.length) return "";
-      const syms = [...new Set(S.alerts.flatMap(a => a.stocks.split(",").map(x => x.trim()).filter(Boolean)))];
-      const lastT = S.times[S.times.length - 1];
-      const rows = syms.map(sym => {
-        const pres = S.times.map(t => !!(S.at[t] && S.at[t].stocks.has(sym)));
-        const tr = S.trades.filter(r => r.symbol === sym);
-        let run = 0, best = 0; pres.forEach(p => { run = p ? run + 1 : 0; best = Math.max(best, run); });
-        const skip = S.alerts.flatMap(a => parseAlert(a)).filter(p => p.k === "skip" && p.sym === sym).pop();
-        const cells = S.times.map((t, i) => {
-          let c = pres[i] ? "cl on" : S.at[t] ? "cl" : "cl gap";
-          for (const r of tr) {
-            const ex = r.exit_time || (r.status === "OPEN" ? null : "");
-            if (r.entry_time && t === r.entry_time) c = "cl en";
-            else if (r.entry_time && t > r.entry_time && (ex == null || t < ex)) c += " held";
-            if (ex && t <= ex && (i === S.times.length - 1 || S.times[i + 1] > ex) && t >= r.entry_time) c = "cl " + ((r.net || 0) > 0 ? "xw" : "xl");
-          }
-          if (t === lastT) c += " now";
-          return `<span class="${c}" title="${t}${pres[i] ? " · in alert" : S.at[t] ? " · not in alert" : " · no alert came"}"></span>`;
-        }).join("");
-        const net = tr.reduce((s, r) => s + (r.net || 0), 0), isOpen = tr.some(r => r.status === "OPEN");
-        let label, order;
-        if (tr.length) { label = `<span class="${cls(net)}">${sgn(net)}</span> <span class="muted">${isOpen ? "open" : tr.length > 1 ? tr.length + " trades" : esc(tr[0].reason || "").slice(0, 24)}</span>`; order = isOpen ? 0 : 1; }
-        else if (pres[pres.length - 1] && best === 1 && S.last && canWait(S.last) && (now - new Date(S.last.at)) / 60000 <= every * 2 + 1) { label = '<span style="color:var(--warn)">waiting for 2nd alert</span>'; order = 2; }
-        else if (skip) { label = `<span class="muted">skipped · ${esc(skip.text)}</span>`; order = 3; }
-        else if (best === 1) { label = '<span class="muted">1 alert only · ignored</span>'; order = 4; }
-        else { label = '<span class="muted">not taken</span>'; order = 3; }
-        return {order, first: pres.indexOf(true), html: `<div class="sp"><div class="nm"><b>${esc(sym)}</b><div>${label}</div></div><div class="cells">${cells}</div></div>`, tr: tr.length > 0, flick: order === 4};
-      }).sort((x, y) => x.order - y.order || x.first - y.first);
-      const traded = rows.filter(r => r.tr).length, flick = rows.filter(r => r.flick).length;
-      return `<div class="sg-strip"><h3>${SIDE[S.book]} · each stock's signal today <small>${S.times[0]}–${lastT}, one box per alert</small></h3>
-        <div class="sg-sum"><b>${syms.length}</b> stocks signalled · <b>${traded}</b> traded · <b>${flick}</b> appeared in only 1 alert and were ignored (likely repaint)</div>
-        <div class="sp-key"><span><i class="cl on"></i>in the alert</span><span><i class="cl"></i>not in the alert</span><span><i class="cl gap"></i>no alert came</span><span><i class="cl en"></i>entry</span><span><i class="cl held"></i>holding</span><span><i class="cl xw"></i>exit, profit</span><span><i class="cl xl"></i>exit, loss</span></div>
-        ${rows.map(r => r.html).join("")}</div>`;
+      const real = (x) => x && !/^SYMBOL \d+$/i.test(x);
+      const inAlert = (sym, from, to) => { let n = 0, of = 0; for (const t of S.times) { if (t < from || (to && t > to)) continue; if (!S.at[t]) continue; of++; if (S.at[t].stocks.has(sym)) n++; } return [n, of]; };
+      const trades = S.trades.slice().sort((x, y) => (x.entry_time || "").localeCompare(y.entry_time || ""));
+      const done = trades.filter(r => r.status !== "OPEN"), open = trades.filter(r => r.status === "OPEN");
+      if (!trades.length && !S.alerts.length) return "";
+      const net = trades.reduce((s, r) => s + (r.net || 0), 0), chg = done.reduce((s, r) => s + (r.charges || 0), 0);
+      const wins = done.filter(r => (r.net || 0) > 0), losses = done.filter(r => (r.net || 0) <= 0);
+      const tk = [];
+      if (done.length) tk.push([net >= 0 ? "good" : "bad", `${done.length} closed: <b>${wins.length} won, ${losses.length} lost</b>${open.length ? `, ${open.length} still open` : ""}. Charges took ${inr(chg)}.`]);
+      const best = done.slice().sort((x, y) => (y.net || 0) - (x.net || 0))[0], worst = done.slice().sort((x, y) => (x.net || 0) - (y.net || 0))[0];
+      if (best && done.length > 1 && (best.net || 0) > 0 && (best.net || 0) > net) tk.push(["note", `One trade carried the day: <b>${esc(best.symbol)} ${sgn(best.net)}</b>. Without it this side is ${money0(net - best.net)}.`]);
+      else if (best && (best.net || 0) > 0) tk.push(["good", `Best trade: <b>${esc(best.symbol)}</b> ${money0(best.net)}.`]);
+      if (worst && (worst.net || 0) < 0) tk.push(["bad", `Worst trade: <b>${esc(worst.symbol)}</b> ${money0(worst.net)} · ${esc(ended(worst.reason).toLowerCase())}.`]);
+      const stay = (rows) => { const v = rows.map(r => inAlert(r.symbol, r.entry_time, r.exit_time)).filter(([, of]) => of); return v.length ? v.reduce((s, [n, of]) => s + n / of, 0) / v.length * 100 : null; };
+      const sw = stay(wins), sl = stay(losses);
+      if (sw != null && sl != null && wins.length && losses.length) tk.push([sw > sl ? "good" : "note", `While held, winners stayed in the scan <b>${sw.toFixed(0)}%</b> of alerts, losers <b>${sl.toFixed(0)}%</b>${sw - sl > 15 ? ": stocks that keep showing up are the ones that pay" : ""}.`]);
+      const by = {}; done.forEach(r => { const k = ended(r.reason); (by[k] = by[k] || {n: 0, net: 0}); by[k].n++; by[k].net += r.net || 0; });
+      const costly = Object.entries(by).sort((x, y) => x[1].net - y[1].net)[0];
+      if (costly && costly[1].net < 0 && Object.keys(by).length > 1) tk.push(["bad", `Most money lost on exits by <b>${esc(costly[0].toLowerCase())}</b>: ${costly[1].n} trade${costly[1].n > 1 ? "s" : ""}, ${money0(costly[1].net)}.`]);
+      const syms = [...new Set(S.alerts.flatMap(a => a.stocks.split(",").map(x => x.trim())).filter(real))];
+      const traded = new Set(trades.map(r => r.symbol));
+      const lastP = S.last ? parseAlert(S.last) : [];
+      const skipped = {}; S.alerts.forEach(a => parseAlert(a).filter(p => p.k === "skip" && real(p.sym) && !traded.has(p.sym)).forEach(p => { skipped[p.sym] = p.text; }));
+      const fresh = S.last && (now - new Date(S.last.at)) / 60000 <= every * 2 + 1;
+      const waiting = fresh && canWait(S.last) ? [...(S.at[hm(S.last.at)] || {stocks: new Set()}).stocks].filter(x => real(x) && !traded.has(x) && !lastP.some(p => p.sym === x)) : [];
+      const once = syms.filter(x => !traded.has(x) && !waiting.includes(x) && S.times.filter(t => S.at[t] && S.at[t].stocks.has(x)).length === 1);
+      if (syms.length) tk.push(["note", `${syms.length} stocks showed up in the scan. <b>${once.length}</b> appeared in only 1 alert and were not traded: that is the repaint filter at work.`]);
+      const rows = trades.map(r => { const [n, of] = inAlert(r.symbol, r.entry_time, r.exit_time);
+        return `<tr><td><b>${esc(r.symbol)}</b><div class="dsub">${esc(r.entry_time)}–${r.status === "OPEN" ? "now" : esc(r.exit_time)}</div></td>
+          <td>${of ? `${n}/${of}` : "–"}<div class="dsub">alerts</div></td>
+          <td class="r">${money0(r.net)}${r.status === "OPEN" ? '<div class="dsub">open</div>' : ""}</td>
+          <td>${r.status === "OPEN" ? '<span class="dsub">holding</span>' : esc(ended(r.reason))}</td></tr>`; }).join("");
+      const rest = [];
+      if (waiting.length) rest.push(`<b>Waiting to confirm:</b> ${waiting.map(esc).join(", ")}`);
+      if (Object.keys(skipped).length) rest.push(`<b>Skipped:</b> ${Object.entries(skipped).map(([k, v]) => `${esc(k)} (${esc(v)})`).join(", ")}`);
+      if (once.length) rest.push(`<b>Ignored after 1 alert:</b> ${once.map(esc).join(", ")}`);
+      return `<div class="dy"><div class="dy-head">${sideTag(S.book === "long" ? "BUY" : "SELL")}<span class="net ${cls(net)}">${sgn(net)}</span><span class="meta">today · ${trades.length} trade${trades.length === 1 ? "" : "s"}${S.last ? ` · ${esc(S.last.scan)}` : ""}</span></div>
+        ${tk.length ? `<ul class="tk">${tk.map(([c, t]) => `<li class="${c}">${t}</li>`).join("")}</ul>` : '<div class="dy-rest">No trades yet on this side today.</div>'}
+        ${rows ? `<table class="dt"><thead><tr><th>Stock · time</th><th>In scan</th><th class="r">Result</th><th>Exit</th></tr></thead><tbody>${rows}</tbody></table>` : ""}
+        ${rest.length ? `<div class="dy-rest">${rest.join("<br>")}</div>` : ""}</div>`;
     }).join("");
-    document.querySelectorAll("#sgStrips .cells").forEach(el => { el.scrollLeft = el.scrollWidth; });
     // 4. full log (collapsed)
     $("feed").innerHTML = today.length ? today.map(a => `<div class="al"><div class="t num">${esc(a.time.slice(0, 5))}</div><div><div style="display:flex;gap:8px;align-items:center">${sideTag(a.book === "long" ? "BUY" : "SELL")}<span class="muted" style="font-size:11.5px">${a.kind === "exit" ? "exit between alerts" : esc(a.scan) + " · " + esc(a.stocks || "(no stocks)")}</span></div><div class="dec">→ ${esc(a.result || "pending")}</div></div></div>`).join("") : `<div class="empty">No signals received yet today</div>`;
   }
