@@ -88,7 +88,9 @@ def indicators(k):
     sa = (conv + base) / 2; sb = (roll(h, 52, np.max) + roll(l, 52, np.min)) / 2
     sh = lambda a, n: np.vstack([np.full((n, NS), np.nan), a[:-n]])
     cloudA, cloudB = sh(sa, 26), sh(sb, 26)                        # the cloud drawn under the candle (shifted 26)
-    return dict(o=o, c=c, K=K, D=D, adx=adx, dip=dip, dim=dim, conv=conv, base=base, A=cloudA, B=cloudB,
+    with np.errstate(all='ignore'):
+        wr = -100 * (hh14 - c) / (hh14 - ll14)                     # Williams %R(14): 0 to -100
+    return dict(wr=wr, o=o, c=c, K=K, D=D, adx=adx, dip=dip, dim=dim, conv=conv, base=base, A=cloudA, B=cloudB,
                 e9=ema(c, 9), e21=ema(c, 21), nb=nb)
 
 print('building indicators...', flush=True)
@@ -98,14 +100,18 @@ def last_done(I, k, d, t):
     """Index of the last FINISHED k-min candle when the 5-min candle t of day d has just finished."""
     return d * I['nb'] + (t + 1) // k - 1      # may be the previous day's last candle at the open
 
-def scan_ok(side, d, t, cloud=True, ema_rows=True):
+def scan_ok(side, d, t, cloud=True, ema_rows=True, wr=None):
     a = last_done(I15, 3, d, t); b = last_done(I30, 6, d, t)
     with np.errstate(all='ignore'):
         if side < 0:
             ok = (I30['D'][b] > I30['K'][b]) & (I15['D'][a] > I15['K'][a])
             ok &= (I30['adx'][b] > 30) & (I30['dim'][b] > 30) & (I15['adx'][a] > 30) & (I15['dim'][a] > 30)
             ok &= (I30['conv'][b] < I30['base'][b]) & (I15['conv'][a] < I15['base'][a])
-            if cloud:
+            if wr is not None:      # 30 Dec XX_S: Williams %R rows instead of Ichimoku
+                ok = (I30['D'][b] > I30['K'][b]) & (I15['D'][a] > I15['K'][a])
+                ok &= (I30['adx'][b] > 30) & (I30['dim'][b] > 30) & (I15['adx'][a] > 30) & (I15['dim'][a] > 30)
+                ok &= (I30['wr'][b] < wr) & (I15['wr'][a] < wr)
+            elif cloud:
                 ok &= (I30['o'][b] < I30['A'][b]) & (I30['o'][b] < I30['B'][b])
                 ok &= (I15['o'][a] < I15['A'][a]) & (I15['o'][a] < I15['B'][a])
         else:
