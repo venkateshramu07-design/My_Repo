@@ -19,3 +19,22 @@ chosen there. Unseen test 1 Oct - 24 Dec (57 days) was opened once, at the end.
 
 Conclusion: on these 600 stocks, simple intraday scans of this kind have no edge after costs that survives
 months they were not chosen on. Any rule with a good backtest here should be tested on unseen months first.
+
+## No-repaint backtest of XX_S / XX_L (29 Dec 2026): nr_xx.py
+Both scans as set in Chartink on 29 Dec (XX_S with the Ichimoku rows, XX_L with the 15-min EMA 9/21 rows), every
+indicator on FINISHED 15/30-min candles only. Bot rules replayed on 5-min alerts: confirm 2, exit after 1 missed,
+1.5% stop, 3 open per side, no re-entry after a loss, ₹5,000 daily loss limit, 09:15-15:00, 15:15 square-off,
+₹2.7 lakh a trade, ₹142 charges a trade. 120 trading days, 3 Jul - 24 Dec (6 days used to warm up indicators).
+Check against Chartink's own backtest (24 Dec, 14:40-15:25, XX_L): 11 of the 15 stocks Chartink listed (that are in
+the 600) were found, 1 extra. Not modelled: Market Cap > 5000, Chartink's list order.
+
+| Version | Trades | Net | Won |
+|---|---|---|---|
+| Current rules | 2,183 | −₹4,36,715 | 37% |
+| Exit after 3 missed | 2,173 | −₹4,55,938 | 38% |
+| No daily loss limit | 6,710 | −₹13,05,501 | 37% |
+| Without the cloud / EMA rows | 2,166 | −₹5,20,397 | 37% |
+
+Current rules: short −₹1,87,176, long −₹2,49,539; every month negative on both sides except long in Oct (+₹387);
+both halves of the period about −₹2.2 lakh; 13 of 120 days up. Charges are ₹3.1 lakh of the loss, but it is
+−₹1.27 lakh even before charges. Stop-loss exits cost −₹4.7 lakh (112 trades); missed-alert exits made +₹1.47 lakh.
