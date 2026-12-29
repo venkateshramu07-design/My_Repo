@@ -611,7 +611,7 @@ def build(engine, store, cfg):
                    charges=round(sum(r["charges"] for r in todays), 2), by_side=by_side),
         equity=_equity_curve(today, todays, realized + unrealized, now),
         open_trades=open_rows, closed_today=todays, failed_today=failed, events=events,
-        history=history[-30:], stats=stats(all_rows, history), alerts=alerts[:150],
+        history=history[-30:], stats=stats(all_rows, history), alerts=alerts[:220],
         groww=groww,
         issues=dict(now=checks, log=store.events(100), unseen=store.unseen_events()),
         loss_limit=dict(limit=cfg.daily_loss_limit, hit=engine._loss_limit_hit(now) is not None
