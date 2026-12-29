@@ -1,6 +1,7 @@
 """Numbers for the dashboard: live P&L after charges, price history, session timing, performance stats."""
 from config import NO_LIMIT
 import json
+import re
 import threading
 import time as _time
 from datetime import datetime, time, timedelta
@@ -473,6 +474,12 @@ def live_checks(engine, store, cfg, now, last_alert, groww_error, groww):
     return out
 
 
+def _exit_between_alerts(alerts, r):
+    """True when no alert of the trade's side at its exit minute says it exited (an alert-driven exit is already shown)."""
+    return not any(a["book"] == r["book"] and a["at"][:16] == r["exit_at"][:16] and f"exited {r['symbol']}" in a["result"]
+                   for a in alerts)
+
+
 # ---------- everything for the page ----------
 def build(engine, store, cfg):
     now = engine.now()
@@ -530,6 +537,22 @@ def build(engine, store, cfg):
         alerts.append(dict(at=a["received_at"], time=a["received_at"][11:19], day=a["received_at"][:10],
                            book=a["book"], scan=str(p.get("scan_name") or ""), stocks=str(p.get("stocks") or ""),
                            result=a.get("result") or ""))
+
+    # exits that happened between alerts (timeout, stop-loss, 15:15 square-off, loss limit, panic): their own rows,
+    # so Signals & decisions shows every entry and every exit
+    quiet = {}
+    for r in todays:
+        if not r["exit_at"] or not _exit_between_alerts(alerts, r):
+            continue
+        key = (r["book"], r["exit_at"][:16], r["reason"])
+        quiet.setdefault(key, []).append(r)
+    for (book, _, reason), rows in quiet.items():
+        at = min(x["exit_at"] for x in rows)
+        alerts.append(dict(at=at, time=at[11:19], day=at[:10], book=book, kind="exit", scan="exit", stocks=",".join(
+            x["symbol"] for x in rows), result="; ".join(
+            f"exited {x['symbol']}: {reason or 'closed'} ({'+' if (x['net'] or 0) >= 0 else '−'}₹{abs(x['net'] or 0):,.0f})"
+            for x in rows)))
+    alerts.sort(key=lambda a: a["at"] or "", reverse=True)
 
     # today's events, for the timeline and the pop-up notices
     events = []

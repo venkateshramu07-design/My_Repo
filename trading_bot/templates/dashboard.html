@@ -725,6 +725,13 @@
   function renderAlerts() {
     $("cAl").textContent = D.alerts.length;
     $("feed").innerHTML = D.alerts.length ? D.alerts.map(a => {
+      if (a.kind === "exit") {
+        const syms = a.stocks.split(",").filter(Boolean);
+        return `<div class="al"><div class="t num">${esc(a.time.slice(0, 5))}<small>${esc(a.day.slice(8))}/${esc(a.day.slice(5, 7))}</small></div><div>
+          <div style="display:flex;gap:8px;align-items:center">${sideTag(a.book === "long" ? "BUY" : "SELL")}<span class="muted" style="font-size:11.5px">EXIT · no alert at this time</span></div>
+          <div class="stocks">${syms.map(s => `<span class="stk">${esc(s)}</span>`).join("")}</div>
+          <div class="dec">← ${esc(a.result)}</div></div></div>`;
+      }
       const re = /entered (SELL|BUY) ([A-Z0-9&_-]+)/g, hits = new Set(); let m; while ((m = re.exec(a.result))) hits.add(m[2]);
       const stocks = a.stocks.split(",").map(s => s.trim()).filter(Boolean);
       return `<div class="al"><div class="t num">${esc(a.time.slice(0, 5))}<small>${esc(a.day.slice(8))}/${esc(a.day.slice(5, 7))}</small></div><div>

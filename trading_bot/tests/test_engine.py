@@ -3699,3 +3699,30 @@ def test_silent_side_when_no_alert_today_and_dashboard_names_side(monkeypatch):
     now = e.now()
     titles = " | ".join(c["title"] for c in dash.live_checks(e, b.store, e.cfg, now, {"long": now.isoformat()}, None, {}))
     assert "SHORT scan: no Chartink alert received today" in titles and "LONG scan" not in titles
+
+
+def test_signals_tab_shows_exits_that_happen_between_alerts(monkeypatch):
+    b = Bot(monkeypatch, max_prior_move_pct=0, fresh_signal_only=False, max_open_trades=3, alert_interval_minutes=5,
+            signal_timeout_minutes=6, exit_after_missed=3)          # timeout 6 + 2 x 5 = 16 min, as on the server
+    b.at("12:25")
+    assert "entered SELL AAA" in b.alert("AAA,BBB")
+    b.at("12:30")
+    b.alert("AAA,BBB")
+    b.at("12:47")
+    b.tick()                                        # no alert since 12:30: the timeout closes both trades
+    assert not b.store.active_trades()
+    d = b.client.get(f"/api/dashboard/{SECRET}").get_json()
+    exits = [a for a in d["alerts"] if a.get("kind") == "exit"]
+    assert len(exits) == 1 and exits[0]["time"].startswith("12:47") and exits[0]["book"] == "main"
+    assert set(exits[0]["stocks"].split(",")) == {"AAA", "BBB"} and "exited AAA:" in exits[0]["result"]
+    assert d["alerts"][0] is not None and d["alerts"][0].get("kind") == "exit"     # newest first
+
+
+def test_signals_tab_has_no_extra_row_for_an_exit_on_an_alert(monkeypatch):
+    b = Bot(monkeypatch, max_prior_move_pct=0, fresh_signal_only=False)
+    b.at("11:00")
+    b.alert("AAA")
+    b.at("11:15")
+    assert "exited AAA" in b.alert("BBB")           # the alert itself closed AAA: already in that alert's row
+    d = b.client.get(f"/api/dashboard/{SECRET}").get_json()
+    assert not [a for a in d["alerts"] if a.get("kind") == "exit"]
