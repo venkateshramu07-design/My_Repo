@@ -33,7 +33,8 @@ Ordered by importance. "Open" means it hasn't been solved.
 13. **Frequent rule changes during "trials".** Settings changed on most days (02 §2.1 history), so trial days aren't comparable.
     The new trial (31 Dec, 5 days) should freeze the rules.
 14. **Chartink scans are outside version control.** The scan definition lives in Chartink's UI. Screenshots are the only
-    record (`evidence/scans/`, `chartink_help/`). **The current XX_L wasn't captured.**
+    record (`evidence/scans/`, `chartink_help/`). The scans changed again on 30 Dec, for trading from 31 Dec (X_SHORT and X_LONG_F),
+    after XX_S/XX_L tested negative. The new versions have no no-repaint backtest yet. The XX_L version of 29–30 Dec was never captured.
 15. **Two Simulator modes give different answers** (live alerts vs CSV). Reviewers should state which one each claim uses.
 
 ## Fixed recently (for regression checks)

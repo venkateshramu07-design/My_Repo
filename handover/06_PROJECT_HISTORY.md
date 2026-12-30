@@ -16,7 +16,7 @@ newest first). The conversation behind it is in `conversation/CONVERSATION_LOG.m
 | 22–24 Dec | **Back to paper, trial** | Profit lock stops longs (`ef354af`), sizing from the Groww balance (`4f8ed0b`), day pack to Telegram (`5079a70`), trial baseline (`ed871c0`), loss-limit charges check (`63ce11d`). Paper trial day 1 on 24 Dec |
 | 24–25 Dec | **6-month research** | Groww 5-min history downloader (`d0dab51`). Scan search with an unseen test: no scan survived (`c98144c`) |
 | 25–29 Dec | **New scans XX_S / XX_L** | The owner redesigned the scans (Stochastic + ADX/DI + Ichimoku/EMA, then Williams %R). Chartink condition pictures (`chartink_help/`). Signals & decisions tab reworked three times (`cbcc798`, `2183c55`, `4c5a8cc`). No-repaint 6-month backtest: negative (`6c19a7f`, `439e408`) |
-| 30 Dec | **Fixes, clean slate, new trial** | Signals tab reads every alert of the day (`180d71a`). Simulator circuit limits widen when NSE widens the band (`2b75930`, the CUPID case). Clean slate and a new 5-day trial from 31 Dec |
+| 30 Dec | **Fixes, clean slate, new trial** | Signals tab reads every alert of the day (`180d71a`). Simulator circuit limits widen when NSE widens the band (`2b75930`, the CUPID case). Clean slate and a new 5-day trial from 31 Dec. **The owner switched the scans to X_SHORT (short) and X_LONG_F (long) for trading from 31 Dec** |
 
 ## Key decisions and why
 1. **Trade on signal presence, not on price levels.** Enter when the stock appears in the scan, exit when it leaves. The scan is the strategy.

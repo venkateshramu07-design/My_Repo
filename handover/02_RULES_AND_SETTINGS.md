@@ -9,7 +9,7 @@ owner for the masked `.env` (2.3) to confirm the exact values.**
 | Rule | Value | Code |
 |---|---|---|
 | Mode | Paper: `DRY_RUN=true`. Longs run as a separate paper book (`LONG_PAPER=true`) | `engine.py` books, `broker.py` PaperBroker |
-| Scans | Short: Chartink **XX_S** → `/webhook`. Long: Chartink **XX_L** → `/webhook-long`. Every 5 min (`ALERT_INTERVAL_MINUTES=5`) | `app.py` |
+| Scans | **From 31 Dec 2026: short = Chartink X_SHORT → `/webhook`, long = Chartink X_LONG_F → `/webhook-long`** (up to 30 Dec: XX_S / XX_L). Every 5 min (`ALERT_INTERVAL_MINUTES=5`) | `app.py` |
 | Entry window | 09:15–15:00, both sides | `ENTRY_START/END`, `LONG_ENTRY_START/END` |
 | Entry trigger | The stock is in **2 alerts in a row** (`CONFIRM_ALERTS=2`). `FRESH_SIGNAL_ONLY=false` | `engine.py` confirmation |
 | Order when several stocks are ready | Chartink's list order (`PICK_ORDER=list`) | |
@@ -32,25 +32,44 @@ on 29 and 30 Dec.
 
 ## 2.2 The Chartink scans (the actual signal)
 
-The bot doesn't compute any indicator itself: **the strategy is the Chartink scan**. All conditions are evaluated by
-Chartink, mostly on `[0]`, the candle that is still forming.
+The bot doesn't compute any indicator itself: **the strategy is the Chartink scan**. Chartink evaluates every condition,
+almost all of them on `[0]`, the candle that is still forming, so the signals repaint.
 
-**XX_S (short), current version, from the owner's screenshot on 30 Dec** (`evidence/scans/XX_S_current.jpg`). All conditions must hold, cash segment:
-- 30-min Slow Stochastic %D(14,3) > %K(14,3) and 15-min Slow Stochastic %D(14,3) > %K(14,3), both on `[0]`
-- Market Cap > 5,000 (₹ crore)
-- 1 day ago Close > 100 and < 2,000
-- `[-1]` 5-min Close > 7
-- 30-min ADX(14) > 30, 30-min ADX DI Negative(14) > 30, 15-min ADX(14) > 30, 15-min ADX DI Negative(14) > 30
-- 30-min Williams %R(14) < −80, 15-min Williams %R(14) < −80
+### From 31 Dec 2026 (the owner's decision on 30 Dec): X_SHORT and X_LONG_F
+The owner will trade these two scans from 31 Dec 2026. Screenshots: `evidence/scans/X_SHORT_from_2026-12-31.jpg` and
+`evidence/scans/X_LONG_F_from_2026-12-31.jpg`. In each scan, every condition must hold (cash segment). TF = each of 1 hour, 30 min and 15 min.
 
-The earlier XX_S (up to 29 Dec) used Ichimoku rows instead of Williams %R. See `chartink_help/xx_s_full.png`.
+| Condition | X_SHORT (short, `/webhook`) | X_LONG_F (long, `/webhook-long`) |
+|---|---|---|
+| Market Cap | > 5,000 (₹ cr) | > 5,000 |
+| 1 day ago Close | > 100 and < 2,000 | > 100 and < 2,000 |
+| SMI %K(10,3,3), each TF | < −40 | > 40 |
+| SMI %D(10,3,3,10), each TF | < −40 | > 40 |
+| SMI %K vs %D, each TF | %K < %D | %K > %D |
+| ADX(14), each TF | > [−1] ADX(14) (rising), and > 30 | same |
+| ADX DI, each TF | DI Negative(14) > 30 | DI Positive(14) > 30 |
+| Close vs Supertrend(7,3), each TF | Close < Supertrend | Close > Supertrend |
+| Aroon(25), each TF | Aroon Down > 95 | Aroon Up > 95 |
+| Aroon(25), 15 min | Aroon Up < 15 | Aroon Down < 15 |
+| `[−1]` 5-min Close | > 0 (a data check) | > 0 |
 
-**XX_L (long):** the last version the assistant saw (29 Dec) mirrored XX_S, with 15-min Open > EMA 9 and > EMA 21
-instead of the cloud rows (`chartink_help/xx_l_full.png`). **The current XX_L wasn't received. Ask the owner for a
-screenshot.**
+All rows use `[0]` (forming candles) except the `[−1]` ADX comparison and the 5-min close check.
 
-Older scans used during the project, X_SHORT and X_LONG, are rebuilt in `trading_bot/scan_rebuild.py`. They are
-described in `06_PROJECT_HISTORY.md`.
+**What has already been studied on this family of scans (read this before validating):**
+- X_SHORT (an earlier version with the same indicators: SMI, ADX/DI, Supertrend, Aroon) was traded live or on paper in
+  December. `trading_bot/scan_rebuild.py` rebuilds it from Groww 5-min prices on forming candles. Against the live alerts of
+  18 and 21 Dec, the best formula caught 76–87% of live stock-times, and 66–71% of rebuilt signals were real
+  (`evidence/research_outputs/rebuild_summary*.txt`).
+- The 25 Dec "Solution D" review rebuilt X_SHORT point-in-time: it found no future leakage, but reproduced only 24 of 186 older
+  live matches. The illustrative rule lost ₹10,733 over 12 sessions (`evidence/prior_reviews/`).
+- The Chartink-CSV Simulator runs from 11 Nov to 23 Dec (`evidence/simulator_exports/`) are mostly X_SHORT / X_LONG
+  exports. Several are positive (up to +₹2.54 lakh over 26 days), but they're Chartink backtest data, so the repaint caveat applies.
+- **These exact versions (31 Dec) have no no-repaint backtest yet.** `nr_xx.py` covered XX_S / XX_L only. Validation item D-1.
+
+### Earlier scans (for reference)
+- **XX_S / XX_L** (26–30 Dec): Slow Stochastic, ADX/DI, then Ichimoku/EMA, then Williams %R rows. Screenshot:
+  `evidence/scans/XX_S_current_2026-12-30.jpg`; pictures in `chartink_help/`. The 6-month no-repaint backtest of these was negative (05 §5.4).
+- **X_SHORT / X_LONG** (Nov – 25 Dec): the original 15-min scans and their revisions. See `06_PROJECT_HISTORY.md`.
 
 ## 2.3 How the owner can send you the live settings, with the secrets masked
 The owner runs this on the server (press ctrl+c first, then paste once and press enter once). It sends the file to Telegram, from where they forward it to you:

@@ -7,8 +7,8 @@ This bundle covers the whole project, from the first commit (27 Nov 2026) to tod
 
 ## What the system is, in one paragraph
 
-An automated **intraday trading bot for Indian equities (NSE)**. Two **Chartink** stock scans, a short scan (XX_S)
-and a long scan (XX_L), send a webhook every 5 minutes with the list of stocks that currently match. The bot
+An automated **intraday trading bot for Indian equities (NSE)**. Two **Chartink** stock scans, a short scan and a long scan
+(X_SHORT and X_LONG_F from 31 Dec 2026; XX_S and XX_L before that), send a webhook every 5 minutes with the list of stocks that currently match. The bot
 (Python, Flask, SQLite) decides whether to enter, hold or exit each stock, and places orders through the **Groww
 Trade API**. It is still on paper: `DRY_RUN=true`, so no real orders are sent, with the longs on a separate
 paper book. Around it there is a phone dashboard, Telegram reports, a Simulator that replays past days, a paper-trial
@@ -18,7 +18,8 @@ self-check, a watchdog and research scripts. The owner is a beginner who runs it
 
 | Question | Answer |
 |---|---|
-| Is it trading real money? | **No.** Paper mode (`DRY_RUN=true`) since the start. A 5-day paper trial starts 31 Dec 2026. |
+| Is it trading real money? | **Not on 30 Dec:** paper mode (`DRY_RUN=true`). The owner traded real money for a period in December. A 5-day trial starts 31 Dec 2026. |
+| Which scans from 31 Dec? | **X_SHORT (short) and X_LONG_F (long)**, the owner's decision on 30 Dec. Conditions are in `02_RULES_AND_SETTINGS.md` §2.2 and screenshots in `evidence/scans/`. These exact versions have **not** been backtested without repaint yet |
 | Does the engineering work? | 410 automated tests pass. Two outside reviews (20 and 25 Dec) found safety bugs, and these were fixed (see 06). |
 | Does the strategy make money? | **No evidence that it does.** A 6-month no-repaint backtest of the current scans is negative on both sides (−₹4.4 lakh on 2,183 trades). See 05. |
 | Biggest open problem | Chartink's live scans **repaint**: they work on the candle that is still forming. Live alerts and Chartink's own backtest disagree (24 Dec: −₹10,585 live vs +₹8,216 backtest, same day and same rules). |
