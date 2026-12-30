@@ -202,10 +202,26 @@ def px(d, nxt, t, i):
     cc = C[d, :t + 1, i][np.isfinite(C[d, :t + 1, i])]
     return cc[-1] if len(cc) else np.nan
 
-def run(confirm=2, missed=1, stop=0.015, loss_limit=5000, sides=(-1, 1), **kw):
+BR = None
+def breadth():
+    """Median % move of all stocks since the day's open, at the close of each 5-min candle (market proxy)."""
+    global BR
+    if BR is None:
+        with np.errstate(all='ignore'):
+            BR = np.nanmedian((C / O[:, :1, :] - 1) * 100, axis=2)
+    return BR
+
+def run(confirm=2, missed=1, stop=0.015, loss_limit=5000, sides=(-1, 1), start=0, last=None, mkt=None,
+        d0=None, d1=None, **kw):
+    """start / last: first and last 5-min candle whose alert may enter (0 = 09:15 candle; default last = 15:00).
+    mkt: skip entries once the market (breadth) has already moved more than this % your way today.
+    d0 / d1: only days d0 <= day < d1 (YYYY-MM-DD)."""
     sig = {sd: signals(sd, **kw) for sd in sides}
     out = []                                  # (day, side, sym, entry_slot, exit_slot, net, reason)
+    br = breadth() if mkt is not None else None
+    lastA = LAST_ALERT if last is None else last
     for d in range(WARM, ND):
+        if (d0 and DAYS[d] < d0) or (d1 and DAYS[d] >= d1): continue
         chg = (C[d] - prevc[d]) / prevc[d]
         streak = {sd: np.zeros(NS, int) for sd in sides}; miss = {sd: {} for sd in sides}
         open_ = {sd: {} for sd in sides}; lost = {sd: set() for sd in sides}; realized = 0.; halted = False
@@ -251,7 +267,8 @@ def run(confirm=2, missed=1, stop=0.015, loss_limit=5000, sides=(-1, 1), **kw):
                         net = sd * (x - p['e']) * p['q'] - CHG; realized += net
                         out.append((d, sd, i, p['a'], nxt, net, 'missed')); del open_[sd][i]
                         if net <= 0: lost[sd].add(i)
-                if halted or t > LAST_ALERT: continue
+                if halted or t > lastA or t + 1 < start: continue
+                if br is not None and sd * br[d, t] > mkt: continue
                 ready = np.flatnonzero(streak[sd] >= confirm)
                 ready = [i for i in ready if i not in open_[sd] and i not in lost[sd] and np.isfinite(O[d, nxt, i])]
                 ready.sort(key=lambda i: -sd * chg[t, i])        # list order: biggest move your way first
