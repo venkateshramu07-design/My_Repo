@@ -39,7 +39,7 @@ bundle. "O" = needs the owner's server, Groww or Chartink, so ask the owner for 
 ## D. Strategy evidence (the most important question)
 | # | Question | Material |
 |---|---|---|
-| D-0 | **Do X_SHORT / X_LONG_F (traded from 31 Dec) have an edge after costs, without repaint?** | Not yet tested. Rebuild them on finished candles (SMI, ADX/DI, Supertrend, Aroon: see `scan_rebuild.py` and the Solution D `replay.py` in `evidence/prior_reviews/` for existing implementations) with the 6-month price data, using the method of `nr_xx.py` |
+| D-0 | **Do X_SHORT / X_LONG_F (traded from 31 Dec) have an edge after costs, without repaint?** | **Done 30 Dec (`nr_x.py`): negative on both sides** (05 §5.4). Reviewers: re-derive and check. Rebuild them on finished candles (SMI, ADX/DI, Supertrend, Aroon: see `scan_rebuild.py` and the Solution D `replay.py` in `evidence/prior_reviews/` for existing implementations) with the 6-month price data, using the method of `nr_xx.py` |
 | D-1 | Does XX_S/XX_L have an edge after costs, without repaint? | `nr_xx.py` + `nr_xx_trades.csv`: −₹4,36,715 on 2,183 trades. The Williams %R XX_S: −₹2,96,335. Re-derive the indicators (Slow Stoch, Wilder ADX/DI, Williams %R, Ichimoku, EMA) and check them against Chartink |
 | D-2 | Is the backtest's signal set right? | The only Chartink cross-check: 24 Dec 14:40–15:25, 11 of 15 stocks matched. More checks need Chartink CSVs (O) |
 | D-3 | Paper-trial days | `PAPER_TRIAL_FINDINGS.md` + day packs. The new 5-day trial starts 31 Dec (O: day packs each evening) |

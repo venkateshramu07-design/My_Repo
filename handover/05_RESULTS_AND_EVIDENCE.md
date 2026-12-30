@@ -34,6 +34,7 @@ A new 5-day paper trial starts 31 Dec 2026 (clean slate on 30 Dec).
 | Study | Result | File |
 |---|---|---|
 | **No-repaint backtest of current XX_S (Ichimoku version) + XX_L (EMA version)**, bot rules, 120 days | **−₹4,36,715**, 2,183 trades, 37% won. Short −₹1,87,176, long −₹2,49,539. 13 of 120 days up. −₹1.27 lakh even before charges | `research/scan_search_6m/nr_xx.py`, `nr_xx_trades.csv` |
+| **No-repaint backtest of X_SHORT / X_LONG_F (traded from 31 Dec)**, bot rules, each side alone, 115 days | **X_SHORT −₹1,30,245** (691 trades, 40% won); **X_LONG_F −₹1,33,950** (639, 32%). Negative before charges too (−₹32,123 / −₹43,212). With 5 bps slippage a side: −₹2.69 lakh / −₹2.97 lakh. Signal check vs Chartink exports: 78% / 71% of Chartink's stock-days found | `research/scan_search_6m/nr_x.py`, `nr_x_trades.csv` |
 | Variants: exit after 3 missed / no loss limit / without the cloud-EMA rows | −₹4,55,938 / **−₹13,05,501** / −₹5,20,397 | same |
 | XX_S Williams %R version (current), shorts only | −₹2,96,335 (exit after 1 missed), −₹2,48,553 (after 3) | same (`wr=-80`) |
 | Validation of the rebuild vs Chartink | 24 Dec 14:40–15:25, XX_L: 11 of 15 Chartink stocks found, 1 extra. **The only cross-check so far** | – |

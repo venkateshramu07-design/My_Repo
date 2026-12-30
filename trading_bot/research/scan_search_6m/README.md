@@ -38,3 +38,19 @@ the 600) were found, 1 extra. Not modelled: Market Cap > 5000, Chartink's list o
 Current rules: short −₹1,87,176, long −₹2,49,539; every month negative on both sides except long in Oct (+₹387);
 both halves of the period about −₹2.2 lakh; 13 of 120 days up. Charges are ₹3.1 lakh of the loss, but it is
 −₹1.27 lakh even before charges. Stop-loss exits cost −₹4.7 lakh (112 trades); missed-alert exits made +₹1.47 lakh.
+
+## No-repaint backtest of X_SHORT / X_LONG_F (30 Dec 2026): nr_x.py
+The scans traded from 31 Dec, every condition on FINISHED 1-hour, 30-min and 15-min candles (formulas of
+scan_rebuild.py). Bot rules as in nr_xx.py; each side run alone with its own ₹5,000 limit. 115 trading days, 9 Jul – 24 Dec.
+Check against Chartink's own exports (stock-days with a signal): X_SHORT 17 Nov – 23 Dec: we found 78% of Chartink's,
+53% of ours were in Chartink; X_LONG_F: 71% / 53%. (Our signals use finished candles, Chartink's use forming ones.)
+
+| Version | X_SHORT | X_LONG_F |
+|---|---|---|
+| Current rules | −₹1,30,245 (691 trades, 40% won) | −₹1,33,950 (639 trades, 32% won) |
+| Exit after 3 missed | −₹1,14,917 | −₹2,08,677 |
+| No daily loss limit | −₹1,55,155 | −₹1,37,703 |
+| + slippage 5 bps a side (₹412 a trade) | −₹2,68,965 | −₹2,96,647 |
+
+Before charges: X_SHORT −₹32,123, X_LONG_F −₹43,212. Every month negative for both under current rules
+(X_SHORT Dec −₹3,337 is the closest to zero), both halves negative. Trades: nr_x_trades.csv.
