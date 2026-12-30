@@ -134,6 +134,32 @@ def test_replay_uses_the_circuit_limits_the_live_bot_saw(monkeypatch):
     simulate_day._live_circuits.clear()
 
 
+def test_replay_widens_a_circuit_limit_the_stock_went_past(monkeypatch):
+    # CUPID 30 Dec: the live bot saw 341.40 / 417.20 (10% of 379.30) in the morning; NSE then widened the band and the
+    # stock fell to 303.40 (20%) and then 273. The replay skipped it all day as "at lower circuit (303.40, limit 341.40)".
+    from datetime import datetime as _dt
+    import simulate_day
+    from test_engine import IST
+    simulate_day._live_circuits.clear()
+    simulate_day._live_circuits[("2026-12-30", "CUPID")] = (341.40, 417.20)
+    clock = [_dt(2026, 12, 30, 11, 15, tzinfo=IST)]
+    hp = simulate_day.HistoryPrices(object(), "2026-12-30", clock)
+    t0 = _dt(2026, 12, 30, 9, 15, tzinfo=IST)
+    day = dict(times=[t0], opens=[379.0], closes=[303.4], lows=[303.40], highs=[380.0], prev_close=379.30)
+    monkeypatch.setattr(hp, "_load", lambda s: day)
+    monkeypatch.setattr(hp, "_price_at", lambda d, t: price[0])
+    price = [303.40]                                       # at the 20% limit: still a real circuit
+    lo, hi, p, day_lo, day_hi, est = hp.circuit_limits("CUPID")
+    assert abs(lo - 303.4) < 0.2 and hi == 417.20 and est
+    day.update(lows=[292.0]); price[0] = 292.0             # later: past the 20% limit, so the band is wider again
+    lo, hi, p, day_lo, day_hi, est = hp.circuit_limits("CUPID")
+    assert lo < 292.0 * 0.99 and est
+    b = Bot(monkeypatch)
+    b.app.engine.broker = type("B", (), {"circuit_limits": staticmethod(lambda s: hp.circuit_limits(s))})()
+    assert b.app.engine._near_circuit("CUPID", "SELL") is None   # tradable, not "at lower circuit"
+    simulate_day._live_circuits.clear()
+
+
 def test_trial_flags_rejected_orders(monkeypatch):
     b = Bot(monkeypatch, paper_trial_start="2026-11-27")
     b.store.add_trade(day="2026-11-27", symbol="IREDA", side="SELL", qty=1, scan_name="x",

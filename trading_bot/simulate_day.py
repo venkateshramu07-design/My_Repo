@@ -357,7 +357,18 @@ class HistoryPrices:
             minute = self.clock[0].replace(second=0, microsecond=0)
             n = bisect.bisect_left(d["times"], minute)
             lows, highs = d.get("lows", [])[:n] + [price], d.get("highs", [])[:n] + [price]
-            return live[0], live[1], price, min(lows), max(highs), False
+            lo, hi, est = live[0], live[1], False
+            # The live bot keeps the FIRST limits of the day. When a stock goes past them, NSE widened its band later
+            # that day (F&O stocks flex in steps of half the band: CUPID 30 Dec, 10% -> 20% -> 30%). A price can't be
+            # past its circuit, so widen the limit in those steps until the day's low / high fits (estimated).
+            prev = d.get("prev_close") or (lo + hi) / 2
+            step = (hi - lo) / 4                   # half the band, in rupees (band = (hi - lo) / 2)
+            if step > 0:
+                while min(lows) < lo * 0.999 and lo - step > 0:      # 0.1%: rounding of the band
+                    lo, est = round(lo - step, 2), True
+                while max(highs) > hi * 1.001:
+                    hi, est = round(hi + step, 2), True
+            return lo, hi, price, min(lows), max(highs), est
         if not hasattr(self.g, "get_quote"):
             return None
         band = circuit_band(self.g, sym)
