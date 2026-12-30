@@ -54,3 +54,11 @@ Check against Chartink's own exports (stock-days with a signal): X_SHORT 17 Nov 
 
 Before charges: X_SHORT −₹32,123, X_LONG_F −₹43,212. Every month negative for both under current rules
 (X_SHORT Dec −₹3,337 is the closest to zero), both halves negative. Trades: nr_x_trades.csv.
+
+### Filters chosen on Jul–Sep, tested once on Oct–Dec (30 Dec 2026)
+72 rule sets per scan: first entry 09:15 / 09:45 / 10:00 / 10:30 × no market filter / skip after the market (median
+stock) already moved 0.5% or 0.25% your way × exit after 1/2/3 missed × stop 1.5% / 1%. Search results: nr_x_grid_search.csv.
+- X_SHORT: 6 of 72 positive on Jul–Sep (best +₹4,449: from 10:30, market filter 0.25%, 121 trades, −₹8,655 without
+  best 3). Unseen Oct–Dec: the top 3 made −₹8,902, −₹5,993, −₹5,265 (current rules −₹67,638).
+- X_LONG_F: 0 of 72 positive on Jul–Sep. Unseen: the top 3 made −₹75,379, −₹62,735, −₹72,104 (current −₹76,812).
+Conclusion: the filters cut the short side's loss by ~90% on unseen months but don't make it profitable; nothing fixes X_LONG_F.
