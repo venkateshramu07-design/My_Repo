@@ -42,8 +42,10 @@ self-check, a watchdog and research scripts. The owner is a beginner who runs it
 | `evidence/` | Simulator exports, day packs, Chartink CSVs, the earlier outside reviews and research outputs (index: `evidence/README.md`) |
 
 ## How you received this
-- **`tradebot_handover_2026-12-30.zip`**: this folder plus the full code snapshot (`trading_bot/`, `chartink_help/`,
-  the earlier backtest CSVs). Unzip it and start here.
+- **`tradebot_handover_part1_code_and_docs.zip`** (3.4 MB): the documents, the conversation log and the full code snapshot
+  (`trading_bot/`, `chartink_help/`, the earlier backtest CSVs). Unzip it and start here.
+- **`tradebot_handover_part2_evidence.zip`** (6.3 MB): `handover/evidence/`. Unzip it into the same folder; it merges into
+  `tradebot_handover_2026-12-30/handover/evidence/`.
 - **`tradebot_price_data.zip`**: the price history for the research backtests (optional).
 - Or from git: repository `my_repo`, branch `ccr-8332c8c4-vefma0`, folder `handover/` (everything except the price data).
 
