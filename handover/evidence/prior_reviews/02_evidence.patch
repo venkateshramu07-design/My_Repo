@@ -1,0 +1,267 @@
+diff --git a/app.py b/app.py
+index 03dd617..c4abde8 100644
+--- a/app.py
++++ b/app.py
+@@ -73,13 +73,25 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
+         payload = request.get_json(silent=True)
+         if payload is None:  # some senders post form data
+             payload = request.form.to_dict() or {}
++        if not isinstance(payload, dict) or not isinstance(payload.get("stocks"), str):
++            return jsonify(ok=False, error="Expected stocks as a comma-separated string"), 400
++        # An explicit empty list is valid. Missing data must never count as a missed scan.
++        event_id = payload.get("event_id")
++        if event_id is not None and (not isinstance(event_id, str) or not event_id.strip() or len(event_id)>200):
++            return jsonify(ok=False, error="Invalid event_id"), 400
+         if book not in engine.books:
+             if book == "long":   # long side off: keep the alert for the long paper replay, never trade it
+                 store.log_alert(engine.now().isoformat(timespec="seconds"), json.dumps(payload), book)
+                 log.info("Alert [long, paper only] %s: %s", payload.get("scan_name"), payload.get("stocks"))
+                 return jsonify(ok=True, result="logged for the long paper replay (LONG_ENABLED=false)")
+             abort(404)
+-        alert_id = store.log_alert(engine.now().isoformat(timespec="seconds"), json.dumps(payload), book)
++        when = engine.now().isoformat(timespec="seconds")
++        if event_id is None:
++            alert_id = store.log_alert(when, json.dumps(payload), book)
++        else:
++            alert_id = store.log_unique_alert(when, json.dumps(payload), book, event_id.strip())
++            if alert_id is None:
++                return jsonify(ok=True, result="duplicate event_id ignored")
+         log.info("Alert [%s] %s: %s", book, payload.get("scan_name"), payload.get("stocks"))
+         def run():
+             result = engine.handle_alert(payload, alert_id, book)
+diff --git a/engine.py b/engine.py
+index 8c77695..50e0cb5 100644
+--- a/engine.py
++++ b/engine.py
+@@ -211,6 +211,8 @@ class Engine:
+         for i, sym in enumerate(stocks):
+             try:
+                 price = float(prices[i])
++                if not math.isfinite(price) or price <= 0:
++                    price = None
+             except (IndexError, ValueError):
+                 price = None
+             out.append((sym, price))
+@@ -1095,7 +1097,7 @@ class Engine:
+         except Exception as e:
+             self.log.warning("Live price failed for %s (%s); using Chartink price", symbol, e)
+             price = alert_price
+-        if not price:
++        if not price or not math.isfinite(price) or price <= 0:
+             return f"no entry: no price for {symbol}"
+         qty, per_share, how = self.sizing(symbol, side, price)
+         if qty < 1:
+diff --git a/store.py b/store.py
+index 426f79e..d378429 100644
+--- a/store.py
++++ b/store.py
+@@ -152,6 +152,17 @@ class Store:
+                 self.db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, str(value)))
+             self.db.commit()
+ 
++    def log_unique_alert(self, when, payload, book, event_id):
++        """Commit event identity and inbox row together. Retain unresolved deliveries."""
++        with self.lock, self.db:
++            self.db.execute("CREATE TABLE IF NOT EXISTS inbox_ids (book TEXT, event_id TEXT, alert_id INTEGER, PRIMARY KEY(book,event_id))")
++            cur = self.db.execute("INSERT OR IGNORE INTO inbox_ids(book,event_id) VALUES (?,?)", (book,event_id))
++            if not cur.rowcount:
++                return None
++            row = self.db.execute("INSERT INTO alerts (received_at,payload,book) VALUES (?,?,?)", (when,payload,book))
++            self.db.execute("UPDATE inbox_ids SET alert_id=? WHERE book=? AND event_id=?", (row.lastrowid,book,event_id))
++            return row.lastrowid
++
+     def log_alert(self, when, payload, book="main"):
+         with self.lock:
+             cur = self.db.execute("INSERT INTO alerts (received_at, payload, book) VALUES (?, ?, ?)", (when, payload, book))
+diff --git a/tests/test_review.py b/tests/test_review.py
+new file mode 100644
+index 0000000..56d6f8e
+--- /dev/null
++++ b/tests/test_review.py
+@@ -0,0 +1,63 @@
++from test_engine import Bot, DAY, SECRET
++import trial
++import pytest
++
++def test_id_replay(monkeypatch):
++    b=Bot(monkeypatch)
++    url='/webhook/'+SECRET
++    body={'stocks':'A','trigger_prices':'1000','event_id':'scan-20261127-1100'}
++    b.client.post(url,json=body)
++    b.at('11:10')
++    assert 'duplicate' in b.client.post(url,json=body).get_json()['result']
++    assert len(b.store.alerts_on(DAY))==1
++    assert len(b.sides)==1
++    body['event_id']='scan-20261127-1110'
++    b.client.post(url,json=body)
++    assert len(b.store.alerts_on(DAY))==2
++
++@pytest.mark.parametrize("bad",[{},[],{'stocks':None},{'stocks':123},{'stocks':'X','event_id':''}])
++def test_bad_body_does_not_exit(monkeypatch,bad):
++    b=Bot(monkeypatch)
++    b.alert('AAA')
++    assert b.client.post('/webhook/'+SECRET,json=bad).status_code==400
++    assert b.active['symbol']=='AAA' and len(b.store.alerts_on(DAY))==1
++
++def trialbot(mp):
++    b=Bot(mp,paper_trial_start=DAY,paper_trial_days=1,daily_loss_limit=5000)
++    b.alert('A')
++    b.at('15:15');b.tick()
++    b.app.engine.day_pnl=lambda *a,**k:1000
++    return b
++
++def test_symbols_override_identical_totals(monkeypatch):
++    b=trialbot(monkeypatch);e=b.app.engine
++    r=trial.evening(e,DAY,lambda *a:dict(net=1000,trades=['B']))
++    assert not r['match']
++    assert trial.state(e.cfg,b.store)['verdict']=='NOT READY'
++
++def test_trial_rules_and_legacy(monkeypatch):
++    b=trialbot(monkeypatch);e=b.app.engine
++    r=trial.evening(e,DAY,lambda *a:dict(net=1000,trades=['A']))
++    assert trial.state(e.cfg,b.store)['verdict']=='READY'
++    e.cfg.daily_loss_limit=4000
++    assert trial.state(e.cfg,b.store)['verdict']=='NOT READY'
++    r.pop('rules')
++    trial._save(b.store,{DAY:r})
++    assert trial.state(e.cfg,b.store)['verdict']=='NOT READY'
++
++def test_loss_boundary(monkeypatch):
++    b=trialbot(monkeypatch);e=b.app.engine
++    e.day_pnl=lambda *a,**k:-5000.01
++    rec=trial.evening(e,DAY,lambda *a:dict(net=-5000.01,trades=['A']))
++    assert any('beyond' in x for x in rec['issues'])
++
++def test_interruption(monkeypatch):
++    b=trialbot(monkeypatch);e=b.app.engine
++    monkeypatch.setattr(trial,'evening',lambda *a:1/0)
++    trial.run(e,DAY)
++    assert b.store.get_setting('paper_trial_checked')!=DAY
++
++def test_nonfinite_replay(monkeypatch):
++    b=trialbot(monkeypatch);e=b.app.engine
++    r=trial.evening(e,DAY,lambda *a:dict(net=float('nan'),trades=['A']))
++    assert r.get('replay_error')
+diff --git a/tests/test_trial.py b/tests/test_trial.py
+index 479e5bc..7708b41 100644
+--- a/tests/test_trial.py
++++ b/tests/test_trial.py
+@@ -63,7 +63,7 @@ def test_trial_flags_a_mismatch_and_the_verdict(monkeypatch):
+ def test_trial_ready_verdict_and_weekly_text(monkeypatch):
+     b, sent = _day(monkeypatch, None, ["ADANIGREEN"])
+     e = b.app.engine
+-    days = {d: dict(day=d, paper=1500.0, trades=["A"], issues=[], replay=1400.0, match=True,
++    days = {d: dict(day=d, rules=trial.rule_snapshot(e.cfg), paper=1500.0, trades=["A"], issues=[], replay=1400.0, match=True,
+                     only_replay=[], only_paper=[]) for d in ("2026-11-27", "2026-11-30")}
+     trial._save(e.store, days)
+     st = trial.state(e.cfg, e.store)
+diff --git a/trial.py b/trial.py
+index cd7521c..9a52c60 100644
+--- a/trial.py
++++ b/trial.py
+@@ -21,7 +21,7 @@ log = logging.getLogger("engine.trial")
+ CHECK_DELAY_MINUTES = 20        # after the square-off (the day summary goes at +5)
+ MATCH_RUPEES = 1000             # paper and replay agree when within ₹1,000 or 25% of the replay, whichever is more
+ MATCH_SHARE = 0.25
+-MAX_MISMATCH_DAYS = 2           # more days than this where paper and replay disagree: not ready
++MAX_MISMATCH_DAYS = 0           # more days than this where paper and replay disagree: not ready
+ _running = threading.Lock()
+ 
+ 
+@@ -95,12 +95,17 @@ def evening(engine, day, sim=None):
+                      if t["status"] in ("OPEN", "CLOSED")})
+     rec = dict(day=day, paper=paper, trades=traded, issues=day_checks(engine, day))
+     limit = engine.cfg.daily_loss_limit or 0
+-    if limit and paper < -limit * 1.1:
++    if limit and paper < -limit:
+         rec["issues"].append(f"lost ₹{-paper:,.0f}, beyond the ₹{limit:,.0f} daily loss limit")
+     try:
+         r = (sim or replay)(engine, day)
+     except Exception as e:
+         r = dict(error=f"{type(e).__name__}: {str(e)[:150]}")
++    import math
++    if not isinstance(r, dict) or ("error" not in r and (
++            not isinstance(r.get("net"), (int, float)) or not math.isfinite(r["net"]) or
++            not isinstance(r.get("trades"), list) or any(not isinstance(s,str) for s in r["trades"]))):
++        r = dict(error="Malformed replay result")
+     if "error" in r:
+         rec["replay_error"] = r["error"]
+     else:
+@@ -113,12 +118,31 @@ def evening(engine, day, sim=None):
+         rec["excluded"] = True
+         return rec
+     rec["miss_threshold"] = engine.cfg.exit_after_missed
++    rec["rules"] = rule_snapshot(engine.cfg)
++    if (store.get_setting("loss_hit_live") or "").startswith(day + " "):
++        rec["issues"].append("Daily loss stop triggered during the session")
++    if not any(book == "main" for _, _, book in alerts):
++        rec["issues"].append("No recorded main alert to verify")
++    if rec.get("only_paper") or rec.get("only_replay"):
++        rec["match"] = False
++    if not traded and paper:
++        rec["issues"].append("Nonzero paper result without trades")
+     days = _log(store)
+     days[day] = rec
+     _save(store, days)
+     return rec
+ 
+ 
++def rule_snapshot(cfg):
++    # Explicit allowlist. Never include credentials or payloads in trial metadata.
++    fields = ("side", "margin_per_trade", "leverage", "entry_start", "entry_end", "square_off_time",
++              "exit_after_missed", "daily_loss_limit", "profit_lock", "stop_after_profit", "stop_loss_pct",
++              "max_open_trades", "max_trades_per_day", "pick_order", "confirm_alerts", "long_enabled",
++              "long_paper", "signal_timeout_minutes", "total_max_open", "total_max_per_day",
++              "paper_shared_risk", "long_profit_lock", "fresh_signal_only", "alert_interval_minutes")
++    return {k: str(getattr(cfg, k, None)) for k in fields}
++
++
+ def state(cfg, store):
+     """The trial so far: dict(day_n, of, total, mismatches, issue_days, verdict, reasons) or None when off."""
+     if not getattr(cfg, "paper_trial_start", ""):
+@@ -139,6 +163,12 @@ def state(cfg, store):
+         thresholds = {v.get("miss_threshold") for v in days}
+         if len(thresholds) > 1:
+             reasons.append("missing-alert rule changed or unrecorded during trial")
++        if any(v.get("rules") != rule_snapshot(cfg) for v in days):
++            reasons.append("trial rules changed or missing")
++        if any(v.get("only_paper") or v.get("only_replay") for v in days):
++            reasons.append("paper and replay stock lists differ")
++        if not any(v.get("trades") for v in days):
++            reasons.append("no trades to evaluate")
+         if total <= 0:
+             reasons.append(f"paper total ₹{total:,.0f} is not positive")
+         if len(mism) > MAX_MISMATCH_DAYS:
+@@ -168,9 +198,9 @@ def message(rec, st):
+     lines.append("Checks: " + ("✅ all fine" if not rec["issues"] else "⚠️ " + "; ".join(rec["issues"])))
+     lines.append(f"Trial so far: {money(st['total'])} in {st['day_n']} day(s), worst day {money(st['worst_day'])}")
+     if st["verdict"] == "READY":
+-        lines.append("✅ VERDICT: READY for live trading. Ask Claude for the go-live command.")
++        lines.append("✅ Paper checks passed. Manual review required before any live use.")
+     elif st["verdict"]:
+-        lines.append("❌ VERDICT: NOT READY: " + "; ".join(st["reasons"]) + ". Send this message to Claude.")
++        lines.append("❌ VERDICT: NOT READY: " + "; ".join(st["reasons"]) + ".")
+     if st["verdict"] and st["day_n"] > st["of"]:
+         lines[-1] += f" (trial ended on day {st['of']}; still checking every day)"
+     return "\n".join(lines)
+@@ -375,7 +405,10 @@ def run(engine, day):
+     if not _running.acquire(blocking=False):
+         return
+     try:
++        if engine.store.get_setting("paper_trial_checked") == day:
++            return
+         rec = evening(engine, day)
++        engine.store.set_setting("paper_trial_checked", day)
+         st = state(engine.cfg, engine.store)
+         if rec.get("excluded"):
+             engine.notify("Short trial paused: no short evidence for " + day)
+@@ -405,7 +438,8 @@ def check(engine, background=True):
+     day = due(engine, engine.now())
+     if not day:
+         return False
+-    engine.store.set_setting("paper_trial_checked", day)
++    if _running.locked():
++        return False
+     if background:
+         threading.Thread(target=run, args=(engine, day), daemon=True, name="simulator").start()
+     else:

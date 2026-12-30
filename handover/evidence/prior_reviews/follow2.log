@@ -1,0 +1,58 @@
+FFFF                                                                     [100%]
+=================================== FAILURES ===================================
+_________________________ test_hidden_stop_after_retry _________________________
+tests/test_followup.py:26: in test_hidden_stop_after_retry
+    assert sum(s['status']=='OPEN' for s in b.broker.stops.values())==1
+E   assert 2 == 1
+E    +  where 2 = sum(<generator object test_hidden_stop_after_retry.<locals>.<genexpr> at 0x7f94121dd8a0>)
+----------------------------- Captured stdout call -----------------------------
+{'PAPER-SL-1': {'symbol': 'AAA', 'side': 'BUY', 'qty': 100, 'trigger': 1020.0, 'status': 'OPEN', 'ref': '0b8f0bf2434c'}, 'PAPER-SL-2': {'symbol': 'AAA', 'side': 'BUY', 'qty': 100, 'trigger': 1020.0, 'status': 'OPEN', 'ref': 'fbdb3922e16f'}}
+------------------------------ Captured log call -------------------------------
+WARNING  engine:engine.py:990 Can't check the 3% rule for AAA (no previous close); trading it anyway
+ERROR    engine:engine.py:1162 Stop-loss order failed for AAA
+Traceback (most recent call last):
+  File "/workspace/scratch/4d3f1856cfc2/rerunchecks/engine.py", line 1159, in _place_stop
+    oid = self.broker.stop_loss_order(trade["symbol"], exit_side, trade["qty"], trigger, ref,
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/4d3f1856cfc2/rerunchecks/tests/test_followup.py", line 12, in lost
+    raise TimeoutError('accepted')
+TimeoutError: accepted
+__________________ test_broken_response[ChunkedEncodingError] __________________
+tests/test_followup.py:47: in test_broken_response
+    assert len(b.sides)==1 and b.active and b.active['sl_order_id']
+E   AssertionError: assert (2 == 1)
+E    +  where 2 = len([('SELL', 'AAA', 100), ('SELL', 'AAA', 100)])
+E    +    where [('SELL', 'AAA', 100), ('SELL', 'AAA', 100)] = <test_engine.Bot object at 0x7f94120c8740>.sides
+----------------------------- Captured stdout call -----------------------------
+[('SELL', 'AAA', 100), ('SELL', 'AAA', 100)] {'PAPER-SL-1': {'symbol': 'AAA', 'side': 'BUY', 'qty': 100, 'trigger': 1020.0, 'status': 'OPEN', 'ref': 'e6dc23d513d5'}}
+------------------------------ Captured log call -------------------------------
+WARNING  engine:engine.py:990 Can't check the 3% rule for AAA (no previous close); trading it anyway
+WARNING  engine:engine.py:990 Can't check the 3% rule for AAA (no previous close); trading it anyway
+______________________ test_broken_response[TimeoutError] ______________________
+tests/test_followup.py:47: in test_broken_response
+    assert len(b.sides)==1 and b.active and b.active['sl_order_id']
+E   AssertionError: assert (2 == 1)
+E    +  where 2 = len([('SELL', 'AAA', 100), ('SELL', 'AAA', 100)])
+E    +    where [('SELL', 'AAA', 100), ('SELL', 'AAA', 100)] = <test_engine.Bot object at 0x7f9412252b10>.sides
+----------------------------- Captured stdout call -----------------------------
+[('SELL', 'AAA', 100), ('SELL', 'AAA', 100)] {'PAPER-SL-1': {'symbol': 'AAA', 'side': 'BUY', 'qty': 100, 'trigger': 1020.0, 'status': 'OPEN', 'ref': 'b2f2c4177dad'}}
+------------------------------ Captured log call -------------------------------
+WARNING  engine:engine.py:990 Can't check the 3% rule for AAA (no previous close); trading it anyway
+WARNING  engine:engine.py:990 Can't check the 3% rule for AAA (no previous close); trading it anyway
+_________________________ test_crash_after_submission __________________________
+tests/test_followup.py:63: in test_crash_after_submission
+    assert b.active or e._unconfirmed_entries()
+E   assert (None or [])
+E    +  where None = <test_engine.Bot object at 0x7f9412227c20>.active
+E    +  and   [] = _unconfirmed_entries()
+E    +    where _unconfirmed_entries = <engine.Engine object at 0x7f9412497aa0>._unconfirmed_entries
+----------------------------- Captured stdout call -----------------------------
+{'AAA': -100} None {} []
+------------------------------ Captured log call -------------------------------
+WARNING  engine:engine.py:990 Can't check the 3% rule for AAA (no previous close); trading it anyway
+=========================== short test summary info ============================
+FAILED tests/test_followup.py::test_hidden_stop_after_retry - assert 2 == 1
+FAILED tests/test_followup.py::test_broken_response[ChunkedEncodingError] - A...
+FAILED tests/test_followup.py::test_broken_response[TimeoutError] - Assertion...
+FAILED tests/test_followup.py::test_crash_after_submission - assert (None or [])
+4 failed in 2.99s

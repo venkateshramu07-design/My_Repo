@@ -1,0 +1,966 @@
+{
+ "exported_at": "2026-12-17T07:25:32.618Z",
+ "rules": {
+  "alert_interval": 5,
+  "books": {
+   "long": {
+    "confirm": 1,
+    "initial": 2,
+    "max_open": 999,
+    "max_per_day": 999,
+    "own_slots": false,
+    "pick": "fallen_most",
+    "second_only_after_win": false,
+    "side": "BUY",
+    "stop_after_loss": false,
+    "window": "09:30–13:00"
+   },
+   "main": {
+    "confirm": 1,
+    "initial": 2,
+    "max_open": 999,
+    "max_per_day": 999,
+    "own_slots": false,
+    "pick": "fallen_most",
+    "second_only_after_win": false,
+    "side": "SELL",
+    "stop_after_loss": false,
+    "window": "09:30–13:00"
+   }
+  },
+  "circuit_gap_pct": 1,
+  "code_version": "66442f2",
+  "decision_start": null,
+  "exit_after_missed": 3,
+  "first_one_each_side": false,
+  "fresh_only": false,
+  "max_prior_move_pct": 0,
+  "max_stretch": 0,
+  "no_reentry_after_loss": false,
+  "profit_lock": 0,
+  "skip_after_losses": 0,
+  "skip_after_losses_days": 10,
+  "skip_circuit_touched": true,
+  "square_off": "15:15",
+  "stop_after_profit": 0,
+  "stop_loss_pct": 1.5,
+  "target_pct": 0,
+  "timeout_min": 16,
+  "total_initial": 0,
+  "total_losses_allowed": 2,
+  "total_max_open": 2,
+  "total_max_per_day": 0,
+  "total_stop_after_loss": false,
+  "window": "09:30–13:00"
+ },
+ "settings": {
+  "margin_per_trade": 40000,
+  "leverage": 5,
+  "margin_from_groww": false
+ },
+ "result": {
+  "advice": {
+   "perspectives": [
+    {
+     "note": "",
+     "rows": [
+      {
+       "avg": 19,
+       "count": 6,
+       "label": "short",
+       "net": 116,
+       "win_rate": 33
+      }
+     ],
+     "title": "Long vs short (your trades)"
+    },
+    {
+     "note": "",
+     "rows": [
+      {
+       "avg": 89,
+       "count": 5,
+       "label": "09:00 – 10:00",
+       "net": 446,
+       "win_rate": 40
+      },
+      {
+       "avg": -619,
+       "count": 3,
+       "label": "10:00 – 11:00",
+       "net": -1856,
+       "win_rate": 0
+      },
+      {
+       "avg": -307,
+       "count": 2,
+       "label": "11:00 – 12:00",
+       "net": -615,
+       "win_rate": 0
+      }
+     ],
+     "title": "Time of entry (every signal)"
+    },
+    {
+     "note": "",
+     "rows": [
+      {
+       "avg": -47,
+       "count": 3,
+       "label": "up to 30 min",
+       "net": -140,
+       "win_rate": 33
+      },
+      {
+       "avg": 85,
+       "count": 3,
+       "label": "30 min – 1 hour",
+       "net": 256,
+       "win_rate": 33
+      }
+     ],
+     "title": "How long the trade lasted (your trades)"
+    },
+    {
+     "note": "",
+     "rows": [
+      {
+       "avg": 825,
+       "count": 2,
+       "label": "missing from 3 alerts",
+       "net": 1650,
+       "win_rate": 100
+      },
+      {
+       "avg": -383,
+       "count": 4,
+       "label": "no signal for 16 min",
+       "net": -1533,
+       "win_rate": 0
+      }
+     ],
+     "title": "How the trade ended (your trades)"
+    },
+    {
+     "note": "",
+     "rows": [
+      {
+       "avg": 19,
+       "count": 6,
+       "label": "Thu",
+       "net": 116,
+       "win_rate": 33
+      }
+     ],
+     "title": "Day of the week (your trades)"
+    },
+    {
+     "note": "",
+     "rows": [
+      {
+       "avg": 605,
+       "count": 1,
+       "label": "trade #1",
+       "net": 605,
+       "win_rate": 100
+      },
+      {
+       "avg": 1045,
+       "count": 1,
+       "label": "trade #2",
+       "net": 1045,
+       "win_rate": 100
+      },
+      {
+       "avg": -623,
+       "count": 1,
+       "label": "trade #3",
+       "net": -623,
+       "win_rate": 0
+      },
+      {
+       "avg": -304,
+       "count": 3,
+       "label": "trade #4 or later",
+       "net": -911,
+       "win_rate": 0
+      }
+     ],
+     "title": "Order in the day (your trades)"
+    },
+    {
+     "note": "Stretch = how far the stock already moved your way today, in normal daily ranges.",
+     "rows": [
+      {
+       "avg": -396,
+       "count": 5,
+       "label": "0.3x – 0.6x",
+       "net": -1980,
+       "win_rate": 0
+      },
+      {
+       "avg": -67,
+       "count": 3,
+       "label": "0.6x – 1x",
+       "net": -200,
+       "win_rate": 33
+      },
+      {
+       "avg": 78,
+       "count": 2,
+       "label": "over 1x",
+       "net": 156,
+       "win_rate": 50
+      }
+     ],
+     "title": "Stretch at entry, shorts (every signal)"
+    },
+    {
+     "note": "A low range = a calm market where stocks barely move.",
+     "rows": [
+      {
+       "avg": -202,
+       "count": 10,
+       "label": "1% – 1.2%",
+       "net": -2024,
+       "win_rate": 20
+      }
+     ],
+     "title": "Nifty's 10-day daily range, shorts (every signal)"
+    },
+    {
+     "note": "",
+     "rows": [
+      {
+       "avg": 56,
+       "count": 5,
+       "label": "first time that day",
+       "net": 282,
+       "win_rate": 40
+      },
+      {
+       "avg": -166,
+       "count": 1,
+       "label": "again, after it lost",
+       "net": -166,
+       "win_rate": 0
+      }
+     ],
+     "title": "Same stock again the same day (your trades)"
+    },
+    {
+     "note": "",
+     "rows": [
+      {
+       "avg": 145,
+       "count": 4,
+       "label": "₹100 – 500",
+       "net": 578,
+       "win_rate": 50
+      },
+      {
+       "avg": -231,
+       "count": 2,
+       "label": "₹500 – 2,000",
+       "net": -462,
+       "win_rate": 0
+      }
+     ],
+     "title": "Stock price (your trades)"
+    }
+   ],
+   "ready": false,
+   "why": "Run at least 5 trading days to get suggestions (more is better: 2–3 months)."
+  },
+  "alerts": {
+   "long": 0,
+   "short": 16
+  },
+  "all": {
+   "count": 10,
+   "losses": 8,
+   "net": -2024.48,
+   "win_rate": 20,
+   "wins": 2
+  },
+  "candle_minutes": 5,
+  "code_version": "66442f2",
+  "curves": {
+   "all": [
+    {
+     "t": "09:15",
+     "v": 0
+    },
+    {
+     "t": "10:00",
+     "v": 604.62
+    },
+    {
+     "t": "10:25",
+     "v": 1649.62
+    },
+    {
+     "t": "10:25",
+     "v": 1235.2
+    },
+    {
+     "t": "10:32",
+     "v": 612.61
+    },
+    {
+     "t": "10:32",
+     "v": -9.98
+    },
+    {
+     "t": "10:37",
+     "v": -947.74
+    },
+    {
+     "t": "10:42",
+     "v": -1113.93
+    },
+    {
+     "t": "10:42",
+     "v": -1409.68
+    },
+    {
+     "t": "11:52",
+     "v": -1575.67
+    },
+    {
+     "t": "12:02",
+     "v": -2024.48
+    }
+   ],
+   "missed": [
+    {
+     "t": "09:15",
+     "v": 0
+    },
+    {
+     "t": "10:25",
+     "v": -414.42
+    },
+    {
+     "t": "10:32",
+     "v": -1037.01
+    },
+    {
+     "t": "10:37",
+     "v": -1974.77
+    },
+    {
+     "t": "10:42",
+     "v": -2140.96
+    }
+   ],
+   "taken": [
+    {
+     "t": "09:15",
+     "v": 0
+    },
+    {
+     "t": "10:00",
+     "v": 604.62
+    },
+    {
+     "t": "10:25",
+     "v": 1649.62
+    },
+    {
+     "t": "10:32",
+     "v": 1027.03
+    },
+    {
+     "t": "10:42",
+     "v": 731.28
+    },
+    {
+     "t": "11:52",
+     "v": 565.29
+    },
+    {
+     "t": "12:02",
+     "v": 116.48
+    }
+   ]
+  },
+  "daily": [
+   {
+    "alerts": {
+     "long": 0,
+     "short": 16
+    },
+    "all": {
+     "count": 10,
+     "losses": 8,
+     "net": -2024.48,
+     "win_rate": 20,
+     "wins": 2
+    },
+    "cum_all": -2024.48,
+    "cum_missed": -2140.96,
+    "cum_taken": 116.48,
+    "day": "2026-12-17",
+    "missed": {
+     "count": 4,
+     "losses": 4,
+     "net": -2140.96,
+     "win_rate": 0,
+     "wins": 0
+    },
+    "taken": {
+     "count": 6,
+     "losses": 4,
+     "net": 116.48,
+     "win_rate": 33,
+     "wins": 2
+    }
+   }
+  ],
+  "day_from": "2026-12-17",
+  "day_to": "2026-12-17",
+  "days": 1,
+  "decisions": [
+   {
+    "at": "2026-12-17T09:30:08+05:30",
+    "book": "main",
+    "day": "2026-12-17",
+    "result": "entered SELL SCI x938",
+    "stocks": "SCI",
+    "time": "09:30"
+   },
+   {
+    "at": "2026-12-17T09:45:08+05:30",
+    "book": "main",
+    "day": "2026-12-17",
+    "result": "holding SCI: signal still true; ranked by moved most our way today: JBMA +1.7%, CHAMBLFERT +1.6%; entered SELL JBMA x465; skipped CHAMBLFERT: max 2 open trades reached, long + short",
+    "stocks": "JBMA,SCI,CHAMBLFERT",
+    "time": "09:45"
+   },
+   {
+    "at": "2026-12-17T09:50:09+05:30",
+    "book": "main",
+    "day": "2026-12-17",
+    "result": "holding SCI: missing from 1 alert(s), exits after 3; holding JBMA: signal still true; no entry: 2 trade(s) already open, long + short (max 2), so fresh signal CHAMBLFERT, LALITHAA was skipped",
+    "stocks": "CHAMBLFERT,JBMA,LALITHAA",
+    "time": "09:50"
+   },
+   {
+    "at": "2026-12-17T09:55:07+05:30",
+    "book": "main",
+    "day": "2026-12-17",
+    "result": "holding SCI: missing from 2 alert(s), exits after 3; holding JBMA: signal still true; no entry: 2 trade(s) already open, long + short (max 2), so fresh signal RELIANCE, CHAMBLFERT, LALITHAA was skipped",
+    "stocks": "RELIANCE,JBMA,CHAMBLFERT,LALITHAA",
+    "time": "09:55"
+   },
+   {
+    "at": "2026-12-17T10:00:07+05:30",
+    "book": "main",
+    "day": "2026-12-17",
+    "result": "exited SCI; holding JBMA: signal still true; ranked by moved most our way today: LALITHAA +1.7%, CHAMBLFERT +1.6%, RELIANCE +0.6%; entry failed: rejected by Groww live: Order GMK261217095509TX4DGIR9AYJ6 REJECTED: RMS:Rule: Assigned basket  for entity account-4655476579 across exchange acr; entered SELL CHAMBLFERT x594; skipped RELIANCE: max 2 open trades reached, long + short",
+    "stocks": "CHAMBLFERT,JBMA,RELIANCE,LALITHAA",
+    "time": "10:00"
+   },
+   {
+    "at": "2026-12-17T10:05:07+05:30",
+    "book": "main",
+    "day": "2026-12-17",
+    "result": "holding JBMA: missing from 1 alert(s), exits after 3; holding CHAMBLFERT: signal still true; no entry: 2 trade(s) already open, long + short (max 2), so fresh signal AFFLE, LALITHAA was skipped",
+    "stocks": "CHAMBLFERT,AFFLE,LALITHAA",
+    "time": "10:05"
+   },
+   {
+    "at": "2026-12-17T10:10:08+05:30",
+    "book": "main",
+    "day": "2026-12-17",
+    "result": "holding JBMA: signal still true; holding CHAMBLFERT: signal still true; no entry: 2 trade(s) already open, long + short (max 2), so fresh signal RELIANCE, AFFLE, LALITHAA was skipped",
+    "stocks": "RELIANCE,AFFLE,JBMA,CHAMBLFERT,LALITHAA",
+    "time": "10:10"
+   },
+   {
+    "at": "2026-12-17T10:15:08+05:30",
+    "book": "main",
+    "day": "2026-12-17",
+    "result": "holding JBMA: missing from 1 alert(s), exits after 3; holding CHAMBLFERT: signal still true; no entry: 2 trade(s) already open, long + short (max 2), so fresh signal AFFLE was skipped",
+    "stocks": "CHAMBLFERT,AFFLE",
+    "time": "10:15"
+   },
+   {
+    "at": "2026-12-17T10:20:08+05:30",
+    "book": "main",
+    "day": "2026-12-17",
+    "result": "holding JBMA: missing from 2 alert(s), exits after 3; holding CHAMBLFERT: missing from 1 alert(s), exits after 3; no entry: 2 trade(s) already open, long + short (max 2), so fresh signal AFFLE was skipped",
+    "stocks": "AFFLE",
+    "time": "10:20"
+   },
+   {
+    "at": "2026-12-17T10:25:07+05:30",
+    "book": "main",
+    "day": "2026-12-17",
+    "result": "exited JBMA; holding CHAMBLFERT: missing from 2 alert(s), exits after 3; entered SELL RELIANCE x162",
+    "stocks": "RELIANCE",
+    "time": "10:25"
+   },
+   {
+    "at": "2026-12-17T11:15:07+05:30",
+    "book": "main",
+    "day": "2026-12-17",
+    "result": "entered SELL RELIANCE x162",
+    "stocks": "RELIANCE",
+    "time": "11:15"
+   },
+   {
+    "at": "2026-12-17T11:20:07+05:30",
+    "book": "main",
+    "day": "2026-12-17",
+    "result": "holding RELIANCE: signal still true",
+    "stocks": "RELIANCE",
+    "time": "11:20"
+   },
+   {
+    "at": "2026-12-17T11:25:07+05:30",
+    "book": "main",
+    "day": "2026-12-17",
+    "result": "holding RELIANCE: signal still true",
+    "stocks": "RELIANCE",
+    "time": "11:25"
+   },
+   {
+    "at": "2026-12-17T11:30:07+05:30",
+    "book": "main",
+    "day": "2026-12-17",
+    "result": "holding RELIANCE: signal still true",
+    "stocks": "RELIANCE",
+    "time": "11:30"
+   },
+   {
+    "at": "2026-12-17T11:35:07+05:30",
+    "book": "main",
+    "day": "2026-12-17",
+    "result": "holding RELIANCE: signal still true; entered SELL V2RETAIL x1505",
+    "stocks": "RELIANCE,V2RETAIL",
+    "time": "11:35"
+   },
+   {
+    "at": "2026-12-17T11:45:07+05:30",
+    "book": "main",
+    "day": "2026-12-17",
+    "result": "holding RELIANCE: missing from 1 alert(s), exits after 3; holding V2RETAIL: signal still true; no entry: 2 trade(s) already open, long + short (max 2)",
+    "stocks": "V2RETAIL",
+    "time": "11:45"
+   }
+  ],
+  "margin_per_trade": 40000,
+  "missed": {
+   "count": 4,
+   "losses": 4,
+   "net": -2140.96,
+   "win_rate": 0,
+   "wins": 0
+  },
+  "missed_losers": -2140.96,
+  "missed_winners": 0,
+  "opportunities": [
+   {
+    "book": "main",
+    "charges": 117.64,
+    "day": "2026-12-17",
+    "entry_at": "2026-12-17T09:30:08+05:30",
+    "entry_price": 213.21,
+    "entry_time": "09:30",
+    "exit_at": "2026-12-17T10:00:07+05:30",
+    "exit_price": 212.44,
+    "exit_reason": "missing from 3 alerts",
+    "exit_time": "10:00",
+    "gross": 722.26,
+    "held_min": 30,
+    "id": 1,
+    "last_signal": "09:45",
+    "last_signal_at": "2026-12-17T09:45:08+05:30",
+    "live_price": null,
+    "margin": 199990.98,
+    "move_pct": 0.36,
+    "net": 604.62,
+    "nifty_day": -0.45,
+    "nifty_open": -0.18,
+    "nifty_range": 1.1,
+    "price_source": "",
+    "qty": 938,
+    "reason": "",
+    "risk_used_pct": 0,
+    "scan": "X_Short",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 216.5,
+    "stretch": 1.22,
+    "symbol": "SCI",
+    "taken": true,
+    "to_stop_pct": 1.91
+   },
+   {
+    "book": "main",
+    "charges": 117.69,
+    "day": "2026-12-17",
+    "entry_at": "2026-12-17T09:45:08+05:30",
+    "entry_price": 336.55,
+    "entry_time": "09:45",
+    "exit_at": "2026-12-17T10:32:00+05:30",
+    "exit_price": 337.4,
+    "exit_reason": "no signal for 16 min",
+    "exit_time": "10:32",
+    "gross": -504.9,
+    "held_min": 47,
+    "id": 3,
+    "last_signal": "10:15",
+    "last_signal_at": "2026-12-17T10:15:08+05:30",
+    "live_price": null,
+    "margin": 199910.7,
+    "move_pct": -0.25,
+    "net": -622.59,
+    "nifty_day": -0.64,
+    "nifty_open": -0.36,
+    "nifty_range": 1.1,
+    "price_source": "",
+    "qty": 594,
+    "reason": "A trade was already open",
+    "risk_used_pct": 16.8,
+    "scan": "X_Short",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 341.6,
+    "stretch": 0.76,
+    "symbol": "CHAMBLFERT",
+    "taken": false,
+    "to_stop_pct": 1.24
+   },
+   {
+    "book": "main",
+    "charges": 117.5,
+    "day": "2026-12-17",
+    "entry_at": "2026-12-17T09:45:08+05:30",
+    "entry_price": 429.4,
+    "entry_time": "09:45",
+    "exit_at": "2026-12-17T10:25:07+05:30",
+    "exit_price": 426.9,
+    "exit_reason": "missing from 3 alerts",
+    "exit_time": "10:25",
+    "gross": 1162.5,
+    "held_min": 40,
+    "id": 2,
+    "last_signal": "10:10",
+    "last_signal_at": "2026-12-17T10:10:08+05:30",
+    "live_price": null,
+    "margin": 199671,
+    "move_pct": 0.58,
+    "net": 1045,
+    "nifty_day": -0.64,
+    "nifty_open": -0.36,
+    "nifty_range": 1.1,
+    "price_source": "",
+    "qty": 465,
+    "reason": "",
+    "risk_used_pct": 0,
+    "scan": "X_Short",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 435.9,
+    "stretch": 0.77,
+    "symbol": "JBMA",
+    "taken": true,
+    "to_stop_pct": 2.11
+   },
+   {
+    "book": "main",
+    "charges": 117.62,
+    "day": "2026-12-17",
+    "entry_at": "2026-12-17T09:50:09+05:30",
+    "entry_price": 269.2,
+    "entry_time": "09:50",
+    "exit_at": "2026-12-17T10:25:07+05:30",
+    "exit_price": 269.6,
+    "exit_reason": "missing from 3 alerts",
+    "exit_time": "10:25",
+    "gross": -296.8,
+    "held_min": 35,
+    "id": 4,
+    "last_signal": "10:10",
+    "last_signal_at": "2026-12-17T10:10:08+05:30",
+    "live_price": null,
+    "margin": 199746.4,
+    "move_pct": -0.15,
+    "net": -414.42,
+    "nifty_day": -0.61,
+    "nifty_open": -0.33,
+    "nifty_range": 1.1,
+    "price_source": "",
+    "qty": 742,
+    "reason": "A trade was already open",
+    "risk_used_pct": 9.8,
+    "scan": "X_Short",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 273.3,
+    "stretch": 0.31,
+    "symbol": "LALITHAA",
+    "taken": false,
+    "to_stop_pct": 1.37
+   },
+   {
+    "book": "main",
+    "charges": 117.59,
+    "day": "2026-12-17",
+    "entry_at": "2026-12-17T09:55:07+05:30",
+    "entry_price": 1232.7,
+    "entry_time": "09:55",
+    "exit_at": "2026-12-17T10:42:00+05:30",
+    "exit_price": 1233,
+    "exit_reason": "no signal for 16 min",
+    "exit_time": "10:42",
+    "gross": -48.6,
+    "held_min": 47,
+    "id": 5,
+    "last_signal": "10:25",
+    "last_signal_at": "2026-12-17T10:25:07+05:30",
+    "live_price": null,
+    "margin": 199697.4,
+    "move_pct": -0.02,
+    "net": -166.19,
+    "nifty_day": -0.75,
+    "nifty_open": -0.47,
+    "nifty_range": 1.1,
+    "price_source": "",
+    "qty": 162,
+    "reason": "A trade was already open",
+    "risk_used_pct": 1.6,
+    "scan": "X_Short",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 1251.2,
+    "stretch": 0.3,
+    "symbol": "RELIANCE",
+    "taken": false,
+    "to_stop_pct": 1.48
+   },
+   {
+    "book": "main",
+    "charges": 117.69,
+    "day": "2026-12-17",
+    "entry_at": "2026-12-17T10:00:07+05:30",
+    "entry_price": 336.55,
+    "entry_time": "10:00",
+    "exit_at": "2026-12-17T10:32:00+05:30",
+    "exit_price": 337.4,
+    "exit_reason": "no signal for 16 min",
+    "exit_time": "10:32",
+    "gross": -504.9,
+    "held_min": 32,
+    "id": 4,
+    "last_signal": "10:15",
+    "last_signal_at": "2026-12-17T10:15:08+05:30",
+    "live_price": null,
+    "margin": 199910.7,
+    "move_pct": -0.25,
+    "net": -622.59,
+    "nifty_day": -0.75,
+    "nifty_open": -0.48,
+    "nifty_range": 1.1,
+    "price_source": "",
+    "qty": 594,
+    "reason": "",
+    "risk_used_pct": 16.8,
+    "scan": "X_Short",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 341.6,
+    "stretch": 0.76,
+    "symbol": "CHAMBLFERT",
+    "taken": true,
+    "to_stop_pct": 1.24
+   },
+   {
+    "book": "main",
+    "charges": 117.66,
+    "day": "2026-12-17",
+    "entry_at": "2026-12-17T10:05:07+05:30",
+    "entry_price": 1437.2,
+    "entry_time": "10:05",
+    "exit_at": "2026-12-17T10:37:00+05:30",
+    "exit_price": 1443.1,
+    "exit_reason": "no signal for 16 min",
+    "exit_time": "10:37",
+    "gross": -820.1,
+    "held_min": 32,
+    "id": 6,
+    "last_signal": "10:20",
+    "last_signal_at": "2026-12-17T10:20:08+05:30",
+    "live_price": null,
+    "margin": 199770.8,
+    "move_pct": -0.41,
+    "net": -937.76,
+    "nifty_day": -0.53,
+    "nifty_open": -0.26,
+    "nifty_range": 1.1,
+    "price_source": "",
+    "qty": 139,
+    "reason": "A trade was already open",
+    "risk_used_pct": 27.3,
+    "scan": "X_Short",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 1458.8,
+    "stretch": 0.36,
+    "symbol": "AFFLE",
+    "taken": false,
+    "to_stop_pct": 1.09
+   },
+   {
+    "book": "main",
+    "charges": 117.55,
+    "day": "2026-12-17",
+    "entry_at": "2026-12-17T10:25:07+05:30",
+    "entry_price": 1231.9,
+    "entry_time": "10:25",
+    "exit_at": "2026-12-17T10:42:00+05:30",
+    "exit_price": 1233,
+    "exit_reason": "no signal for 16 min",
+    "exit_time": "10:42",
+    "gross": -178.2,
+    "held_min": 17,
+    "id": 5,
+    "last_signal": "10:25",
+    "last_signal_at": "2026-12-17T10:25:07+05:30",
+    "live_price": null,
+    "margin": 199567.8,
+    "move_pct": -0.09,
+    "net": -295.75,
+    "nifty_day": -0.52,
+    "nifty_open": -0.25,
+    "nifty_range": 1.1,
+    "price_source": "",
+    "qty": 162,
+    "reason": "",
+    "risk_used_pct": 5.9,
+    "scan": "X_Short",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 1250.4,
+    "stretch": 0.33,
+    "symbol": "RELIANCE",
+    "taken": true,
+    "to_stop_pct": 1.41
+   },
+   {
+    "book": "main",
+    "charges": 117.39,
+    "day": "2026-12-17",
+    "entry_at": "2026-12-17T11:15:07+05:30",
+    "entry_price": 1229.2,
+    "entry_time": "11:15",
+    "exit_at": "2026-12-17T11:52:00+05:30",
+    "exit_price": 1229.5,
+    "exit_reason": "no signal for 16 min",
+    "exit_time": "11:52",
+    "gross": -48.6,
+    "held_min": 37,
+    "id": 6,
+    "last_signal": "11:35",
+    "last_signal_at": "2026-12-17T11:35:07+05:30",
+    "live_price": null,
+    "margin": 199130.4,
+    "move_pct": -0.02,
+    "net": -165.99,
+    "nifty_day": -0.39,
+    "nifty_open": -0.12,
+    "nifty_range": 1.1,
+    "price_source": "",
+    "qty": 162,
+    "reason": "",
+    "risk_used_pct": 1.6,
+    "scan": "X_Short",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 1247.7,
+    "stretch": 0.44,
+    "symbol": "RELIANCE",
+    "taken": true,
+    "to_stop_pct": 1.48
+   },
+   {
+    "book": "main",
+    "charges": 117.71,
+    "day": "2026-12-17",
+    "entry_at": "2026-12-17T11:35:07+05:30",
+    "entry_price": 132.89,
+    "entry_time": "11:35",
+    "exit_at": "2026-12-17T12:02:00+05:30",
+    "exit_price": 133.11,
+    "exit_reason": "no signal for 16 min",
+    "exit_time": "12:02",
+    "gross": -331.1,
+    "held_min": 27,
+    "id": 7,
+    "last_signal": "11:45",
+    "last_signal_at": "2026-12-17T11:45:07+05:30",
+    "live_price": null,
+    "margin": 199999.45,
+    "move_pct": -0.17,
+    "net": -448.81,
+    "nifty_day": -0.4,
+    "nifty_open": -0.13,
+    "nifty_range": 1.1,
+    "price_source": "",
+    "qty": 1505,
+    "reason": "",
+    "risk_used_pct": 10.9,
+    "scan": "X_Short",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 134.9,
+    "stretch": 1.09,
+    "symbol": "V2RETAIL",
+    "taken": true,
+    "to_stop_pct": 1.34
+   }
+  ],
+  "price_data": {
+   "0": 0,
+   "1": 8,
+   "5": 0,
+   "15": 0
+  },
+  "price_method": {
+   "new": 0,
+   "old": 8
+  },
+  "price_notes": [],
+  "reasons": [
+   {
+    "count": 4,
+    "losses": 4,
+    "net": -2140.96,
+    "reason": "A trade was already open",
+    "win_rate": 0,
+    "wins": 0
+   }
+  ],
+  "rejected": [
+   {
+    "day": "2026-12-17",
+    "reason": "Order GMK261217095509TX4DGIR9AYJ6 REJECTED: RMS:Rule: Assigned basket  for entity account-4655476579 across exchange acr",
+    "symbol": "LALITHAA",
+    "time": "09:55"
+   }
+  ],
+  "rules": "09:30–13:00",
+  "source": "live alerts logged by the bot",
+  "taken": {
+   "count": 6,
+   "losses": 4,
+   "net": 116.48,
+   "win_rate": 33,
+   "wins": 2
+  },
+  "tests": {}
+ }
+}

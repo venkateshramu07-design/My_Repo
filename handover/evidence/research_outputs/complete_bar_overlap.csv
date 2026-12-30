@@ -1,0 +1,5 @@
+scenario,days,trades,wins,net,positive,target,breaches,worst,best,drawdown,missing
+reconstructed0,26,195,67,-76833.83,6,0,13,-7028.27,8211.91,89565.0,0
+reconstructed5,26,177,48,-97506.27,2,0,17,-7521.32,6221.13,107451.84,0
+export0,26,224,112,22125.7,14,1,4,-7036.77,14294.78,20141.23,0
+export5,26,217,89,-19024.62,10,1,6,-6471.28,12304.65,30095.03,0

@@ -1,0 +1,59 @@
+FFFF                                                                     [100%]
+=================================== FAILURES ===================================
+______________________________ test_visible_fill _______________________________
+tests/test_extra.py:16: in test_visible_fill
+    assert b.active and b.broker.stops
+E   assert (None)
+E    +  where None = <test_engine.Bot object at 0x7fe7a80c7380>.active
+----------------------------- Captured stdout call -----------------------------
+{'AAA': -100} 0 [('FAILED', None)]
+------------------------------ Captured log call -------------------------------
+WARNING  engine:engine.py:990 Can't check the 3% rule for AAA (no previous close); trading it anyway
+_____________________________ test_zero_then_fill ______________________________
+tests/test_extra.py:35: in test_zero_then_fill
+    assert len(b.sides)==1 and b.active
+E   AssertionError: assert (2 == 1)
+E    +  where 2 = len([('SELL', 'AAA', 100), ('SELL', 'AAA', 100)])
+E    +    where [('SELL', 'AAA', 100), ('SELL', 'AAA', 100)] = <test_engine.Bot object at 0x7fe7a5513e00>.sides
+----------------------------- Captured stdout call -----------------------------
+{'AAA': -200} [('SELL', 'AAA', 100), ('SELL', 'AAA', 100)] 1
+------------------------------ Captured log call -------------------------------
+WARNING  engine:engine.py:990 Can't check the 3% rule for AAA (no previous close); trading it anyway
+WARNING  engine:engine.py:990 Can't check the 3% rule for AAA (no previous close); trading it anyway
+______________________________ test_restart_stale ______________________________
+tests/test_extra.py:45: in test_restart_stale
+    assert len(b.store.active_trades())==1
+E   AssertionError: assert 2 == 1
+E    +  where 2 = len([{'be_moved': 0, 'book': 'main', 'day': '2026-11-27', 'entry_order': None, ...}, {'be_moved': 0, 'book': 'main', 'day': '2026-11-27', 'entry_order': None, ...}])
+E    +    where [{'be_moved': 0, 'book': 'main', 'day': '2026-11-27', 'entry_order': None, ...}, {'be_moved': 0, 'book': 'main', 'day': '2026-11-27', 'entry_order': None, ...}] = active_trades()
+E    +      where active_trades = <store.Store object at 0x7fe7a7827260>.active_trades
+E    +        where <store.Store object at 0x7fe7a7827260> = <test_engine.Bot object at 0x7fe7a7826f30>.store
+----------------------------- Captured stdout call -----------------------------
+holding AAA: signal still true; entered SELL BBB x100
+------------------------------ Captured log call -------------------------------
+WARNING  engine:engine.py:990 Can't check the 3% rule for AAA (no previous close); trading it anyway
+WARNING  engine:engine.py:990 Can't check the 3% rule for BBB (no previous close); trading it anyway
+________________________ test_unresolved_stop_on_panic _________________________
+tests/test_extra.py:58: in test_unresolved_stop_on_panic
+    assert b.active or not any(s['status']=='OPEN' for s in b.broker.stops.values())
+E   assert (None or not True)
+E    +  where None = <test_engine.Bot object at 0x7fe7a7838110>.active
+E    +  and   True = any(<generator object test_unresolved_stop_on_panic.<locals>.<genexpr> at 0x7fe7a5981700>)
+----------------------------- Captured stdout call -----------------------------
+{'AAA': 0} {'PAPER-SL-1': {'symbol': 'AAA', 'side': 'BUY', 'qty': 100, 'trigger': 1020.0, 'status': 'OPEN', 'ref': '980b205e7ab2'}} None
+------------------------------ Captured log call -------------------------------
+WARNING  engine:engine.py:990 Can't check the 3% rule for AAA (no previous close); trading it anyway
+ERROR    engine:engine.py:1162 Stop-loss order failed for AAA
+Traceback (most recent call last):
+  File "/workspace/scratch/4d3f1856cfc2/check2/engine.py", line 1159, in _place_stop
+    oid = self.broker.stop_loss_order(trade["symbol"], exit_side, trade["qty"], trigger, ref,
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/4d3f1856cfc2/check2/tests/test_extra.py", line 52, in lost
+    raise TimeoutError('reply lost')
+TimeoutError: reply lost
+=========================== short test summary info ============================
+FAILED tests/test_extra.py::test_visible_fill - assert (None)
+FAILED tests/test_extra.py::test_zero_then_fill - AssertionError: assert (2 =...
+FAILED tests/test_extra.py::test_restart_stale - AssertionError: assert 2 == 1
+FAILED tests/test_extra.py::test_unresolved_stop_on_panic - assert (None or n...
+4 failed in 1.56s

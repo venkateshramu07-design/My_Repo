@@ -1,0 +1,254 @@
+2026-12-30  2b75930  Simulator: widen a circuit limit the stock traded past (NSE widened the band during the day)
+2026-12-30  180d71a  Signals tab: read every alert of the day, not only the last 60
+2026-12-29  439e408  Research: Williams %R version of XX_S in the no-repaint backtest
+2026-12-29  6c19a7f  Research: no-repaint 6-month backtest of the XX_S / XX_L scans
+2026-12-29  1d5a5e1  Chartink help: full XX_S and XX_L scan pictures
+2026-12-29  c345208  Chartink help: XX_L mirror of the new XX_S rows
+2026-12-29  b714806  Chartink help: picture of why both cloud rows are needed
+2026-12-29  a7a3364  Chartink help: below-the-cloud rows for XX_S
+2026-12-29  319c5a4  Chartink help: XX_S with Ichimoku, stochastic level and ADX direction rows
+2026-12-29  4c5a8cc  Signals & decisions: plain-words day summary and trade table per side instead of signal strips
+2026-12-29  2183c55  Signals & decisions: scan health, what happens at the next alert, and each stock's signal strip
+2026-12-29  cbcc798  Signals & decisions: quick-look cards per side and colour-coded entry/exit list
+2026-12-29  7265936  Signals & decisions: a row for every exit that happens between alerts (timeout, stop-loss, square-off)
+2026-12-29  98412c6  Missing-alert warnings name the side (SHORT / LONG) and scan; Telegram after 30 quiet minutes
+2026-12-29  d6d80d1  Chartink help: Williams %R setup picture
+2026-12-28  dcf6b17  Chartink help: XX_S short setup picture
+2026-12-28  d8a7288  Chartink help: XX_L stochastic setup picture
+2026-12-28  562ac29  Paper trial findings: day 2 (28 Dec)
+2026-12-25  592f02f  Simulator: replay short only or long only (Sides picker)
+2026-12-25  cc3a988  Research scripts: import os
+2026-12-25  c98144c  Research: 6-month finished-candle scan search with unseen test (no scan survived)
+2026-12-24  d0dab51  Groww 5-minute history downloader for research (monthly zips, resumable, Telegram)
+2026-12-24  49f9031  Trial findings day 1: live alerts vs backtest CSV
+2026-12-24  63ce11d  No new entry when one trade's charges alone would hit the daily loss limit; trial findings day 1
+2026-12-23  203c7a1  Simulator: keep the run's progress and report on disk, so a refresh or bot restart doesn't lose it
+2026-12-23  5079a70  Day pack: every evening (15:45) the day's trades, alerts and decisions, shadow signals, problems, trial record and 5-min candles go to Telegram as one file
+2026-12-23  42eb389  Dashboard: with MARGIN_FROM_BALANCE, exposure capacity and trade size come from the Groww balance
+2026-12-23  094142f  Trial baseline: trade size from the Groww balance
+2026-12-23  4f8ed0b  MARGIN_FROM_BALANCE: size each trade from the Groww free margin, spread over the open slots left
+2026-12-23  ed871c0  Record the paper trial baseline rules (trial from 24 Dec)
+2026-12-23  1c817b1  Dashboard: show PAPER on every trade while the bot is in paper mode, and on open paper longs too
+2026-12-23  527c239  Dashboard: tap a trade blotter column header to sort by it (tap again to reverse; remembered per browser)
+2026-12-23  199764a  Revert "Dashboard: tap a trade blotter column header to sort by it (tap again to reverse; remembered per browser)"
+2026-12-23  35bcf79  Revert "Dashboard: show PAPER on every trade while the bot is in paper mode, and on open paper longs too"
+2026-12-23  584f622  Revert "SHARED_SLOTS: paper longs and shorts share the TOTAL_MAX_OPEN slots"
+2026-12-23  449ba9e  SHARED_SLOTS: paper longs and shorts share the TOTAL_MAX_OPEN slots
+2026-12-23  cca9d8b  Dashboard: show PAPER on every trade while the bot is in paper mode, and on open paper longs too
+2026-12-23  a105c5d  Dashboard: tap a trade blotter column header to sort by it (tap again to reverse; remembered per browser)
+2026-12-22  844c66b  reset_dashboard (full): also clear the shadow table, the paper trial record and today's profit / loss locks
+2026-12-22  6a3e5b5  reset_dashboard --trades: also clear the paper longs' profit lock and both daily loss-limit marks
+2026-12-22  252083a  Dashboard: Day P&L box shows Short and Long (paper) separately under the total
+2026-12-22  ef354af  PROFIT_LOCK_STOPS_ALL: when the short side hits its profit lock, close the paper longs and stop them for the day too
+2026-12-21  fed76f2  scan_rebuild.py --final: calibrate, then replay 6 months with the best formula (labelled approximate below 80%)
+2026-12-21  78ad021  scan_rebuild.py: frozen price (circuit lock) is no signal; %K<%D needs a real gap; --calibrate tries DI/ATR smoothing and Aroon tie choices against live alerts; why() counts live days only
+2026-12-21  c4ecd65  scan_rebuild.py: when the check fails, list which condition on which timeframe makes each mismatch (rebuild_why.txt)
+2026-12-21  74258d2  scan_rebuild.py check: only days with Groww prices and stocks in the list; per-day match and top extra stocks
+2026-12-20  aa9076f  scan_rebuild.py: send the result to the bot's Telegram chat (summary + check and trades files); --send resends
+2026-12-20  1078324  scan_rebuild.py: rebuild X_SHORT from Groww 5-minute prices (forming candles), check against live alerts, replay months
+2026-12-20  918ed60  exit_compare.py grid: enter after 1-3 alerts in a row x exit after 1-5 missed alerts
+2026-12-20  209c057  exit_compare.py --no-profit-lock: replay with the profit lock off
+2026-12-20  8f4c076  exit_compare.py entry: replay logged days with entry rules (every stock / new only / 2 or 3 alerts in a row)
+2026-12-20  b139104  exit_compare.py: replay logged live-alert days with EXIT_AFTER_MISSED_ALERTS 1-5 (read-only)
+2026-12-20  2cc0677  Consolidated review of 20 Dec: aligned alert parsing, unhandled alerts expired, part-filled stops, late gate recheck, watchdog startup, finite settings
+2026-12-20  23b5c88  Third review of 20 Dec: order intent saved before sending, only explicit refusals clear an entry, superseded stop references watched
+2026-12-20  4c7a1bd  Second review of 20 Dec: restore late-fill position check, lost entry reply never re-sent, stale-price check after restart, lost stop watched through exit
+2026-12-20  41ace2e  Review of 20 Dec: no second stop-loss after a lost reply, pause entries on an unconfirmed entry order, block new risk on stale prices
+2026-12-20  dd350ca  Audit round 2: live margin check uses Groww's real margin per stock; stop retrying a stock whose entry failed twice today
+2026-12-20  eac8f4b  Failure audit fixes: lost entry replies, Telegram off the trading lock and never logging its token, loss limit with failed prices, watchdog restarts a stuck bot, no Simulator during live market hours
+2026-12-20  569da58  Safety fixes from an outside review: no double exits, restart-safe exits and loss limit, one miss per interval, paper id and same-stock fixes, honest simulator stops, trial checks
+2026-12-19  ac20069  Advisor: test daily loss limits of 1000, 1500 and 2000 in full replay
+2026-12-18  ca1d87c  Trade models: a run with one side only keeps the other side's remembered days in its model
+2026-12-18  04ba5b1  Short trade model: skip-losers model with memory for the short side
+2026-12-18  ef29cf3  Long model learns run after run; weekly long check every Friday
+2026-12-18  2b404d7  Long trade model: its own walk-forward model that skips longs it expects to lose
+2026-12-18  6da92c3  Long breakeven and trailing exits; best/worst price of every trade in the Simulator
+2026-12-18  3177516  Simulator: full-replay tests for the long start time, daily loss limit and 4-5 missed alerts
+2026-12-18  0dfd271  LONG_MAX_5DAY_RISE: skip longs on stocks that already rose a lot in 5 days
+2026-12-18  6c74b98  Paper longs and real trades never block each other
+2026-12-18  fe73887  LONG_PROFIT_LOCK: paper longs can have their own profit lock (0 = off)
+2026-12-18  68d311d  Long side mirrors the short rules
+2026-12-18  0b73bfa  LONG_PAPER: long side trades in real time on paper beside the short side
+2026-12-18  5c40bbd  Long paper replay: long alerts logged (never traded) and replayed every evening
+2026-12-18  cef01c2  Simulator keeps each stock's circuit band between runs
+2026-12-18  0ac3ede  Trial flags orders Groww rejected; Simulator tests 1 and 2 open slots
+2026-12-18  de5cbe8  Replays use the circuit limits the live bot really saw
+2026-12-18  9b28848  reset_dashboard.py --trades: clear trade history only, keep earlier alerts for the Simulator
+2026-12-18  79ae2bc  Automatic paper trial: daily self-check and replay to Telegram, weekly Simulator, go-live verdict
+2026-12-18  cbed8d7  Signal model learns within each alert; Chartink's order until a model exists
+2026-12-18  00594e3  Signal model: PICK_ORDER=model learns walk-forward from Groww-based signal features
+2026-12-18  476ff17  Scan regime: track signals that come without trigger prices (Chartink CSV replays) at Groww's price
+2026-12-18  da2c0b6  Scan regime (REGIME_LOOKBACK): track every signal as if traded alone and trade only while the scan's recent signals make money; Simulator carries it across days
+2026-12-17  dc98e99  SHORT_NIFTY_BELOW (pause shorts while Nifty is down) and MAX_ALERT_STOCKS (skip crowded alerts), both tested by the Simulator
+2026-12-17  7534d14  SKIP_LOWER_CIRCUIT_DAYS: skip a stock that hit its lower circuit on any of the last N trading days
+2026-12-17  bbbf21e  Long side: own open slots (LONG_MAX_OPEN), e.g. 2 short slots + 1 long slot
+2026-12-17  b659729  Revert today's changes (SKIP_AFTER_LOSSES, long own window/slots, simulator all-day rejections, LONG_MAX_5DAY_RISE_PCT): back to 2e8a445
+2026-12-17  57192e0  Longs: skip stocks that rose too much over the last 5 days (LONG_MAX_5DAY_RISE_PCT)
+2026-12-17  66442f2  Simulator: a stock Groww rejected live stays rejected for the rest of that day
+2026-12-17  e083e39  Long side: own entry window (LONG_ENTRY_START/END) and own open slots (LONG_MAX_OPEN)
+2026-12-17  2fba900  SKIP_AFTER_LOSSES: skip a stock whose last N trades lost (simulator carries trades across days)
+2026-12-16  2e8a445  Simulator: professional report layout (KPI strip, comparison table, numbered sections)
+2026-12-16  c9dc880  Simulator: say which stocks' circuits couldn't be checked
+2026-12-16  e9af361  Simulator: estimate circuit limits (that day's previous close ± the band from today's Groww quote), so circuit skips work in replays
+2026-12-16  33911d5  Circuit: CIRCUIT_GAP_PCT setting, and SKIP_CIRCUIT_TOUCHED skips stocks that touched the circuit today
+2026-12-16  487abf6  PICK_ORDER=day_volume: when several stocks are ready, enter the most shares traded today first
+2026-12-15  e1b1e79  Simulator: long export label no longer says test only; test short + long backtest with long on
+2026-12-15  0c564ac  Simulator: a long test while long is off live no longer caps shorts at 1 (FIRST_ONE_EACH_SIDE), so shorts match live
+2026-12-15  85bcd85  TARGET_PCT: close each trade once its price moves that % our way from the entry (before charges)
+2026-12-15  771ec06  PROFIT_LOCK: close every trade and stop for the day once today's running P&L reaches it
+2026-12-14  f8ebdd5  FIRST_ONE_EACH_SIDE: first trades 1 short + 1 long, then a free slot goes to either side
+2026-12-14  5e8a522  Tests: a full trading day with the long side on, using the live settings
+2026-12-14  a7da93a  Simulator: replay a 1-minute export only at the live alert times; suggestions no longer test stretch limits
+2026-12-14  630b51c  MAX_STRETCH: skip a stock that already moved this many normal daily ranges our way today (off by default)
+2026-12-14  209a3f6  Alert order check: send the summary and details file to Telegram
+2026-12-14  5fec0aa  Alert order check: read-only script testing how Chartink orders the stocks in an alert
+2026-12-14  77f05b3  PICK_ORDER: rank stocks ready together (simulator test; live stays on Chartink's order)
+2026-12-14  a0c9b23  Long side follows exactly the short side's rules
+2026-12-14  a315007  Simulator: test the long side while long trading stays off live
+2026-12-14  1479d8a  STOP_AFTER_PROFIT: no new trades once the day's booked profit reaches a target (off by default)
+2026-12-14  e06ba9a  Simulator: replay the entry orders Groww rejected live
+2026-12-14  219653c  Monitoring: morning ready check, unknown Groww positions, 70% loss warning, no-alert warning, weekly summary, server health
+2026-12-14  6ba4959  STATUS_TIMES: Telegram position report at set times on weekdays
+2026-12-14  e0da489  Telegram reports: /status command, 15:20 day summary, day P&L on each exit
+2026-12-14  452dc53  Watchdog: Telegram alert when the bot is down or stuck, with its open trades
+2026-12-14  ea5adbc  Skip stocks at their circuit limit; no stop-loss warning after Exit all in the Groww app
+2026-12-11  b51292e  Remove stretch filter, calm-market gate, long 5-day run and red-candle rules, break-even stop, profit targets; exit on signal always on
+2026-12-10  50e6f04  Simulator: accept the stop-limit price so its stop-losses are placed again
+2026-12-10  75c8443  Revert to b0983a0: remove second scan, two-scan simulator and SMI study
+2026-12-10  2756086  SMI study: save the report on the server and download it from the dashboard (Simulator tab) instead of printing it
+2026-12-10  4145c63  smi_study.py: SMI on 15/30/45/60-min at every short signal vs its profit/loss (read-only)
+2026-12-10  2765502  Simulator: replay scan 1 + scan 2 exports with priority, by-scan table; fix simulator stop-loss orders failing since the stop-limit change
+2026-12-10  ef854de  Second short scan with priority: /webhook-p2 (P2_ENABLED), acts PRIORITY_WAIT_SECONDS after its alert so scan 1 picks first
+2026-12-10  b0983a0  check_groww: drop the outdated ₹1,000 first-trade note; point to order_flow_check.py
+2026-12-10  b0670a1  Live-money safety audit: late fills, duplicate exit orders, blind orders, manual closes
+2026-12-10  666971f  Read the exit price from the real Groww position record, skipping the empty one Groww lists next to it
+2026-12-10  0a2a1db  Never read an unknown Groww product as 'flat'; order-flow check prints Groww's raw position fields
+2026-12-10  cbe23fa  order_flow_check.py: end-to-end 1-share test of entry, stop-loss, exit through the bot's code; reset_dashboard.py: back up and clear records
+2026-12-10  9d47bc1  Record trades closed in the Groww app at Groww's fill price; fix_trade.py to correct one
+2026-12-10  938df1f  Dashboard Alerts tab: live problem checks and a saved history of warnings and errors
+2026-12-10  dc7561f  Stop-loss as a stop-limit order within NSE's 3% range; replace rejected stops
+2026-12-10  653aab5  Notice trades closed by hand in the Groww app
+2026-12-10  af01a89  Fix exits stuck on Groww's CANCELLATION_REQUESTED stop-loss status
+2026-12-09  3b0c482  Revert the SHORT_PICK_BY_GAP pick order (back to Chartink's order)
+2026-12-09  9014c6b  Short side: optional pick order by biggest gap-up at the open (SHORT_PICK_BY_GAP)
+2026-12-09  4ba7819  Dashboard panic button: closes every open trade at market and stops new trades until Resume (kept across restarts); Telegram message; failed exits keep retrying
+2026-12-08  336287b  Simulator: report a stock's failed price requests only when it ended up with no prices (a fallback that worked is no longer shown as an error)
+2026-12-08  5d399d2  Day profit target (DAY_PROFIT_TARGET, off by default): once today's P&L (booked + open, after charges) reaches it, close every open trade and take no new trades today; survives restarts; Rules tab and advisor test it
+2026-12-08  d7bf5c8  Profit-target mode (PROFIT_TARGET_PCT, EXIT_ON_SIGNAL, off by default): close a trade at a fixed % profit, optionally hold through signal loss until target, stop-loss or square-off; no second trade that day in a stock that hit its target; Rules tab and advisor test it
+2026-12-08  a2a9417  Long red signal candle filter (LONG_SKIP_RED_CANDLE, off by default): skip a long when the 15-minute candle that triggered the alert closed below its open; recorded on every long, Simulator and advisor test it
+2026-12-07  68e7081  Long 5-day run limit (LONG_MAX_RUN_5D) and break-even stop (BREAKEVEN_AFTER_PCT / BREAKEVEN_LOCK_PCT), both off by default; Simulator records each long's 5-day run, advisor tests both; Rules tab lines
+2026-12-07  e15f2e6  Record Nifty at every entry (today's change and move since the open), shown on trades and in the Simulator, with an advisor table for longs; recorded only, not used to decide
+2026-12-07  8b59414  Groww check 10: no 15-minute candle request before the market opens (it failed when run after midnight)
+2026-12-07  0c150d0  Calm-market gate for shorts (SHORT_MIN_NIFTY_RANGE, off by default): no new shorts on a day when Nifty's 10-day average daily range is below the limit; Simulator records each short's Nifty range, advisor tests 0.8/0.9/1.0, Rules tab line, Groww check 12
+2026-12-07  dc6567f  Stretch filter (SHORT_MAX_STRETCH / LONG_MAX_STRETCH, off by default): skip a signal whose stock already moved too far today in normal daily ranges; Simulator records stretch, honours MAX_PRIOR_MOVE_PCT, gets yesterday's close at the 3-month edge; advisor tests stretch limits
+2026-12-07  86dabfa  Remove the pick score and the quality score (engine, settings, Rules tab, blotter, Simulator, advisor, tests)
+2026-12-07  8e0ae36  Simulator: retry Groww requests it refuses on long runs; check_prices.py compares Groww's two price services on real data; tests for long vs short runs
+2026-12-07  61a3b46  Simulator: keep Chartink's order in the every-signal run, so the advisor can test the pick score against it
+2026-12-07  16a1ff9  Show the pick score: its own line in the Rules tab, a Pick column in the Simulator's signal table, and under each stock in the trade blotter
+2026-12-07  501cbf9  Dashboard: day P&L % uses the margin each trade really used; 'first alert' wording when fresh-only is off
+2026-12-07  8ce9b5e  Pick score: take the cleanest move first when several signals come at once (PICK_BY=clean)
+2026-12-07  c6ce6b0  Rules tab: the quality score's checks and candle size, whether it filters, and the bot's code version
+2026-12-07  94aff44  Quality score follows your rules: time check uses your trade window, 'first' counts the alerts in a row as one run
+2026-12-07  f3cb691  Quality score on 5-minute candles for 5-minute alerts; the Simulator scores every signal and tests quality filters
+2026-12-07  d1a968d  Rules tab: show the short and long trade windows separately
+2026-12-07  fc0bf9b  New setting NO_REENTRY_AFTER_LOSS: no second trade today in a stock whose trade lost
+2026-12-07  f42be29  Simulator tables: tap a column to sort (rules tested, day by day, breakdowns); halves in their own columns
+2026-12-07  4afcc44  How to improve: ideas from patterns no tested setting covers, plus more angles
+2026-12-07  2db366f  New setting EXIT_AFTER_MISSED_ALERTS: close a trade only after its stock is missing from N alerts in a row
+2026-12-06  b47b1dd  Trade limits: 0 means no limit; Rules tab and cards say so
+2026-12-06  2b21a7d  Rules tab: each side shows the limit that really applies (capped by the long + short limit)
+2026-12-06  dfdad71  Simulator: taken trades show how your rules closed them; suggestions ignore one-lucky-day gains
+2026-12-06  a362f7e  Suggestions: nothing is STRONG on runs under 20 days or 30 trades
+2026-12-06  903faed  Suggestions also test entry and exit rules with a full replay
+2026-12-06  f608615  Simulator: automatic suggestions to improve the rules, and the run seen from several angles
+2026-12-06  bc9a229  TOTAL_LOSSES_ALLOWED: stop entering after this many losing trades today (long + short)
+2026-12-06  033841e  TOTAL_INITIAL_TRADES=0: keep the stop-after-a-loss rule without the one-at-a-time step
+2026-12-06  838b4b2  Short confirm setting and keep-going-until-a-loss for long + short together
+2026-12-05  bdcbe88  Long + short limits together: TOTAL_MAX_OPEN and TOTAL_MAX_PER_DAY
+2026-12-05  0800fe0  Simulator: read the candle size from an uploaded Chartink export
+2026-12-04  ec9ecdf  Groww health: dashboard badge turns red with the error when Groww stops answering; Telegram warning after 2 minutes and when it is back
+2026-12-04  98d4791  Groww login: renew a token from before 6:05 AM IST, and log in again and retry once when Groww rejects the token
+2026-12-03  8729860  Dashboard: exposure capacity is the paper capital in paper mode
+2026-12-03  31f98bb  PAPER_CAPITAL: paper account holds a set amount of margin like the Groww account; entries that don't fit are skipped (bot and Simulator)
+2026-12-03  8a794f4  MARGIN_FROM_GROWW: size each trade with Groww's own intraday margin for that stock (its real leverage), in the bot and the Simulator
+2026-12-03  e414cba  Simulator: remove the 'only when a new stock appears' replay entirely; every candle is an alert; results show the code version
+2026-12-03  18486aa  SIGNAL_TIMEOUT_MINUTES=off turns off the no-signal timeout exit
+2026-12-03  3f53b5c  Simulator: default back to every-candle replay; mark new-stock-only mode as unverified
+2026-12-03  f38b25a  Simulator: replay Chartink exports the way live Chartink alerts arrive (only when a new stock appears)
+2026-12-03  f4db774  Simulator: skip single Groww candles with missing prices instead of rejecting the whole stock
+2026-12-03  0b5eee0  Simulator: 'every signal' no longer stops after a losing trade (the until-a-loss rule only applies to your rules); name that skip reason
+2026-12-03  0e31ab3  Simulator: use the older Groww candle call first (as before); the newer call only when the older has nothing for the day
+2026-12-03  181e7d4  Simulator: only accept Groww candles that are on the simulated day; fall back across calls; show why prices were missing
+2026-12-03  b9db816  Simulator: up to 90 trading days per run; fetch prices with Groww's newer candle call
+2026-12-03  48e57d6  Simulator table: no example text inside the filter boxes (it looked like an active filter); explain filtering above the table
+2026-12-03  c637cf2  Simulator: sort and filter the 'Every signal' table by any column
+2026-12-03  eb55d7e  Long side can have its own entry window (LONG_ENTRY_START / LONG_ENTRY_END)
+2026-12-03  15cfdde  Keep trading until a loss: first N trades freely, then one at a time, stop after a losing trade
+2026-12-02  9a51cec  Long side: when several longs are ready, take the biggest volume surge first
+2026-12-02  044a474  Revert "Exits: profit target, hold through signal drop, time exit, separate long stop"
+2026-12-02  f77cc7a  Revert "Trend mode: book part at the target, ride the rest until the signal ends"
+2026-12-02  8d18ed8  Trend mode: book part at the target, ride the rest until the signal ends
+2026-12-02  33618e8  Exits: profit target, hold through signal drop, time exit, separate long stop
+2026-12-02  c1e3465  Simulator: low memory on long runs, and a Stop button
+2026-12-02  04316bd  Simulator: include weak signals, name quality skips, show price-data coverage
+2026-12-02  2623f38  Simulator: download the full results as a JSON file
+2026-12-02  3da5a17  Simulator: replay uploaded Chartink exports with Groww prices
+2026-12-02  bc29510  Add a quality score for long signals and a separate long filter
+2026-12-02  962eacc  Add a quality score (0-6) for fresh short signals, with an optional filter
+2026-12-02  3174ae4  Drop the GitHub reports push; keep the date-range Report
+2026-12-02  1242230  Reports: give git a HOME and never prompt for a password
+2026-12-02  c74ae48  Reports: never show a token from the remote URL in errors
+2026-12-02  db2b392  Daily reports pushed to a git branch, and range reports
+2026-12-02  2bd8c52  Simulator: plain-language summary of what happened
+2026-12-02  23ba423  Simulator: run over a date range
+2026-12-02  e96fb2f  Simulator: every signal of the day, taken or missed, and why
+2026-12-01  0b090fa  Add SECOND_ONLY_AFTER_WIN for the short side
+2026-12-01  6ca2cdc  Add DECISION_START: ignore earlier alerts for fresh and in-a-row checks
+2026-12-01  c73e605  Make the Chartink alert interval a setting
+2026-12-01  9e525e8  Add a one-tap day report to the dashboard
+2026-11-30  71581f3  Add a daily loss limit
+2026-11-30  6c40134  Simulator: show the decision on every alert
+2026-11-30  7f94ae6  Say which fresh signals were skipped and why
+2026-11-30  543d849  Add a Simulator tab to the dashboard
+2026-11-30  6f5ff24  Add a one-day replay of logged alerts with Groww 1-minute prices
+2026-11-30  f628787  Rebuild the dashboard as a live trading terminal
+2026-11-30  16f42fc  Use Groww for a margin check and an account summary
+2026-11-30  49a5a22  Add a paper test trade on live Groww prices (no order, no database)
+2026-11-30  e86436f  Add a read-only Groww API check script
+2026-11-30  191ecc3  Cache Groww live prices for 15 seconds
+2026-11-30  077f709  Record an exit price even without a live Groww price
+2026-11-30  1a8b049  Paper mode: don't fake a stop-loss fill after a restart
+2026-11-30  b30bb71  Dashboard: show running P&L of open trades prominently
+2026-11-29  1f0c3ab  Add trade-tracking dashboard page
+2026-11-29  b4b5ae7  Add last-30-day backtest with 2 lakh total margin
+2026-11-29  403a952  Add backtest of the bot on the 18-27 Nov signal files
+2026-11-29  85415bd  Add all-days backtest of the current bot (short + 1 long a day)
+2026-11-29  cef04ff  Add last-30-day backtest at 50,000 margin per trade
+2026-11-29  7aebf82  Add last-30-day backtest: current short bot plus one long a day
+2026-11-29  bf19368  Add a long side next to the short bot: one long a day after 30 minutes
+2026-11-29  81671fe  Add last-30-day report: current short bot vs plan 2
+2026-11-29  83d0d04  Add last-29-day backtest: plan 2 plus afternoon trades while winning
+2026-11-29  c206ff4  Add plan 2 backtest (two morning trades a day, either side), last 29 days
+2026-11-29  40bc349  Add backtest: one short and one long (new scan, 30-min rule) a day
+2026-11-29  4c92f14  Add backtest of the modified long scan with the 30-minute entry rule
+2026-11-29  b6f48a3  Add last-15-day backtest: one short and one long trade a day
+2026-11-29  8e565db  Add backtest of the long version of the strategy (60 days)
+2026-11-29  2bcda1c  Add a record-only webhook for testing a 5-minute alert
+2026-11-29  09d85a6  Add last-15-day backtest for the wider large+mid cap scan
+2026-11-28  aec5a55  Allow 2 trades open at the same time and 4 a day
+2026-11-28  3532d45  Add day-by-day and trade-by-trade backtest for 2 open trades, 4 a day
+2026-11-28  4c00f81  Add list of every fresh signal and what Option A did with it
+2026-11-28  be2e6b3  Add Option B backtest trade list (53 days)
+2026-11-28  96983b8  Add Option A backtest trade list (53 days)
+2026-11-28  97362ba  Switch defaults to Option A: 9:45-11:30 fresh signals, up to 2 trades a day
+2026-11-28  4d974b0  Add backtest trade list for the current bot rules (with the 3% rule)
+2026-11-28  ad454a7  Skip fresh signals on stocks already down more than 3% today
+2026-11-28  2ecae67  Enter only fresh signals in the 10:15-11:15 morning window
+2026-11-28  274cb65  Add a 2% emergency stop-loss order after each entry
+2026-11-28  9ad3c15  Add backtest trade list for the one-trade-a-day rules
+2026-11-28  721ff91  Trade only the first signal of the day, from the 10:00 candle
+2026-11-28  8410c7e  Add 20-day backtest trade list for the Chartink short strategy
+2026-11-27  e854f11  Default the signal timeout to 16 minutes for 15-minute candles
+2026-11-27  0da4540  Size trades from a fixed margin per trade at intraday leverage
+2026-11-27  153f523  Trade on Chartink signal presence: one short at a time, exit when signal stops
+2026-11-27  31ec22c  Add Chartink to Groww intraday trading bot

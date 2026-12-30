@@ -1,0 +1,3900 @@
+{
+ "exported_at": "2026-12-16T19:23:32.427Z",
+ "rules": {
+  "alert_interval": 5,
+  "books": {
+   "long": {
+    "confirm": 1,
+    "initial": 2,
+    "max_open": 999,
+    "max_per_day": 999,
+    "pick": "day_volume",
+    "second_only_after_win": false,
+    "side": "BUY",
+    "stop_after_loss": false,
+    "window": "09:30–14:30"
+   },
+   "main": {
+    "confirm": 1,
+    "initial": 2,
+    "max_open": 999,
+    "max_per_day": 999,
+    "pick": "day_volume",
+    "second_only_after_win": false,
+    "side": "SELL",
+    "stop_after_loss": false,
+    "window": "09:30–14:30"
+   }
+  },
+  "code_version": "487abf6",
+  "decision_start": null,
+  "exit_after_missed": 2,
+  "first_one_each_side": false,
+  "fresh_only": false,
+  "max_prior_move_pct": 0,
+  "max_stretch": 0,
+  "no_reentry_after_loss": true,
+  "profit_lock": 0,
+  "square_off": "15:15",
+  "stop_after_profit": 5000,
+  "stop_loss_pct": 1.5,
+  "target_pct": 0,
+  "timeout_min": 11,
+  "total_initial": 0,
+  "total_losses_allowed": 2,
+  "total_max_open": 2,
+  "total_max_per_day": 0,
+  "total_stop_after_loss": false,
+  "window": "09:30–14:30"
+ },
+ "settings": {
+  "margin_per_trade": 40000,
+  "leverage": 5,
+  "margin_from_groww": false
+ },
+ "result": {
+  "advice": {
+   "base": {
+    "drawdown": -981,
+    "first_half": 589,
+    "net": 3710,
+    "second_half": 3121,
+    "trades": 17,
+    "win_rate": 53,
+    "worst_day": -981
+   },
+   "base_full": {
+    "drawdown": -981,
+    "first_half": 589,
+    "net": 3710,
+    "second_half": 3121,
+    "trades": 17,
+    "win_rate": 53,
+    "worst_day": -981
+   },
+   "caveats": [
+    "Only 17 trades on 5 days: differences of a few thousand rupees can be luck. Run 2–3 months for firmer answers. Nothing is marked STRONG on so few days.",
+    "Not suggested, because the gain came from one day only: Max 4 trades open at a time (+₹1,977 overall, +₹1,977 of it on 2026-12-15); Trades from 09:45 (+₹1,481 overall, +₹1,480 of it on 2026-12-15); Max 3 trades open at a time (+₹1,307 overall, +₹1,307 of it on 2026-12-15); Only fresh signals (+₹676 overall, +₹676 of it on 2026-12-15).",
+    "Chartink's backtest file can differ from the alerts sent live, so live results will differ too."
+   ],
+   "days": 5,
+   "exit_tests": [
+    {
+     "best_day": "2026-12-14",
+     "best_day_gain": 1925,
+     "change": "don't close a trade just because no alert came (it still closes when an alert leaves the stock out)",
+     "confidence": "possible",
+     "delta": 6467,
+     "drawdown": 0,
+     "first_half": 2758,
+     "full": true,
+     "net": 10177,
+     "second_half": 7419,
+     "settings": {
+      "SIGNAL_TIMEOUT_MINUTES": "off"
+     },
+     "title": "No 'missing alert' timeout",
+     "trades": 15,
+     "win_rate": 67,
+     "worst_day": 910
+    },
+    {
+     "best_day": "2026-12-11",
+     "best_day_gain": 639,
+     "change": "enter after 3 alerts in a row instead of 1",
+     "confidence": "possible",
+     "delta": 1202,
+     "drawdown": -610,
+     "first_half": 1599,
+     "full": true,
+     "net": 4912,
+     "second_half": 3313,
+     "settings": {
+      "CONFIRM_ALERTS": "3"
+     },
+     "title": "Trades: enter after 3 alerts in a row",
+     "trades": 16,
+     "win_rate": 62,
+     "worst_day": -610
+    },
+    {
+     "best_day": "2026-12-15",
+     "best_day_gain": 676,
+     "change": "enter only stocks that weren't in the alert before",
+     "delta": 676,
+     "drawdown": -981,
+     "first_half": 589,
+     "full": true,
+     "lucky": true,
+     "net": 4386,
+     "second_half": 3797,
+     "settings": {
+      "FRESH_SIGNAL_ONLY": "true"
+     },
+     "title": "Only fresh signals",
+     "trades": 16,
+     "win_rate": 56,
+     "worst_day": -981
+    },
+    {
+     "best_day": "2026-12-16",
+     "best_day_gain": 336,
+     "change": "close a trade after 11 min without an alert instead of 6",
+     "delta": 655,
+     "drawdown": -1310,
+     "first_half": 305,
+     "full": true,
+     "lucky": true,
+     "net": 4365,
+     "second_half": 4060,
+     "settings": {
+      "SIGNAL_TIMEOUT_MINUTES": "11"
+     },
+     "title": "Wait 11 min for a missing alert",
+     "trades": 17,
+     "win_rate": 53,
+     "worst_day": -1310
+    },
+    {
+     "best_day": "2026-12-09",
+     "best_day_gain": 0,
+     "change": "stop-loss at 1% instead of 1.5%",
+     "delta": 0,
+     "drawdown": -981,
+     "first_half": 589,
+     "full": true,
+     "net": 3710,
+     "second_half": 3121,
+     "settings": {
+      "STOP_LOSS_PCT": "1"
+     },
+     "title": "Stop-loss 1%",
+     "trades": 17,
+     "win_rate": 53,
+     "worst_day": -981
+    },
+    {
+     "best_day": "2026-12-09",
+     "best_day_gain": 0,
+     "change": "stop-loss at 2% instead of 1.5%",
+     "delta": 0,
+     "drawdown": -981,
+     "first_half": 589,
+     "full": true,
+     "net": 3710,
+     "second_half": 3121,
+     "settings": {
+      "STOP_LOSS_PCT": "2"
+     },
+     "title": "Stop-loss 2%",
+     "trades": 17,
+     "win_rate": 53,
+     "worst_day": -981
+    },
+    {
+     "best_day": "2026-12-09",
+     "best_day_gain": 0,
+     "change": "stop-loss at 2.5% instead of 1.5%",
+     "delta": 0,
+     "drawdown": -981,
+     "first_half": 589,
+     "full": true,
+     "net": 3710,
+     "second_half": 3121,
+     "settings": {
+      "STOP_LOSS_PCT": "2.5"
+     },
+     "title": "Stop-loss 2.5%",
+     "trades": 17,
+     "win_rate": 53,
+     "worst_day": -981
+    },
+    {
+     "best_day": "2026-12-09",
+     "best_day_gain": 0,
+     "change": "stop-loss at 3% instead of 1.5%",
+     "delta": 0,
+     "drawdown": -981,
+     "first_half": 589,
+     "full": true,
+     "net": 3710,
+     "second_half": 3121,
+     "settings": {
+      "STOP_LOSS_PCT": "3"
+     },
+     "title": "Stop-loss 3%",
+     "trades": 17,
+     "win_rate": 53,
+     "worst_day": -981
+    },
+    {
+     "best_day": "2026-12-09",
+     "best_day_gain": 0,
+     "change": "when several stocks are ready at once: in Chartink's order first instead of the highest volume today",
+     "delta": 0,
+     "drawdown": -981,
+     "first_half": 589,
+     "full": true,
+     "net": 3710,
+     "second_half": 3121,
+     "settings": {
+      "PICK_ORDER": "list"
+     },
+     "title": "Pick in Chartink's order",
+     "trades": 17,
+     "win_rate": 53,
+     "worst_day": -981
+    },
+    {
+     "best_day": "2026-12-09",
+     "best_day_gain": 0,
+     "change": "when several stocks are ready at once: the stock that moved most our way today first instead of the highest volume today",
+     "delta": 0,
+     "drawdown": -981,
+     "first_half": 589,
+     "full": true,
+     "net": 3710,
+     "second_half": 3121,
+     "settings": {
+      "PICK_ORDER": "fallen_most"
+     },
+     "title": "Pick the stock that moved most our way today",
+     "trades": 17,
+     "win_rate": 53,
+     "worst_day": -981
+    },
+    {
+     "best_day": "2026-12-09",
+     "best_day_gain": 0,
+     "change": "when several stocks are ready at once: the stock that moved least our way today first instead of the highest volume today",
+     "delta": 0,
+     "drawdown": -981,
+     "first_half": 589,
+     "full": true,
+     "net": 3710,
+     "second_half": 3121,
+     "settings": {
+      "PICK_ORDER": "fallen_least"
+     },
+     "title": "Pick the stock that moved least our way today",
+     "trades": 17,
+     "win_rate": 53,
+     "worst_day": -981
+    },
+    {
+     "best_day": "2026-12-09",
+     "best_day_gain": 0,
+     "change": "when several stocks are ready at once: the biggest volume surge first instead of the highest volume today",
+     "delta": 0,
+     "drawdown": -981,
+     "first_half": 589,
+     "full": true,
+     "net": 3710,
+     "second_half": 3121,
+     "settings": {
+      "PICK_ORDER": "volume"
+     },
+     "title": "Pick the biggest volume surge",
+     "trades": 17,
+     "win_rate": 53,
+     "worst_day": -981
+    },
+    {
+     "best_day": "2026-12-09",
+     "best_day_gain": 0,
+     "change": "no new trades once the day's booked profit reaches ₹3,000",
+     "delta": 0,
+     "drawdown": -981,
+     "first_half": 589,
+     "full": true,
+     "net": 3710,
+     "second_half": 3121,
+     "settings": {
+      "STOP_AFTER_PROFIT": "3000"
+     },
+     "title": "Stop new trades after ₹3,000 profit",
+     "trades": 17,
+     "win_rate": 53,
+     "worst_day": -981
+    },
+    {
+     "best_day": "2026-12-09",
+     "best_day_gain": 0,
+     "change": "no new trades once the day's booked profit reaches ₹7,000",
+     "delta": 0,
+     "drawdown": -981,
+     "first_half": 589,
+     "full": true,
+     "net": 3710,
+     "second_half": 3121,
+     "settings": {
+      "STOP_AFTER_PROFIT": "7000"
+     },
+     "title": "Stop new trades after ₹7,000 profit",
+     "trades": 17,
+     "win_rate": 53,
+     "worst_day": -981
+    },
+    {
+     "best_day": "2026-12-09",
+     "best_day_gain": 0,
+     "change": "keep trading after ₹5,000 profit",
+     "delta": 0,
+     "drawdown": -981,
+     "first_half": 589,
+     "full": true,
+     "net": 3710,
+     "second_half": 3121,
+     "settings": {
+      "STOP_AFTER_PROFIT": "0"
+     },
+     "title": "No profit stop",
+     "trades": 17,
+     "win_rate": 53,
+     "worst_day": -981
+    },
+    {
+     "best_day": "2026-12-09",
+     "best_day_gain": 0,
+     "change": "close every trade and stop once the day's P&L (booked + open) reaches ₹3,000",
+     "delta": 0,
+     "drawdown": -981,
+     "first_half": 589,
+     "full": true,
+     "net": 3710,
+     "second_half": 3121,
+     "settings": {
+      "PROFIT_LOCK": "3000"
+     },
+     "title": "Close all at ₹3,000 day profit",
+     "trades": 17,
+     "win_rate": 53,
+     "worst_day": -981
+    },
+    {
+     "best_day": "2026-12-09",
+     "best_day_gain": 0,
+     "change": "close every trade and stop once the day's P&L (booked + open) reaches ₹4,000",
+     "delta": 0,
+     "drawdown": -981,
+     "first_half": 589,
+     "full": true,
+     "net": 3710,
+     "second_half": 3121,
+     "settings": {
+      "PROFIT_LOCK": "4000"
+     },
+     "title": "Close all at ₹4,000 day profit",
+     "trades": 17,
+     "win_rate": 53,
+     "worst_day": -981
+    },
+    {
+     "best_day": "2026-12-09",
+     "best_day_gain": 0,
+     "change": "close every trade and stop once the day's P&L (booked + open) reaches ₹6,000",
+     "delta": 0,
+     "drawdown": -981,
+     "first_half": 589,
+     "full": true,
+     "net": 3710,
+     "second_half": 3121,
+     "settings": {
+      "PROFIT_LOCK": "6000"
+     },
+     "title": "Close all at ₹6,000 day profit",
+     "trades": 17,
+     "win_rate": 53,
+     "worst_day": -981
+    },
+    {
+     "best_day": "2026-12-09",
+     "best_day_gain": 0,
+     "change": "close each trade once its price moves 1.5% your way",
+     "delta": 0,
+     "drawdown": -981,
+     "first_half": 589,
+     "full": true,
+     "net": 3710,
+     "second_half": 3121,
+     "settings": {
+      "TARGET_PCT": "1.5"
+     },
+     "title": "Take profit at 1.5%",
+     "trades": 17,
+     "win_rate": 53,
+     "worst_day": -981
+    },
+    {
+     "best_day": "2026-12-09",
+     "best_day_gain": 0,
+     "change": "close each trade once its price moves 1% your way",
+     "delta": -184,
+     "drawdown": -981,
+     "first_half": 589,
+     "full": true,
+     "net": 3526,
+     "second_half": 2937,
+     "settings": {
+      "TARGET_PCT": "1"
+     },
+     "title": "Take profit at 1%",
+     "trades": 17,
+     "win_rate": 53,
+     "worst_day": -981
+    },
+    {
+     "best_day": "2026-12-14",
+     "best_day_gain": 329,
+     "change": "close a trade once its stock is missing from 3 alerts in a row instead of 2",
+     "delta": -490,
+     "drawdown": -1310,
+     "first_half": -160,
+     "full": true,
+     "net": 3220,
+     "second_half": 3380,
+     "settings": {
+      "EXIT_AFTER_MISSED_ALERTS": "3"
+     },
+     "title": "Exit after 3 missed alerts",
+     "trades": 17,
+     "win_rate": 47,
+     "worst_day": -1310
+    },
+    {
+     "best_day": "2026-12-11",
+     "best_day_gain": 232,
+     "change": "enter after 2 alerts in a row instead of 1",
+     "delta": -500,
+     "drawdown": -1022,
+     "first_half": 821,
+     "full": true,
+     "net": 3210,
+     "second_half": 2388,
+     "settings": {
+      "CONFIRM_ALERTS": "2"
+     },
+     "title": "Trades: enter after 2 alerts in a row",
+     "trades": 18,
+     "win_rate": 50,
+     "worst_day": -1022
+    },
+    {
+     "best_day": "2026-12-09",
+     "best_day_gain": 0,
+     "change": "close all trades at 15:00 instead of 15:15",
+     "delta": -949,
+     "drawdown": -981,
+     "first_half": 589,
+     "full": true,
+     "net": 2761,
+     "second_half": 2172,
+     "settings": {
+      "SQUARE_OFF_TIME": "15:00"
+     },
+     "title": "Close everything at 15:00",
+     "trades": 17,
+     "win_rate": 53,
+     "worst_day": -981
+    },
+    {
+     "best_day": "2026-12-15",
+     "best_day_gain": 329,
+     "change": "close a trade once its stock is missing from 1 alert in a row instead of 2",
+     "delta": -1623,
+     "drawdown": -981,
+     "first_half": -31,
+     "full": true,
+     "net": 2087,
+     "second_half": 2118,
+     "settings": {
+      "EXIT_AFTER_MISSED_ALERTS": "1"
+     },
+     "title": "Exit after 1 missed alert",
+     "trades": 15,
+     "win_rate": 40,
+     "worst_day": -981
+    },
+    {
+     "best_day": "2026-12-09",
+     "best_day_gain": 0,
+     "change": "close each trade once its price moves 0.5% your way",
+     "delta": -1655,
+     "drawdown": -981,
+     "first_half": 489,
+     "full": true,
+     "net": 2055,
+     "second_half": 1566,
+     "settings": {
+      "TARGET_PCT": "0.5"
+     },
+     "title": "Take profit at 0.5%",
+     "trades": 19,
+     "win_rate": 47,
+     "worst_day": -981
+    },
+    {
+     "best_day": "2026-12-09",
+     "best_day_gain": 0,
+     "change": "1 trade per side until a trade of the day has closed, then either side",
+     "delta": -1687,
+     "drawdown": -1747,
+     "first_half": 485,
+     "full": true,
+     "net": 2023,
+     "second_half": 1539,
+     "settings": {
+      "FIRST_ONE_EACH_SIDE": "true"
+     },
+     "title": "First trades: 1 short + 1 long",
+     "trades": 17,
+     "win_rate": 41,
+     "worst_day": -1747
+    },
+    {
+     "best_day": "2026-12-09",
+     "best_day_gain": 0,
+     "change": "close all trades at 14:30 instead of 15:15",
+     "delta": -2716,
+     "drawdown": -1310,
+     "first_half": 589,
+     "full": true,
+     "net": 994,
+     "second_half": 405,
+     "settings": {
+      "SQUARE_OFF_TIME": "14:30"
+     },
+     "title": "Close everything at 14:30",
+     "trades": 17,
+     "win_rate": 47,
+     "worst_day": -1039
+    }
+   ],
+   "fine": [
+    "Exit after missed alerts",
+    "First trades 1 + 1",
+    "Profit lock",
+    "Profit target",
+    "STOP_AFTER_PROFIT",
+    "Second trade in a stock that lost",
+    "Short window end",
+    "Square-off time",
+    "Stop after losses",
+    "Stop-loss %",
+    "Trades a day",
+    "Trading both sides",
+    "Which stock first"
+   ],
+   "halves": [
+    "2026-12-09 to 2026-12-11",
+    "2026-12-14 to 2026-12-16"
+   ],
+   "ideas": [],
+   "margin_per_trade": 40000,
+   "matched": 17,
+   "need": 500,
+   "perspectives": [
+    {
+     "note": "",
+     "rows": [
+      {
+       "avg": 218,
+       "count": 17,
+       "label": "short",
+       "net": 3710,
+       "win_rate": 53
+      }
+     ],
+     "title": "Long vs short (your trades)"
+    },
+    {
+     "note": "Best: 14:00 – 15:00 (67% won, ₹+376 a trade). Worst: 10:00 – 11:00 (50% won, ₹+15 a trade).",
+     "rows": [
+      {
+       "avg": 449,
+       "count": 4,
+       "label": "09:00 – 10:00",
+       "net": 1797,
+       "win_rate": 50
+      },
+      {
+       "avg": 15,
+       "count": 6,
+       "label": "10:00 – 11:00",
+       "net": 87,
+       "win_rate": 50
+      },
+      {
+       "avg": 246,
+       "count": 4,
+       "label": "11:00 – 12:00",
+       "net": 983,
+       "win_rate": 50
+      },
+      {
+       "avg": -354,
+       "count": 1,
+       "label": "12:00 – 13:00",
+       "net": -354,
+       "win_rate": 0
+      },
+      {
+       "avg": -19,
+       "count": 2,
+       "label": "13:00 – 14:00",
+       "net": -38,
+       "win_rate": 50
+      },
+      {
+       "avg": 376,
+       "count": 9,
+       "label": "14:00 – 15:00",
+       "net": 3386,
+       "win_rate": 67
+      }
+     ],
+     "title": "Time of entry (every signal)"
+    },
+    {
+     "note": "Best: up to 30 min (83% won, ₹+271 a trade). Worst: 30 min – 1 hour (0% won, ₹-421 a trade). You can't know this when you enter, but it shows where the money comes from: a few trades that run for hours. Exits that close trades early cut those winners.",
+     "rows": [
+      {
+       "avg": 271,
+       "count": 6,
+       "label": "up to 30 min",
+       "net": 1626,
+       "win_rate": 83
+      },
+      {
+       "avg": -421,
+       "count": 7,
+       "label": "30 min – 1 hour",
+       "net": -2949,
+       "win_rate": 0
+      },
+      {
+       "avg": 1258,
+       "count": 4,
+       "label": "1 – 2 hours",
+       "net": 5033,
+       "win_rate": 100
+      }
+     ],
+     "title": "How long the trade lasted (your trades)"
+    },
+    {
+     "note": "",
+     "rows": [
+      {
+       "avg": 1546,
+       "count": 2,
+       "label": "15:15 square-off",
+       "net": 3091,
+       "win_rate": 100
+      },
+      {
+       "avg": 108,
+       "count": 4,
+       "label": "missing from 2 alerts",
+       "net": 432,
+       "win_rate": 50
+      },
+      {
+       "avg": 17,
+       "count": 11,
+       "label": "no signal for 11 min",
+       "net": 187,
+       "win_rate": 45
+      }
+     ],
+     "title": "How the trade ended (your trades)"
+    },
+    {
+     "note": "Best: Mon (80% won, ₹+402 a trade). Worst: Wed (40% won, ₹+70 a trade).",
+     "rows": [
+      {
+       "avg": 402,
+       "count": 5,
+       "label": "Mon",
+       "net": 2011,
+       "win_rate": 80
+      },
+      {
+       "avg": -55,
+       "count": 4,
+       "label": "Tue",
+       "net": -220,
+       "win_rate": 25
+      },
+      {
+       "avg": 70,
+       "count": 5,
+       "label": "Wed",
+       "net": 348,
+       "win_rate": 40
+      },
+      {
+       "avg": 523,
+       "count": 3,
+       "label": "Fri",
+       "net": 1570,
+       "win_rate": 67
+      }
+     ],
+     "title": "Day of the week (your trades)"
+    },
+    {
+     "note": "",
+     "rows": [
+      {
+       "avg": 201,
+       "count": 5,
+       "label": "trade #1",
+       "net": 1005,
+       "win_rate": 60
+      },
+      {
+       "avg": -270,
+       "count": 4,
+       "label": "trade #2",
+       "net": -1080,
+       "win_rate": 25
+      },
+      {
+       "avg": 719,
+       "count": 4,
+       "label": "trade #3",
+       "net": 2874,
+       "win_rate": 75
+      },
+      {
+       "avg": 228,
+       "count": 4,
+       "label": "trade #4 or later",
+       "net": 911,
+       "win_rate": 50
+      }
+     ],
+     "title": "Order in the day (your trades)"
+    },
+    {
+     "note": "Best: under 0.3x (83% won, ₹+551 a trade). Worst: 0.3x – 0.6x (36% won, ₹+81 a trade). Stretch = how far the stock already moved your way today, in normal daily ranges.",
+     "rows": [
+      {
+       "avg": 551,
+       "count": 6,
+       "label": "under 0.3x",
+       "net": 3307,
+       "win_rate": 83
+      },
+      {
+       "avg": 81,
+       "count": 14,
+       "label": "0.3x – 0.6x",
+       "net": 1139,
+       "win_rate": 36
+      },
+      {
+       "avg": 138,
+       "count": 4,
+       "label": "0.6x – 1x",
+       "net": 551,
+       "win_rate": 75
+      },
+      {
+       "avg": 433,
+       "count": 2,
+       "label": "over 1x",
+       "net": 865,
+       "win_rate": 50
+      }
+     ],
+     "title": "Stretch at entry, shorts (every signal)"
+    },
+    {
+     "note": "A low range = a calm market where stocks barely move.",
+     "rows": [
+      {
+       "avg": 225,
+       "count": 26,
+       "label": "1% – 1.2%",
+       "net": 5862,
+       "win_rate": 54
+      }
+     ],
+     "title": "Nifty's 10-day daily range, shorts (every signal)"
+    },
+    {
+     "note": "",
+     "rows": [
+      {
+       "avg": 221,
+       "count": 15,
+       "label": "first time that day",
+       "net": 3313,
+       "win_rate": 53
+      },
+      {
+       "avg": 199,
+       "count": 2,
+       "label": "again, after it won",
+       "net": 397,
+       "win_rate": 50
+      }
+     ],
+     "title": "Same stock again the same day (your trades)"
+    },
+    {
+     "note": "Best: ₹500 – 2,000 (80% won, ₹+543 a trade). Worst: ₹100 – 500 (38% won, ₹+82 a trade).",
+     "rows": [
+      {
+       "avg": 84,
+       "count": 4,
+       "label": "under ₹100",
+       "net": 337,
+       "win_rate": 50
+      },
+      {
+       "avg": 82,
+       "count": 8,
+       "label": "₹100 – 500",
+       "net": 656,
+       "win_rate": 38
+      },
+      {
+       "avg": 543,
+       "count": 5,
+       "label": "₹500 – 2,000",
+       "net": 2717,
+       "win_rate": 80
+      }
+     ],
+     "title": "Stock price (your trades)"
+    },
+    {
+     "note": "No stock was traded often enough to judge it on its own.",
+     "rows": [
+      {
+       "avg": 338,
+       "count": 3,
+       "label": "LLOYDSENT",
+       "net": 1014,
+       "win_rate": 67
+      },
+      {
+       "avg": -197,
+       "count": 2,
+       "label": "HINDCOPPER",
+       "net": -394,
+       "win_rate": 0
+      },
+      {
+       "avg": -981,
+       "count": 1,
+       "label": "GENUSPOWER",
+       "net": -981,
+       "win_rate": 0
+      },
+      {
+       "avg": -676,
+       "count": 1,
+       "label": "NSLNISP",
+       "net": -676,
+       "win_rate": 0
+      },
+      {
+       "avg": -590,
+       "count": 1,
+       "label": "NEWGEN",
+       "net": -590,
+       "win_rate": 0
+      },
+      {
+       "avg": -558,
+       "count": 1,
+       "label": "SONATSOFTW",
+       "net": -558,
+       "win_rate": 0
+      },
+      {
+       "avg": -223,
+       "count": 1,
+       "label": "RAMCOCEM",
+       "net": -223,
+       "win_rate": 0
+      },
+      {
+       "avg": 55,
+       "count": 1,
+       "label": "RRKABEL",
+       "net": 55,
+       "win_rate": 100
+      }
+     ],
+     "title": "Stocks you traded most (your trades)"
+    }
+   ],
+   "ready": true,
+   "signals": 26,
+   "suggestions": [
+    {
+     "base": {
+      "drawdown": -981,
+      "first_half": 589,
+      "net": 3710,
+      "second_half": 3121,
+      "trades": 17,
+      "win_rate": 53,
+      "worst_day": -981
+     },
+     "best_day": "2026-12-14",
+     "best_day_gain": 1925,
+     "change": "don't close a trade just because no alert came (it still closes when an alert leaves the stock out)",
+     "confidence": "possible",
+     "delta": 6467,
+     "drawdown": 0,
+     "first_half": 2758,
+     "full": true,
+     "net": 10177,
+     "risk": "",
+     "second_half": 7419,
+     "settings": {
+      "SIGNAL_TIMEOUT_MINUTES": "off"
+     },
+     "title": "No 'missing alert' timeout",
+     "trades": 15,
+     "win_rate": 67,
+     "worst_day": 910
+    },
+    {
+     "base": {
+      "drawdown": -981,
+      "first_half": 589,
+      "net": 3710,
+      "second_half": 3121,
+      "trades": 17,
+      "win_rate": 53,
+      "worst_day": -981
+     },
+     "best_day": "2026-12-11",
+     "best_day_gain": 639,
+     "change": "enter after 3 alerts in a row instead of 1",
+     "confidence": "possible",
+     "delta": 1202,
+     "drawdown": -610,
+     "first_half": 1599,
+     "full": true,
+     "net": 4912,
+     "risk": "",
+     "second_half": 3313,
+     "settings": {
+      "CONFIRM_ALERTS": "3"
+     },
+     "title": "Trades: enter after 3 alerts in a row",
+     "trades": 16,
+     "win_rate": 62,
+     "worst_day": -610
+    }
+   ],
+   "taken": 17,
+   "tried": 45
+  },
+  "alerts": {
+   "long": 0,
+   "short": 131
+  },
+  "all": {
+   "count": 26,
+   "losses": 12,
+   "net": 5861.63,
+   "win_rate": 54,
+   "wins": 14
+  },
+  "candle_minutes": 5,
+  "code_version": "487abf6",
+  "curves": null,
+  "daily": [
+   {
+    "alerts": {
+     "long": 0,
+     "short": 11
+    },
+    "all": {
+     "count": 1,
+     "losses": 1,
+     "net": -980.77,
+     "win_rate": 0,
+     "wins": 0
+    },
+    "cum_all": -980.77,
+    "cum_missed": 0,
+    "cum_taken": -980.77,
+    "day": "2026-12-09",
+    "missed": {
+     "count": 0,
+     "losses": 0,
+     "net": 0,
+     "win_rate": null,
+     "wins": 0
+    },
+    "taken": {
+     "count": 1,
+     "losses": 1,
+     "net": -980.77,
+     "win_rate": 0,
+     "wins": 0
+    }
+   },
+   {
+    "alerts": {
+     "long": 0,
+     "short": 25
+    },
+    "all": {
+     "count": 4,
+     "losses": 2,
+     "net": 1268.2,
+     "win_rate": 50,
+     "wins": 2
+    },
+    "cum_all": 287.43,
+    "cum_missed": -301.7,
+    "cum_taken": 589.13,
+    "day": "2026-12-11",
+    "missed": {
+     "count": 1,
+     "losses": 1,
+     "net": -301.7,
+     "win_rate": 0,
+     "wins": 0
+    },
+    "taken": {
+     "count": 3,
+     "losses": 1,
+     "net": 1569.9,
+     "win_rate": 67,
+     "wins": 2
+    }
+   },
+   {
+    "alerts": {
+     "long": 0,
+     "short": 35
+    },
+    "all": {
+     "count": 6,
+     "losses": 1,
+     "net": 2288.84,
+     "win_rate": 83,
+     "wins": 5
+    },
+    "cum_all": 2576.27,
+    "cum_missed": -24.32,
+    "cum_taken": 2600.59,
+    "day": "2026-12-14",
+    "missed": {
+     "count": 1,
+     "losses": 0,
+     "net": 277.38,
+     "win_rate": 100,
+     "wins": 1
+    },
+    "taken": {
+     "count": 5,
+     "losses": 1,
+     "net": 2011.46,
+     "win_rate": 80,
+     "wins": 4
+    }
+   },
+   {
+    "alerts": {
+     "long": 0,
+     "short": 32
+    },
+    "all": {
+     "count": 9,
+     "losses": 5,
+     "net": 1820.28,
+     "win_rate": 44,
+     "wins": 4
+    },
+    "cum_all": 4396.55,
+    "cum_missed": 2015.68,
+    "cum_taken": 2380.87,
+    "day": "2026-12-15",
+    "missed": {
+     "count": 5,
+     "losses": 2,
+     "net": 2040,
+     "win_rate": 60,
+     "wins": 3
+    },
+    "taken": {
+     "count": 4,
+     "losses": 3,
+     "net": -219.72,
+     "win_rate": 25,
+     "wins": 1
+    }
+   },
+   {
+    "alerts": {
+     "long": 0,
+     "short": 28
+    },
+    "all": {
+     "count": 6,
+     "losses": 3,
+     "net": 1465.08,
+     "win_rate": 50,
+     "wins": 3
+    },
+    "cum_all": 5861.63,
+    "cum_missed": 2151.49,
+    "cum_taken": 3710.14,
+    "day": "2026-12-16",
+    "missed": {
+     "count": 2,
+     "losses": 1,
+     "net": 135.81,
+     "win_rate": 50,
+     "wins": 1
+    },
+    "taken": {
+     "count": 4,
+     "losses": 2,
+     "net": 1329.27,
+     "win_rate": 50,
+     "wins": 2
+    }
+   }
+  ],
+  "day_from": "2026-12-09",
+  "day_to": "2026-12-16",
+  "days": 5,
+  "decisions": [
+   {
+    "at": "2026-12-09T13:40:09+05:30",
+    "book": "main",
+    "day": "2026-12-09",
+    "result": "entered SELL GENUSPOWER x822",
+    "stocks": "GENUSPOWER",
+    "time": "13:40"
+   },
+   {
+    "at": "2026-12-09T13:45:09+05:30",
+    "book": "main",
+    "day": "2026-12-09",
+    "result": "holding GENUSPOWER: signal still true",
+    "stocks": "GENUSPOWER",
+    "time": "13:45"
+   },
+   {
+    "at": "2026-12-09T13:50:09+05:30",
+    "book": "main",
+    "day": "2026-12-09",
+    "result": "holding GENUSPOWER: signal still true",
+    "stocks": "GENUSPOWER",
+    "time": "13:50"
+   },
+   {
+    "at": "2026-12-09T13:55:09+05:30",
+    "book": "main",
+    "day": "2026-12-09",
+    "result": "holding GENUSPOWER: signal still true",
+    "stocks": "GENUSPOWER",
+    "time": "13:55"
+   },
+   {
+    "at": "2026-12-09T14:00:09+05:30",
+    "book": "main",
+    "day": "2026-12-09",
+    "result": "holding GENUSPOWER: signal still true",
+    "stocks": "GENUSPOWER",
+    "time": "14:00"
+   },
+   {
+    "at": "2026-12-09T14:05:09+05:30",
+    "book": "main",
+    "day": "2026-12-09",
+    "result": "holding GENUSPOWER: signal still true",
+    "stocks": "GENUSPOWER",
+    "time": "14:05"
+   },
+   {
+    "at": "2026-12-09T14:10:09+05:30",
+    "book": "main",
+    "day": "2026-12-09",
+    "result": "holding GENUSPOWER: signal still true",
+    "stocks": "GENUSPOWER",
+    "time": "14:10"
+   },
+   {
+    "at": "2026-12-09T15:05:09+05:30",
+    "book": "main",
+    "day": "2026-12-09",
+    "result": "no entry: outside entry window 09:30-14:30",
+    "stocks": "KRN",
+    "time": "15:05"
+   },
+   {
+    "at": "2026-12-09T15:10:09+05:30",
+    "book": "main",
+    "day": "2026-12-09",
+    "result": "no entry: outside entry window 09:30-14:30",
+    "stocks": "KRN",
+    "time": "15:10"
+   },
+   {
+    "at": "2026-12-09T15:15:09+05:30",
+    "book": "main",
+    "day": "2026-12-09",
+    "result": "no entry: outside entry window 09:30-14:30",
+    "stocks": "KRN",
+    "time": "15:15"
+   },
+   {
+    "at": "2026-12-11T10:35:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "entered SELL AVL x401",
+    "stocks": "AVL",
+    "time": "10:35"
+   },
+   {
+    "at": "2026-12-11T10:40:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "holding AVL: signal still true",
+    "stocks": "AVL",
+    "time": "10:40"
+   },
+   {
+    "at": "2026-12-11T10:45:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "holding AVL: signal still true",
+    "stocks": "AVL",
+    "time": "10:45"
+   },
+   {
+    "at": "2026-12-11T10:50:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "holding AVL: missing from 1 alert(s), exits after 2; entered SELL RAMCOCEM x263",
+    "stocks": "RAMCOCEM",
+    "time": "10:50"
+   },
+   {
+    "at": "2026-12-11T10:55:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "exited AVL; holding RAMCOCEM: signal still true",
+    "stocks": "RAMCOCEM",
+    "time": "10:55"
+   },
+   {
+    "at": "2026-12-11T11:00:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "holding RAMCOCEM: signal still true",
+    "stocks": "RAMCOCEM",
+    "time": "11:00"
+   },
+   {
+    "at": "2026-12-11T11:05:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "holding RAMCOCEM: signal still true",
+    "stocks": "RAMCOCEM",
+    "time": "11:05"
+   },
+   {
+    "at": "2026-12-11T11:10:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "holding RAMCOCEM: signal still true",
+    "stocks": "RAMCOCEM",
+    "time": "11:10"
+   },
+   {
+    "at": "2026-12-11T11:25:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "skipped RAMCOCEM: lost earlier today; no entry: every signal is a stock that lost earlier today",
+    "stocks": "RAMCOCEM",
+    "time": "11:25"
+   },
+   {
+    "at": "2026-12-11T11:30:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "skipped RAMCOCEM: lost earlier today; no entry: every signal is a stock that lost earlier today",
+    "stocks": "RAMCOCEM",
+    "time": "11:30"
+   },
+   {
+    "at": "2026-12-11T11:35:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "entered SELL INTELLECT x359",
+    "stocks": "INTELLECT",
+    "time": "11:35"
+   },
+   {
+    "at": "2026-12-11T11:40:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "holding INTELLECT: signal still true",
+    "stocks": "INTELLECT",
+    "time": "11:40"
+   },
+   {
+    "at": "2026-12-11T11:45:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "holding INTELLECT: signal still true",
+    "stocks": "INTELLECT",
+    "time": "11:45"
+   },
+   {
+    "at": "2026-12-11T11:50:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "holding INTELLECT: signal still true",
+    "stocks": "INTELLECT",
+    "time": "11:50"
+   },
+   {
+    "at": "2026-12-11T11:55:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "holding INTELLECT: signal still true",
+    "stocks": "INTELLECT",
+    "time": "11:55"
+   },
+   {
+    "at": "2026-12-11T12:00:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "holding INTELLECT: signal still true",
+    "stocks": "INTELLECT",
+    "time": "12:00"
+   },
+   {
+    "at": "2026-12-11T12:05:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "holding INTELLECT: signal still true",
+    "stocks": "INTELLECT",
+    "time": "12:05"
+   },
+   {
+    "at": "2026-12-11T12:10:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "holding INTELLECT: signal still true",
+    "stocks": "INTELLECT",
+    "time": "12:10"
+   },
+   {
+    "at": "2026-12-11T12:15:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "holding INTELLECT: signal still true",
+    "stocks": "INTELLECT",
+    "time": "12:15"
+   },
+   {
+    "at": "2026-12-11T12:20:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "holding INTELLECT: signal still true",
+    "stocks": "INTELLECT",
+    "time": "12:20"
+   },
+   {
+    "at": "2026-12-11T12:25:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "holding INTELLECT: signal still true",
+    "stocks": "INTELLECT",
+    "time": "12:25"
+   },
+   {
+    "at": "2026-12-11T12:30:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "holding INTELLECT: signal still true",
+    "stocks": "INTELLECT",
+    "time": "12:30"
+   },
+   {
+    "at": "2026-12-11T12:35:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "holding INTELLECT: signal still true",
+    "stocks": "INTELLECT",
+    "time": "12:35"
+   },
+   {
+    "at": "2026-12-11T12:40:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "holding INTELLECT: signal still true",
+    "stocks": "INTELLECT",
+    "time": "12:40"
+   },
+   {
+    "at": "2026-12-11T12:45:09+05:30",
+    "book": "main",
+    "day": "2026-12-11",
+    "result": "holding INTELLECT: signal still true",
+    "stocks": "INTELLECT",
+    "time": "12:45"
+   },
+   {
+    "at": "2026-12-14T10:05:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "ranked by highest volume today: LLOYDSENT 166.66L, RRKABEL 24.92L; entered SELL LLOYDSENT x3495; entered SELL RRKABEL x123",
+    "stocks": "LLOYDSENT,RRKABEL",
+    "time": "10:05"
+   },
+   {
+    "at": "2026-12-14T10:10:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding LLOYDSENT: signal still true; holding RRKABEL: signal still true; no entry: 2 trade(s) already open, long + short (max 2)",
+    "stocks": "LLOYDSENT,RRKABEL",
+    "time": "10:10"
+   },
+   {
+    "at": "2026-12-14T10:15:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding LLOYDSENT: signal still true; holding RRKABEL: signal still true; no entry: 2 trade(s) already open, long + short (max 2)",
+    "stocks": "LLOYDSENT,RRKABEL",
+    "time": "10:15"
+   },
+   {
+    "at": "2026-12-14T11:05:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "entered SELL LLOYDSENT x3514",
+    "stocks": "LLOYDSENT",
+    "time": "11:05"
+   },
+   {
+    "at": "2026-12-14T11:10:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding LLOYDSENT: signal still true",
+    "stocks": "LLOYDSENT",
+    "time": "11:10"
+   },
+   {
+    "at": "2026-12-14T11:15:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding LLOYDSENT: signal still true",
+    "stocks": "LLOYDSENT",
+    "time": "11:15"
+   },
+   {
+    "at": "2026-12-14T11:35:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "entered SELL LLOYDSENT x3538",
+    "stocks": "LLOYDSENT",
+    "time": "11:35"
+   },
+   {
+    "at": "2026-12-14T11:40:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding LLOYDSENT: signal still true",
+    "stocks": "LLOYDSENT",
+    "time": "11:40"
+   },
+   {
+    "at": "2026-12-14T11:45:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding LLOYDSENT: signal still true",
+    "stocks": "LLOYDSENT",
+    "time": "11:45"
+   },
+   {
+    "at": "2026-12-14T11:50:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding LLOYDSENT: signal still true",
+    "stocks": "LLOYDSENT",
+    "time": "11:50"
+   },
+   {
+    "at": "2026-12-14T11:55:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding LLOYDSENT: signal still true",
+    "stocks": "LLOYDSENT",
+    "time": "11:55"
+   },
+   {
+    "at": "2026-12-14T12:00:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding LLOYDSENT: signal still true",
+    "stocks": "LLOYDSENT",
+    "time": "12:00"
+   },
+   {
+    "at": "2026-12-14T12:05:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding LLOYDSENT: signal still true",
+    "stocks": "LLOYDSENT",
+    "time": "12:05"
+   },
+   {
+    "at": "2026-12-14T12:10:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding LLOYDSENT: signal still true",
+    "stocks": "LLOYDSENT",
+    "time": "12:10"
+   },
+   {
+    "at": "2026-12-14T12:15:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding LLOYDSENT: signal still true",
+    "stocks": "LLOYDSENT",
+    "time": "12:15"
+   },
+   {
+    "at": "2026-12-14T13:55:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "entered SELL ATLANTAELE x156",
+    "stocks": "ATLANTAELE",
+    "time": "13:55"
+   },
+   {
+    "at": "2026-12-14T14:00:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding ATLANTAELE: signal still true",
+    "stocks": "ATLANTAELE",
+    "time": "14:00"
+   },
+   {
+    "at": "2026-12-14T14:05:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding ATLANTAELE: signal still true",
+    "stocks": "ATLANTAELE",
+    "time": "14:05"
+   },
+   {
+    "at": "2026-12-14T14:10:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding ATLANTAELE: signal still true",
+    "stocks": "ATLANTAELE",
+    "time": "14:10"
+   },
+   {
+    "at": "2026-12-14T14:15:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding ATLANTAELE: signal still true",
+    "stocks": "ATLANTAELE",
+    "time": "14:15"
+   },
+   {
+    "at": "2026-12-14T14:20:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding ATLANTAELE: signal still true",
+    "stocks": "ATLANTAELE",
+    "time": "14:20"
+   },
+   {
+    "at": "2026-12-14T14:25:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding ATLANTAELE: signal still true",
+    "stocks": "ATLANTAELE",
+    "time": "14:25"
+   },
+   {
+    "at": "2026-12-14T14:30:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding ATLANTAELE: signal still true; no entry: outside entry window 09:30-14:30",
+    "stocks": "ATLANTAELE",
+    "time": "14:30"
+   },
+   {
+    "at": "2026-12-14T14:35:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding ATLANTAELE: signal still true; no entry: outside entry window 09:30-14:30",
+    "stocks": "ATLANTAELE",
+    "time": "14:35"
+   },
+   {
+    "at": "2026-12-14T14:40:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding ATLANTAELE: signal still true; no entry: outside entry window 09:30-14:30",
+    "stocks": "ATLANTAELE",
+    "time": "14:40"
+   },
+   {
+    "at": "2026-12-14T14:45:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding ATLANTAELE: signal still true; no entry: outside entry window 09:30-14:30",
+    "stocks": "ATLANTAELE",
+    "time": "14:45"
+   },
+   {
+    "at": "2026-12-14T14:50:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding ATLANTAELE: signal still true; no entry: outside entry window 09:30-14:30",
+    "stocks": "APTUS,ATLANTAELE",
+    "time": "14:50"
+   },
+   {
+    "at": "2026-12-14T14:55:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding ATLANTAELE: signal still true; no entry: outside entry window 09:30-14:30",
+    "stocks": "APTUS,ATLANTAELE",
+    "time": "14:55"
+   },
+   {
+    "at": "2026-12-14T15:00:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding ATLANTAELE: signal still true; no entry: outside entry window 09:30-14:30",
+    "stocks": "APTUS,ATLANTAELE",
+    "time": "15:00"
+   },
+   {
+    "at": "2026-12-14T15:05:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding ATLANTAELE: signal still true; no entry: outside entry window 09:30-14:30",
+    "stocks": "APTUS,ATLANTAELE",
+    "time": "15:05"
+   },
+   {
+    "at": "2026-12-14T15:10:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "holding ATLANTAELE: signal still true; no entry: outside entry window 09:30-14:30",
+    "stocks": "APTUS,ATLANTAELE",
+    "time": "15:10"
+   },
+   {
+    "at": "2026-12-14T15:15:09+05:30",
+    "book": "main",
+    "day": "2026-12-14",
+    "result": "no entry: outside entry window 09:30-14:30",
+    "stocks": "APTUS,ATLANTAELE",
+    "time": "15:15"
+   },
+   {
+    "at": "2026-12-15T09:40:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "ranked by highest volume today: SONATSOFTW 25.44L, PREMIERENE 10.61L; entered SELL SONATSOFTW x917; entered SELL PREMIERENE x252",
+    "stocks": "SONATSOFTW,PREMIERENE",
+    "time": "09:40"
+   },
+   {
+    "at": "2026-12-15T09:45:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "holding SONATSOFTW: signal still true; holding PREMIERENE: signal still true; no entry: 2 trade(s) already open, long + short (max 2)",
+    "stocks": "SONATSOFTW,PREMIERENE",
+    "time": "09:45"
+   },
+   {
+    "at": "2026-12-15T09:50:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "holding SONATSOFTW: signal still true; holding PREMIERENE: signal still true; no entry: 2 trade(s) already open, long + short (max 2), so fresh signal SCHNEIDER was skipped",
+    "stocks": "SONATSOFTW,SCHNEIDER,PREMIERENE",
+    "time": "09:50"
+   },
+   {
+    "at": "2026-12-15T09:55:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "holding SONATSOFTW: signal still true; holding PREMIERENE: signal still true; no entry: 2 trade(s) already open, long + short (max 2), so fresh signal SCHNEIDER, NSLNISP was skipped",
+    "stocks": "SONATSOFTW,SCHNEIDER,NSLNISP,PREMIERENE",
+    "time": "09:55"
+   },
+   {
+    "at": "2026-12-15T10:00:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "holding SONATSOFTW: signal still true; holding PREMIERENE: signal still true; no entry: 2 trade(s) already open, long + short (max 2), so fresh signal SCHNEIDER, NSLNISP was skipped",
+    "stocks": "SONATSOFTW,SCHNEIDER,NSLNISP,PREMIERENE",
+    "time": "10:00"
+   },
+   {
+    "at": "2026-12-15T10:05:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "holding SONATSOFTW: signal still true; holding PREMIERENE: signal still true; no entry: 2 trade(s) already open, long + short (max 2), so fresh signal SCHNEIDER, NSLNISP was skipped",
+    "stocks": "SONATSOFTW,SCHNEIDER,NSLNISP,PREMIERENE",
+    "time": "10:05"
+   },
+   {
+    "at": "2026-12-15T10:10:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "holding SONATSOFTW: signal still true; holding PREMIERENE: signal still true; no entry: 2 trade(s) already open, long + short (max 2), so fresh signal SCHNEIDER, NSLNISP was skipped",
+    "stocks": "SONATSOFTW,SCHNEIDER,NSLNISP,PREMIERENE",
+    "time": "10:10"
+   },
+   {
+    "at": "2026-12-15T10:15:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "holding SONATSOFTW: signal still true; holding PREMIERENE: signal still true; no entry: 2 trade(s) already open, long + short (max 2), so fresh signal SCHNEIDER, NSLNISP was skipped",
+    "stocks": "SONATSOFTW,SCHNEIDER,NSLNISP,PREMIERENE",
+    "time": "10:15"
+   },
+   {
+    "at": "2026-12-15T10:20:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "holding SONATSOFTW: missing from 1 alert(s), exits after 2; holding PREMIERENE: signal still true; no entry: 2 trade(s) already open, long + short (max 2), so fresh signal NSLNISP was skipped",
+    "stocks": "NSLNISP,PREMIERENE",
+    "time": "10:20"
+   },
+   {
+    "at": "2026-12-15T10:25:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "exited SONATSOFTW; holding PREMIERENE: signal still true; entered SELL NSLNISP x5585",
+    "stocks": "NSLNISP,PREMIERENE",
+    "time": "10:25"
+   },
+   {
+    "at": "2026-12-15T10:30:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "holding PREMIERENE: signal still true; holding NSLNISP: signal still true; no entry: 2 trade(s) already open, long + short (max 2)",
+    "stocks": "NSLNISP,PREMIERENE",
+    "time": "10:30"
+   },
+   {
+    "at": "2026-12-15T10:35:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "holding PREMIERENE: signal still true; holding NSLNISP: signal still true; no entry: 2 trade(s) already open, long + short (max 2)",
+    "stocks": "NSLNISP,PREMIERENE",
+    "time": "10:35"
+   },
+   {
+    "at": "2026-12-15T10:40:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "holding PREMIERENE: signal still true; holding NSLNISP: signal still true; no entry: 2 trade(s) already open, long + short (max 2)",
+    "stocks": "NSLNISP,PREMIERENE",
+    "time": "10:40"
+   },
+   {
+    "at": "2026-12-15T10:45:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "holding PREMIERENE: signal still true; holding NSLNISP: signal still true; no entry: 2 trade(s) already open, long + short (max 2)",
+    "stocks": "NSLNISP,PREMIERENE",
+    "time": "10:45"
+   },
+   {
+    "at": "2026-12-15T14:05:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "entered SELL HINDCOPPER x519",
+    "stocks": "HINDCOPPER",
+    "time": "14:05"
+   },
+   {
+    "at": "2026-12-15T14:10:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "holding HINDCOPPER: signal still true",
+    "stocks": "HINDCOPPER",
+    "time": "14:10"
+   },
+   {
+    "at": "2026-12-15T14:15:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "holding HINDCOPPER: signal still true",
+    "stocks": "HINDCOPPER",
+    "time": "14:15"
+   },
+   {
+    "at": "2026-12-15T14:20:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "holding HINDCOPPER: signal still true",
+    "stocks": "HINDCOPPER",
+    "time": "14:20"
+   },
+   {
+    "at": "2026-12-15T14:25:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "holding HINDCOPPER: signal still true",
+    "stocks": "HINDCOPPER",
+    "time": "14:25"
+   },
+   {
+    "at": "2026-12-15T14:30:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "holding HINDCOPPER: signal still true; no entry: outside entry window 09:30-14:30",
+    "stocks": "HINDCOPPER",
+    "time": "14:30"
+   },
+   {
+    "at": "2026-12-15T14:35:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "holding HINDCOPPER: missing from 1 alert(s), exits after 2; no entry: outside entry window 09:30-14:30",
+    "stocks": "SCHNEIDER",
+    "time": "14:35"
+   },
+   {
+    "at": "2026-12-15T14:40:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "exited HINDCOPPER; no entry: outside entry window 09:30-14:30",
+    "stocks": "SCHNEIDER",
+    "time": "14:40"
+   },
+   {
+    "at": "2026-12-15T14:45:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "no entry: outside entry window 09:30-14:30",
+    "stocks": "SCHNEIDER",
+    "time": "14:45"
+   },
+   {
+    "at": "2026-12-15T14:50:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "no entry: outside entry window 09:30-14:30",
+    "stocks": "USHAMART,CONCOR",
+    "time": "14:50"
+   },
+   {
+    "at": "2026-12-15T14:55:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "no entry: outside entry window 09:30-14:30",
+    "stocks": "USHAMART,CONCOR",
+    "time": "14:55"
+   },
+   {
+    "at": "2026-12-15T15:00:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "no entry: outside entry window 09:30-14:30",
+    "stocks": "USHAMART,CONCOR",
+    "time": "15:00"
+   },
+   {
+    "at": "2026-12-15T15:05:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "no entry: outside entry window 09:30-14:30",
+    "stocks": "USHAMART,CONCOR",
+    "time": "15:05"
+   },
+   {
+    "at": "2026-12-15T15:10:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "no entry: outside entry window 09:30-14:30",
+    "stocks": "USHAMART,CONCOR",
+    "time": "15:10"
+   },
+   {
+    "at": "2026-12-15T15:15:09+05:30",
+    "book": "main",
+    "day": "2026-12-15",
+    "result": "no entry: outside entry window 09:30-14:30",
+    "stocks": "HINDCOPPER,USHAMART,CONCOR",
+    "time": "15:15"
+   },
+   {
+    "at": "2026-12-16T10:00:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "entered SELL NEWGEN x497",
+    "stocks": "NEWGEN",
+    "time": "10:00"
+   },
+   {
+    "at": "2026-12-16T10:05:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "holding NEWGEN: signal still true",
+    "stocks": "NEWGEN",
+    "time": "10:05"
+   },
+   {
+    "at": "2026-12-16T10:10:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "holding NEWGEN: signal still true",
+    "stocks": "NEWGEN",
+    "time": "10:10"
+   },
+   {
+    "at": "2026-12-16T10:15:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "holding NEWGEN: signal still true",
+    "stocks": "NEWGEN",
+    "time": "10:15"
+   },
+   {
+    "at": "2026-12-16T12:50:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "entered SELL HINDCOPPER x525",
+    "stocks": "HINDCOPPER",
+    "time": "12:50"
+   },
+   {
+    "at": "2026-12-16T12:55:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "holding HINDCOPPER: signal still true",
+    "stocks": "HINDCOPPER",
+    "time": "12:55"
+   },
+   {
+    "at": "2026-12-16T13:00:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "holding HINDCOPPER: signal still true",
+    "stocks": "HINDCOPPER",
+    "time": "13:00"
+   },
+   {
+    "at": "2026-12-16T13:05:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "holding HINDCOPPER: signal still true",
+    "stocks": "HINDCOPPER",
+    "time": "13:05"
+   },
+   {
+    "at": "2026-12-16T13:10:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "holding HINDCOPPER: signal still true",
+    "stocks": "HINDCOPPER",
+    "time": "13:10"
+   },
+   {
+    "at": "2026-12-16T13:15:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "holding HINDCOPPER: signal still true",
+    "stocks": "HINDCOPPER",
+    "time": "13:15"
+   },
+   {
+    "at": "2026-12-16T14:05:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "entered SELL ONGC x921",
+    "stocks": "ONGC",
+    "time": "14:05"
+   },
+   {
+    "at": "2026-12-16T14:10:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "holding ONGC: signal still true",
+    "stocks": "ONGC",
+    "time": "14:10"
+   },
+   {
+    "at": "2026-12-16T14:15:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "holding ONGC: signal still true",
+    "stocks": "ONGC",
+    "time": "14:15"
+   },
+   {
+    "at": "2026-12-16T14:20:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "holding ONGC: signal still true; entered SELL TTKPRESTIG x404",
+    "stocks": "ONGC,TTKPRESTIG",
+    "time": "14:20"
+   },
+   {
+    "at": "2026-12-16T14:25:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "holding ONGC: signal still true; holding TTKPRESTIG: signal still true; no entry: 2 trade(s) already open, long + short (max 2)",
+    "stocks": "ONGC,TTKPRESTIG",
+    "time": "14:25"
+   },
+   {
+    "at": "2026-12-16T14:30:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "holding ONGC: signal still true; holding TTKPRESTIG: signal still true; no entry: 2 trade(s) already open, long + short (max 2)",
+    "stocks": "ONGC,TTKPRESTIG",
+    "time": "14:30"
+   },
+   {
+    "at": "2026-12-16T14:35:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "holding ONGC: signal still true; holding TTKPRESTIG: missing from 1 alert(s), exits after 2; no entry: 2 trade(s) already open, long + short (max 2)",
+    "stocks": "ONGC",
+    "time": "14:35"
+   },
+   {
+    "at": "2026-12-16T14:40:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "holding ONGC: signal still true; exited TTKPRESTIG; no entry: outside entry window 09:30-14:30",
+    "stocks": "ONGC",
+    "time": "14:40"
+   },
+   {
+    "at": "2026-12-16T14:45:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "holding ONGC: signal still true; no entry: outside entry window 09:30-14:30",
+    "stocks": "ONGC",
+    "time": "14:45"
+   },
+   {
+    "at": "2026-12-16T14:50:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "holding ONGC: signal still true; no entry: outside entry window 09:30-14:30",
+    "stocks": "ONGC,TTKPRESTIG,PREMIERENE",
+    "time": "14:50"
+   },
+   {
+    "at": "2026-12-16T14:55:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "holding ONGC: signal still true; no entry: outside entry window 09:30-14:30",
+    "stocks": "ONGC,TTKPRESTIG,PREMIERENE",
+    "time": "14:55"
+   },
+   {
+    "at": "2026-12-16T15:00:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "holding ONGC: signal still true; no entry: outside entry window 09:30-14:30",
+    "stocks": "ONGC,TTKPRESTIG,PREMIERENE",
+    "time": "15:00"
+   },
+   {
+    "at": "2026-12-16T15:05:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "holding ONGC: signal still true; no entry: outside entry window 09:30-14:30",
+    "stocks": "ONGC,TTKPRESTIG,PREMIERENE",
+    "time": "15:05"
+   },
+   {
+    "at": "2026-12-16T15:10:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "holding ONGC: signal still true; no entry: outside entry window 09:30-14:30",
+    "stocks": "ONGC,TTKPRESTIG,PREMIERENE",
+    "time": "15:10"
+   },
+   {
+    "at": "2026-12-16T15:15:09+05:30",
+    "book": "main",
+    "day": "2026-12-16",
+    "result": "no entry: outside entry window 09:30-14:30",
+    "stocks": "ONGC,TTKPRESTIG,PREMIERENE",
+    "time": "15:15"
+   }
+  ],
+  "margin_per_trade": 40000,
+  "missed": {
+   "count": 9,
+   "losses": 4,
+   "net": 2151.49,
+   "win_rate": 56,
+   "wins": 5
+  },
+  "missed_losers": -799.11,
+  "missed_winners": 2950.6,
+  "opportunities": [
+   {
+    "book": "main",
+    "charges": 117.67,
+    "day": "2026-12-09",
+    "entry_at": "2026-12-09T13:40:09+05:30",
+    "entry_price": 243.05,
+    "entry_time": "13:40",
+    "exit_at": "2026-12-09T14:22:00+05:30",
+    "exit_price": 244.1,
+    "exit_reason": "no signal for 11 min",
+    "exit_time": "14:22",
+    "gross": -863.1,
+    "held_min": 42,
+    "id": 1,
+    "last_signal": "14:10",
+    "last_signal_at": "2026-12-09T14:10:09+05:30",
+    "live_price": null,
+    "margin": 199787.1,
+    "move_pct": -0.43,
+    "net": -980.77,
+    "nifty_day": -0.28,
+    "nifty_open": -0.31,
+    "nifty_range": 1.17,
+    "price_source": "",
+    "qty": 822,
+    "reason": "",
+    "risk_used_pct": 28.8,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 246.7,
+    "stretch": 0.46,
+    "symbol": "GENUSPOWER",
+    "taken": true,
+    "to_stop_pct": 1.07
+   },
+   {
+    "book": "main",
+    "charges": 117.59,
+    "day": "2026-12-11",
+    "entry_at": "2026-12-11T10:35:09+05:30",
+    "entry_price": 498.55,
+    "entry_time": "10:35",
+    "exit_at": "2026-12-11T10:55:09+05:30",
+    "exit_price": 496,
+    "exit_reason": "missing from 2 alerts",
+    "exit_time": "10:55",
+    "gross": 1022.55,
+    "held_min": 20,
+    "id": 1,
+    "last_signal": "10:45",
+    "last_signal_at": "2026-12-11T10:45:09+05:30",
+    "live_price": null,
+    "margin": 199918.55,
+    "move_pct": 0.51,
+    "net": 904.96,
+    "nifty_day": -0.23,
+    "nifty_open": 0.27,
+    "nifty_range": 1.15,
+    "price_source": "",
+    "qty": 401,
+    "reason": "",
+    "risk_used_pct": 0,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 506.1,
+    "stretch": 1.2,
+    "symbol": "AVL",
+    "taken": true,
+    "to_stop_pct": 2.04
+   },
+   {
+    "book": "main",
+    "charges": 117.56,
+    "day": "2026-12-11",
+    "entry_at": "2026-12-11T10:50:09+05:30",
+    "entry_price": 759,
+    "entry_time": "10:50",
+    "exit_at": "2026-12-11T11:22:00+05:30",
+    "exit_price": 759.4,
+    "exit_reason": "no signal for 11 min",
+    "exit_time": "11:22",
+    "gross": -105.2,
+    "held_min": 32,
+    "id": 2,
+    "last_signal": "11:10",
+    "last_signal_at": "2026-12-11T11:10:09+05:30",
+    "live_price": null,
+    "margin": 199617,
+    "move_pct": -0.05,
+    "net": -222.76,
+    "nifty_day": -0.31,
+    "nifty_open": 0.19,
+    "nifty_range": 1.15,
+    "price_source": "",
+    "qty": 263,
+    "reason": "",
+    "risk_used_pct": 3.5,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 770.4,
+    "stretch": 0.4,
+    "symbol": "RAMCOCEM",
+    "taken": true,
+    "to_stop_pct": 1.45
+   },
+   {
+    "book": "main",
+    "charges": 117.6,
+    "day": "2026-12-11",
+    "entry_at": "2026-12-11T11:25:09+05:30",
+    "entry_price": 759.35,
+    "entry_time": "11:25",
+    "exit_at": "2026-12-11T11:40:09+05:30",
+    "exit_price": 760.05,
+    "exit_reason": "missing from 2 alerts",
+    "exit_time": "11:40",
+    "gross": -184.1,
+    "held_min": 15,
+    "id": 3,
+    "last_signal": "11:30",
+    "last_signal_at": "2026-12-11T11:30:09+05:30",
+    "live_price": null,
+    "margin": 199709.05,
+    "move_pct": -0.09,
+    "net": -301.7,
+    "nifty_day": -0.28,
+    "nifty_open": 0.22,
+    "nifty_range": 1.15,
+    "price_source": "",
+    "qty": 263,
+    "reason": "Stock lost earlier today",
+    "risk_used_pct": 6.1,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 770.8,
+    "stretch": 0.39,
+    "symbol": "RAMCOCEM",
+    "taken": false,
+    "to_stop_pct": 1.41
+   },
+   {
+    "book": "main",
+    "charges": 117.5,
+    "day": "2026-12-11",
+    "entry_at": "2026-12-11T11:35:09+05:30",
+    "entry_price": 556.1,
+    "entry_time": "11:35",
+    "exit_at": "2026-12-11T12:57:00+05:30",
+    "exit_price": 553.3,
+    "exit_reason": "no signal for 11 min",
+    "exit_time": "12:57",
+    "gross": 1005.2,
+    "held_min": 82,
+    "id": 3,
+    "last_signal": "12:45",
+    "last_signal_at": "2026-12-11T12:45:09+05:30",
+    "live_price": null,
+    "margin": 199639.9,
+    "move_pct": 0.5,
+    "net": 887.7,
+    "nifty_day": -0.23,
+    "nifty_open": 0.27,
+    "nifty_range": 1.15,
+    "price_source": "",
+    "qty": 359,
+    "reason": "",
+    "risk_used_pct": 0,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 564.5,
+    "stretch": 0.29,
+    "symbol": "INTELLECT",
+    "taken": true,
+    "to_stop_pct": 2.02
+   },
+   {
+    "book": "main",
+    "charges": 117.62,
+    "day": "2026-12-14",
+    "entry_at": "2026-12-14T10:05:09+05:30",
+    "entry_price": 57.21,
+    "entry_time": "10:05",
+    "exit_at": "2026-12-14T10:27:00+05:30",
+    "exit_price": 57,
+    "exit_reason": "no signal for 11 min",
+    "exit_time": "10:27",
+    "gross": 733.95,
+    "held_min": 22,
+    "id": 1,
+    "last_signal": "10:15",
+    "last_signal_at": "2026-12-14T10:15:09+05:30",
+    "live_price": null,
+    "margin": 199948.95,
+    "move_pct": 0.37,
+    "net": 616.33,
+    "nifty_day": -0.08,
+    "nifty_open": -0.34,
+    "nifty_range": 1.17,
+    "price_source": "",
+    "qty": 3495,
+    "reason": "",
+    "risk_used_pct": 0,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 58.1,
+    "stretch": 0.41,
+    "symbol": "LLOYDSENT",
+    "taken": true,
+    "to_stop_pct": 1.93
+   },
+   {
+    "book": "main",
+    "charges": 117.47,
+    "day": "2026-12-14",
+    "entry_at": "2026-12-14T10:05:09+05:30",
+    "entry_price": 1621.3,
+    "entry_time": "10:05",
+    "exit_at": "2026-12-14T10:27:00+05:30",
+    "exit_price": 1619.9,
+    "exit_reason": "no signal for 11 min",
+    "exit_time": "10:27",
+    "gross": 172.2,
+    "held_min": 22,
+    "id": 2,
+    "last_signal": "10:15",
+    "last_signal_at": "2026-12-14T10:15:09+05:30",
+    "live_price": null,
+    "margin": 199419.9,
+    "move_pct": 0.09,
+    "net": 54.73,
+    "nifty_day": -0.08,
+    "nifty_open": -0.34,
+    "nifty_range": 1.17,
+    "price_source": "",
+    "qty": 123,
+    "reason": "",
+    "risk_used_pct": 0,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 1645.7,
+    "stretch": 0.28,
+    "symbol": "RRKABEL",
+    "taken": true,
+    "to_stop_pct": 1.59
+   },
+   {
+    "book": "main",
+    "charges": 117.63,
+    "day": "2026-12-14",
+    "entry_at": "2026-12-14T11:05:09+05:30",
+    "entry_price": 56.9,
+    "entry_time": "11:05",
+    "exit_at": "2026-12-14T11:27:00+05:30",
+    "exit_price": 56.72,
+    "exit_reason": "no signal for 11 min",
+    "exit_time": "11:27",
+    "gross": 632.52,
+    "held_min": 22,
+    "id": 3,
+    "last_signal": "11:15",
+    "last_signal_at": "2026-12-14T11:15:09+05:30",
+    "live_price": null,
+    "margin": 199946.6,
+    "move_pct": 0.32,
+    "net": 514.89,
+    "nifty_day": -0.09,
+    "nifty_open": -0.35,
+    "nifty_range": 1.17,
+    "price_source": "",
+    "qty": 3514,
+    "reason": "",
+    "risk_used_pct": 0,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 57.8,
+    "stretch": 0.59,
+    "symbol": "LLOYDSENT",
+    "taken": true,
+    "to_stop_pct": 1.9
+   },
+   {
+    "book": "main",
+    "charges": 117.68,
+    "day": "2026-12-14",
+    "entry_at": "2026-12-14T11:35:09+05:30",
+    "entry_price": 56.52,
+    "entry_time": "11:35",
+    "exit_at": "2026-12-14T12:27:00+05:30",
+    "exit_price": 56.52,
+    "exit_reason": "no signal for 11 min",
+    "exit_time": "12:27",
+    "gross": 0,
+    "held_min": 52,
+    "id": 4,
+    "last_signal": "12:15",
+    "last_signal_at": "2026-12-14T12:15:09+05:30",
+    "live_price": null,
+    "margin": 199967.76,
+    "move_pct": 0,
+    "net": -117.68,
+    "nifty_day": -0.18,
+    "nifty_open": -0.44,
+    "nifty_range": 1.17,
+    "price_source": "",
+    "qty": 3538,
+    "reason": "",
+    "risk_used_pct": 0,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 57.4,
+    "stretch": 0.81,
+    "symbol": "LLOYDSENT",
+    "taken": true,
+    "to_stop_pct": 1.56
+   },
+   {
+    "book": "main",
+    "charges": 117.61,
+    "day": "2026-12-14",
+    "entry_at": "2026-12-14T13:55:09+05:30",
+    "entry_price": 1281.8,
+    "entry_time": "13:55",
+    "exit_at": "2026-12-14T15:15:00+05:30",
+    "exit_price": 1275,
+    "exit_reason": "15:15 square-off",
+    "exit_time": "15:15",
+    "gross": 1060.8,
+    "held_min": 80,
+    "id": 5,
+    "last_signal": "15:10",
+    "last_signal_at": "2026-12-14T15:10:09+05:30",
+    "live_price": null,
+    "margin": 199960.8,
+    "move_pct": 0.53,
+    "net": 943.19,
+    "nifty_day": -0.23,
+    "nifty_open": -0.49,
+    "nifty_range": 1.17,
+    "price_source": "",
+    "qty": 156,
+    "reason": "",
+    "risk_used_pct": 0,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 1301.1,
+    "stretch": 0.56,
+    "symbol": "ATLANTAELE",
+    "taken": true,
+    "to_stop_pct": 2.05
+   },
+   {
+    "book": "main",
+    "charges": 117.63,
+    "day": "2026-12-14",
+    "entry_at": "2026-12-14T14:50:09+05:30",
+    "entry_price": 167.01,
+    "entry_time": "14:50",
+    "exit_at": "2026-12-14T15:15:00+05:30",
+    "exit_price": 166.68,
+    "exit_reason": "15:15 square-off",
+    "exit_time": "15:15",
+    "gross": 395.01,
+    "held_min": 25,
+    "id": 6,
+    "last_signal": "15:10",
+    "last_signal_at": "2026-12-14T15:10:09+05:30",
+    "live_price": null,
+    "margin": 199910.97,
+    "move_pct": 0.2,
+    "net": 277.38,
+    "nifty_day": -0.22,
+    "nifty_open": -0.48,
+    "nifty_range": 1.17,
+    "price_source": "",
+    "qty": 1197,
+    "reason": "After the trade window (14:30)",
+    "risk_used_pct": 0,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 169.6,
+    "stretch": 0.6,
+    "symbol": "APTUS",
+    "taken": false,
+    "to_stop_pct": 1.75
+   },
+   {
+    "book": "main",
+    "charges": 117.59,
+    "day": "2026-12-15",
+    "entry_at": "2026-12-15T09:40:09+05:30",
+    "entry_price": 793.45,
+    "entry_time": "09:40",
+    "exit_at": "2026-12-15T10:57:00+05:30",
+    "exit_price": 788.8,
+    "exit_reason": "no signal for 11 min",
+    "exit_time": "10:57",
+    "gross": 1171.8,
+    "held_min": 77,
+    "id": 2,
+    "last_signal": "10:45",
+    "last_signal_at": "2026-12-15T10:45:09+05:30",
+    "live_price": null,
+    "margin": 199949.4,
+    "move_pct": 0.59,
+    "net": 1054.21,
+    "nifty_day": 0,
+    "nifty_open": -0.33,
+    "nifty_range": 1.1,
+    "price_source": "",
+    "qty": 252,
+    "reason": "",
+    "risk_used_pct": 0,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 805.4,
+    "stretch": 0.19,
+    "symbol": "PREMIERENE",
+    "taken": true,
+    "to_stop_pct": 2.1
+   },
+   {
+    "book": "main",
+    "charges": 117.72,
+    "day": "2026-12-15",
+    "entry_at": "2026-12-15T09:40:09+05:30",
+    "entry_price": 218.1,
+    "entry_time": "09:40",
+    "exit_at": "2026-12-15T10:25:09+05:30",
+    "exit_price": 218.58,
+    "exit_reason": "missing from 2 alerts",
+    "exit_time": "10:25",
+    "gross": -440.16,
+    "held_min": 45,
+    "id": 1,
+    "last_signal": "10:15",
+    "last_signal_at": "2026-12-15T10:15:09+05:30",
+    "live_price": null,
+    "margin": 199997.7,
+    "move_pct": -0.22,
+    "net": -557.88,
+    "nifty_day": 0,
+    "nifty_open": -0.33,
+    "nifty_range": 1.1,
+    "price_source": "",
+    "qty": 917,
+    "reason": "",
+    "risk_used_pct": 14.5,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 221.4,
+    "stretch": 0.56,
+    "symbol": "SONATSOFTW",
+    "taken": true,
+    "to_stop_pct": 1.29
+   },
+   {
+    "book": "main",
+    "charges": 117.57,
+    "day": "2026-12-15",
+    "entry_at": "2026-12-15T09:50:09+05:30",
+    "entry_price": 1080.7,
+    "entry_time": "09:50",
+    "exit_at": "2026-12-15T10:25:09+05:30",
+    "exit_price": 1073,
+    "exit_reason": "missing from 2 alerts",
+    "exit_time": "10:25",
+    "gross": 1424.5,
+    "held_min": 35,
+    "id": 3,
+    "last_signal": "10:15",
+    "last_signal_at": "2026-12-15T10:15:09+05:30",
+    "live_price": null,
+    "margin": 199929.5,
+    "move_pct": 0.71,
+    "net": 1306.93,
+    "nifty_day": -0.17,
+    "nifty_open": -0.5,
+    "nifty_range": 1.1,
+    "price_source": "",
+    "qty": 185,
+    "reason": "A trade was already open",
+    "risk_used_pct": 0,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 1097,
+    "stretch": 0.18,
+    "symbol": "SCHNEIDER",
+    "taken": false,
+    "to_stop_pct": 2.24
+   },
+   {
+    "book": "main",
+    "charges": 117.68,
+    "day": "2026-12-15",
+    "entry_at": "2026-12-15T09:55:09+05:30",
+    "entry_price": 35.93,
+    "entry_time": "09:55",
+    "exit_at": "2026-12-15T10:57:00+05:30",
+    "exit_price": 35.91,
+    "exit_reason": "no signal for 11 min",
+    "exit_time": "10:57",
+    "gross": 111.32,
+    "held_min": 62,
+    "id": 4,
+    "last_signal": "10:45",
+    "last_signal_at": "2026-12-15T10:45:09+05:30",
+    "live_price": null,
+    "margin": 199986.38,
+    "move_pct": 0.06,
+    "net": -6.36,
+    "nifty_day": -0.42,
+    "nifty_open": -0.74,
+    "nifty_range": 1.1,
+    "price_source": "",
+    "qty": 5566,
+    "reason": "A trade was already open",
+    "risk_used_pct": 0,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 36.5,
+    "stretch": 0.33,
+    "symbol": "NSLNISP",
+    "taken": false,
+    "to_stop_pct": 1.64
+   },
+   {
+    "book": "main",
+    "charges": 117.73,
+    "day": "2026-12-15",
+    "entry_at": "2026-12-15T10:25:09+05:30",
+    "entry_price": 35.81,
+    "entry_time": "10:25",
+    "exit_at": "2026-12-15T10:57:00+05:30",
+    "exit_price": 35.91,
+    "exit_reason": "no signal for 11 min",
+    "exit_time": "10:57",
+    "gross": -558.5,
+    "held_min": 32,
+    "id": 3,
+    "last_signal": "10:45",
+    "last_signal_at": "2026-12-15T10:45:09+05:30",
+    "live_price": null,
+    "margin": 199998.85,
+    "move_pct": -0.28,
+    "net": -676.23,
+    "nifty_day": -0.29,
+    "nifty_open": -0.62,
+    "nifty_range": 1.1,
+    "price_source": "",
+    "qty": 5585,
+    "reason": "",
+    "risk_used_pct": 16.9,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 36.4,
+    "stretch": 0.52,
+    "symbol": "NSLNISP",
+    "taken": true,
+    "to_stop_pct": 1.36
+   },
+   {
+    "book": "main",
+    "charges": 117.67,
+    "day": "2026-12-15",
+    "entry_at": "2026-12-15T14:05:09+05:30",
+    "entry_price": 385.3,
+    "entry_time": "14:05",
+    "exit_at": "2026-12-15T14:40:09+05:30",
+    "exit_price": 385.15,
+    "exit_reason": "missing from 2 alerts",
+    "exit_time": "14:40",
+    "gross": 77.85,
+    "held_min": 35,
+    "id": 4,
+    "last_signal": "14:30",
+    "last_signal_at": "2026-12-15T14:30:09+05:30",
+    "live_price": null,
+    "margin": 199970.7,
+    "move_pct": 0.04,
+    "net": -39.82,
+    "nifty_day": 0.09,
+    "nifty_open": -0.24,
+    "nifty_range": 1.1,
+    "price_source": "",
+    "qty": 519,
+    "reason": "",
+    "risk_used_pct": 0,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 391.1,
+    "stretch": 1.04,
+    "symbol": "HINDCOPPER",
+    "taken": true,
+    "to_stop_pct": 1.54
+   },
+   {
+    "book": "main",
+    "charges": 117.49,
+    "day": "2026-12-15",
+    "entry_at": "2026-12-15T14:35:09+05:30",
+    "entry_price": 1066.3,
+    "entry_time": "14:35",
+    "exit_at": "2026-12-15T14:55:09+05:30",
+    "exit_price": 1067.6,
+    "exit_reason": "missing from 2 alerts",
+    "exit_time": "14:55",
+    "gross": -243.1,
+    "held_min": 20,
+    "id": 6,
+    "last_signal": "14:45",
+    "last_signal_at": "2026-12-15T14:45:09+05:30",
+    "live_price": null,
+    "margin": 199398.1,
+    "move_pct": -0.12,
+    "net": -360.59,
+    "nifty_day": 0.08,
+    "nifty_open": -0.25,
+    "nifty_range": 1.1,
+    "price_source": "",
+    "qty": 187,
+    "reason": "After the trade window (14:30)",
+    "risk_used_pct": 8.1,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 1082.3,
+    "stretch": 0.54,
+    "symbol": "SCHNEIDER",
+    "taken": false,
+    "to_stop_pct": 1.38
+   },
+   {
+    "book": "main",
+    "charges": 117.62,
+    "day": "2026-12-15",
+    "entry_at": "2026-12-15T14:50:09+05:30",
+    "entry_price": 399.8,
+    "entry_time": "14:50",
+    "exit_at": "2026-12-15T15:15:00+05:30",
+    "exit_price": 398.85,
+    "exit_reason": "15:15 square-off",
+    "exit_time": "15:15",
+    "gross": 475,
+    "held_min": 25,
+    "id": 7,
+    "last_signal": "15:10",
+    "last_signal_at": "2026-12-15T15:10:09+05:30",
+    "live_price": null,
+    "margin": 199900,
+    "move_pct": 0.24,
+    "net": 357.38,
+    "nifty_day": 0.03,
+    "nifty_open": -0.3,
+    "nifty_range": 1.1,
+    "price_source": "",
+    "qty": 500,
+    "reason": "After the trade window (14:30)",
+    "risk_used_pct": 0,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 405.8,
+    "stretch": 0.27,
+    "symbol": "CONCOR",
+    "taken": false,
+    "to_stop_pct": 1.74
+   },
+   {
+    "book": "main",
+    "charges": 117.61,
+    "day": "2026-12-15",
+    "entry_at": "2026-12-15T14:50:09+05:30",
+    "entry_price": 429.95,
+    "entry_time": "14:50",
+    "exit_at": "2026-12-15T15:15:00+05:30",
+    "exit_price": 428.1,
+    "exit_reason": "15:15 square-off",
+    "exit_time": "15:15",
+    "gross": 860.25,
+    "held_min": 25,
+    "id": 8,
+    "last_signal": "15:10",
+    "last_signal_at": "2026-12-15T15:10:09+05:30",
+    "live_price": null,
+    "margin": 199926.75,
+    "move_pct": 0.43,
+    "net": 742.64,
+    "nifty_day": 0.03,
+    "nifty_open": -0.3,
+    "nifty_range": 1.1,
+    "price_source": "",
+    "qty": 465,
+    "reason": "After the trade window (14:30)",
+    "risk_used_pct": 0,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 436.4,
+    "stretch": 0.57,
+    "symbol": "USHAMART",
+    "taken": false,
+    "to_stop_pct": 1.94
+   },
+   {
+    "book": "main",
+    "charges": 117.7,
+    "day": "2026-12-16",
+    "entry_at": "2026-12-16T10:00:09+05:30",
+    "entry_price": 402.3,
+    "entry_time": "10:00",
+    "exit_at": "2026-12-16T10:27:00+05:30",
+    "exit_price": 403.25,
+    "exit_reason": "no signal for 11 min",
+    "exit_time": "10:27",
+    "gross": -472.15,
+    "held_min": 27,
+    "id": 1,
+    "last_signal": "10:15",
+    "last_signal_at": "2026-12-16T10:15:09+05:30",
+    "live_price": null,
+    "margin": 199943.1,
+    "move_pct": -0.24,
+    "net": -589.85,
+    "nifty_day": -0.57,
+    "nifty_open": -0.15,
+    "nifty_range": 1.11,
+    "price_source": "",
+    "qty": 497,
+    "reason": "",
+    "risk_used_pct": 15.6,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 408.4,
+    "stretch": 0.5,
+    "symbol": "NEWGEN",
+    "taken": true,
+    "to_stop_pct": 1.28
+   },
+   {
+    "book": "main",
+    "charges": 117.62,
+    "day": "2026-12-16",
+    "entry_at": "2026-12-16T12:50:09+05:30",
+    "entry_price": 380.5,
+    "entry_time": "12:50",
+    "exit_at": "2026-12-16T13:27:00+05:30",
+    "exit_price": 380.95,
+    "exit_reason": "no signal for 11 min",
+    "exit_time": "13:27",
+    "gross": -236.25,
+    "held_min": 37,
+    "id": 2,
+    "last_signal": "13:15",
+    "last_signal_at": "2026-12-16T13:15:09+05:30",
+    "live_price": null,
+    "margin": 199762.5,
+    "move_pct": -0.12,
+    "net": -353.87,
+    "nifty_day": -0.79,
+    "nifty_open": -0.37,
+    "nifty_range": 1.11,
+    "price_source": "",
+    "qty": 525,
+    "reason": "",
+    "risk_used_pct": 7.8,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 386.3,
+    "stretch": 0.22,
+    "symbol": "HINDCOPPER",
+    "taken": true,
+    "to_stop_pct": 1.4
+   },
+   {
+    "book": "main",
+    "charges": 117.52,
+    "day": "2026-12-16",
+    "entry_at": "2026-12-16T14:05:09+05:30",
+    "entry_price": 217.08,
+    "entry_time": "14:05",
+    "exit_at": "2026-12-16T15:15:00+05:30",
+    "exit_price": 214.62,
+    "exit_reason": "15:15 square-off",
+    "exit_time": "15:15",
+    "gross": 2265.66,
+    "held_min": 70,
+    "id": 3,
+    "last_signal": "15:10",
+    "last_signal_at": "2026-12-16T15:10:09+05:30",
+    "live_price": null,
+    "margin": 199930.68,
+    "move_pct": 1.13,
+    "net": 2148.14,
+    "nifty_day": -0.85,
+    "nifty_open": -0.43,
+    "nifty_range": 1.11,
+    "price_source": "",
+    "qty": 921,
+    "reason": "",
+    "risk_used_pct": 0,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 220.4,
+    "stretch": 0.32,
+    "symbol": "ONGC",
+    "taken": true,
+    "to_stop_pct": 2.69
+   },
+   {
+    "book": "main",
+    "charges": 117.55,
+    "day": "2026-12-16",
+    "entry_at": "2026-12-16T14:20:09+05:30",
+    "entry_price": 494.15,
+    "entry_time": "14:20",
+    "exit_at": "2026-12-16T14:40:09+05:30",
+    "exit_price": 493.55,
+    "exit_reason": "missing from 2 alerts",
+    "exit_time": "14:40",
+    "gross": 242.4,
+    "held_min": 20,
+    "id": 4,
+    "last_signal": "14:30",
+    "last_signal_at": "2026-12-16T14:30:09+05:30",
+    "live_price": null,
+    "margin": 199636.6,
+    "move_pct": 0.12,
+    "net": 124.85,
+    "nifty_day": -0.95,
+    "nifty_open": -0.53,
+    "nifty_range": 1.11,
+    "price_source": "",
+    "qty": 404,
+    "reason": "",
+    "risk_used_pct": 0,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 501.6,
+    "stretch": 0.83,
+    "symbol": "TTKPRESTIG",
+    "taken": true,
+    "to_stop_pct": 1.63
+   },
+   {
+    "book": "main",
+    "charges": 117.61,
+    "day": "2026-12-16",
+    "entry_at": "2026-12-16T14:50:09+05:30",
+    "entry_price": 777.35,
+    "entry_time": "14:50",
+    "exit_at": "2026-12-16T15:15:00+05:30",
+    "exit_price": 777.4,
+    "exit_reason": "15:15 square-off",
+    "exit_time": "15:15",
+    "gross": -12.85,
+    "held_min": 25,
+    "id": 5,
+    "last_signal": "15:10",
+    "last_signal_at": "2026-12-16T15:10:09+05:30",
+    "live_price": null,
+    "margin": 199778.95,
+    "move_pct": -0.01,
+    "net": -130.46,
+    "nifty_day": -0.92,
+    "nifty_open": -0.5,
+    "nifty_range": 1.11,
+    "price_source": "",
+    "qty": 257,
+    "reason": "After the trade window (14:30)",
+    "risk_used_pct": 0.4,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 789.1,
+    "stretch": 0.56,
+    "symbol": "PREMIERENE",
+    "taken": false,
+    "to_stop_pct": 1.51
+   },
+   {
+    "book": "main",
+    "charges": 117.53,
+    "day": "2026-12-16",
+    "entry_at": "2026-12-16T14:50:09+05:30",
+    "entry_price": 494.1,
+    "entry_time": "14:50",
+    "exit_at": "2026-12-16T15:15:00+05:30",
+    "exit_price": 493.15,
+    "exit_reason": "15:15 square-off",
+    "exit_time": "15:15",
+    "gross": 383.8,
+    "held_min": 25,
+    "id": 6,
+    "last_signal": "15:10",
+    "last_signal_at": "2026-12-16T15:10:09+05:30",
+    "live_price": null,
+    "margin": 199616.4,
+    "move_pct": 0.19,
+    "net": 266.27,
+    "nifty_day": -0.92,
+    "nifty_open": -0.5,
+    "nifty_range": 1.11,
+    "price_source": "",
+    "qty": 404,
+    "reason": "After the trade window (14:30)",
+    "risk_used_pct": 0,
+    "scan": "Chartink export",
+    "side": "SELL",
+    "status": "CLOSED",
+    "stop": 501.6,
+    "stretch": 0.84,
+    "symbol": "TTKPRESTIG",
+    "taken": false,
+    "to_stop_pct": 1.71
+   }
+  ],
+  "price_data": {
+   "0": 0,
+   "1": 25,
+   "5": 0,
+   "15": 0
+  },
+  "price_method": {
+   "new": 0,
+   "old": 25
+  },
+  "price_notes": [],
+  "reasons": [
+   {
+    "count": 1,
+    "losses": 1,
+    "net": -301.7,
+    "reason": "Stock lost earlier today",
+    "win_rate": 0,
+    "wins": 0
+   },
+   {
+    "count": 6,
+    "losses": 2,
+    "net": 1152.62,
+    "reason": "After the trade window (14:30)",
+    "win_rate": 67,
+    "wins": 4
+   },
+   {
+    "count": 2,
+    "losses": 1,
+    "net": 1300.57,
+    "reason": "A trade was already open",
+    "win_rate": 50,
+    "wins": 1
+   }
+  ],
+  "rejected": [],
+  "rules": "09:30–14:30",
+  "source": "Chartink export (uploaded), 5-min candles: an alert every candle the stock is in the file",
+  "taken": {
+   "count": 17,
+   "losses": 8,
+   "net": 3710.14,
+   "win_rate": 53,
+   "wins": 9
+  },
+  "tests": {
+   "base": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1569.9,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 2011.46,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": -219.72,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1329.27,
+     "wins": 2
+    }
+   },
+   "confirm_alerts=2": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 4,
+     "net": 1801.99,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 1949.72,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": -1022.31,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1460.98,
+     "wins": 2
+    }
+   },
+   "confirm_alerts=3": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -610.29,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 2209.26,
+     "wins": 3
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 1751.92,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": 290.16,
+     "wins": 2
+    },
+    "2026-12-16": {
+     "count": 3,
+     "net": 1270.54,
+     "wins": 1
+    }
+   },
+   "fresh=True": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1569.9,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 2011.46,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 3,
+     "net": 456.51,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1329.27,
+     "wins": 2
+    }
+   },
+   "missed=1": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 949.71,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 3,
+     "net": 796.09,
+     "wins": 2
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": 108.92,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1213.26,
+     "wins": 1
+    }
+   },
+   "missed=3": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -1309.59,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1149.52,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 2339.98,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": -443.15,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1483.12,
+     "wins": 1
+    }
+   },
+   "one_each": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 4,
+     "net": 1465.39,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 4,
+     "net": 1956.73,
+     "wins": 3
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": -1747.24,
+     "wins": 0
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1329.27,
+     "wins": 2
+    }
+   },
+   "pick=fallen_least": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1569.9,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 2011.46,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": -219.72,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1329.27,
+     "wins": 2
+    }
+   },
+   "pick=fallen_most": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1569.9,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 2011.46,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": -219.72,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1329.27,
+     "wins": 2
+    }
+   },
+   "pick=list": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1569.9,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 2011.46,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": -219.72,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1329.27,
+     "wins": 2
+    }
+   },
+   "pick=volume": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1569.9,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 2011.46,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": -219.72,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1329.27,
+     "wins": 2
+    }
+   },
+   "profit_lock=3000": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1569.9,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 2011.46,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": -219.72,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1329.27,
+     "wins": 2
+    }
+   },
+   "profit_lock=4000": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1569.9,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 2011.46,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": -219.72,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1329.27,
+     "wins": 2
+    }
+   },
+   "profit_lock=6000": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1569.9,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 2011.46,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": -219.72,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1329.27,
+     "wins": 2
+    }
+   },
+   "profit_stop=0": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1569.9,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 2011.46,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": -219.72,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1329.27,
+     "wins": 2
+    }
+   },
+   "profit_stop=3000": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1569.9,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 2011.46,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": -219.72,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1329.27,
+     "wins": 2
+    }
+   },
+   "profit_stop=7000": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1569.9,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 2011.46,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": -219.72,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1329.27,
+     "wins": 2
+    }
+   },
+   "sl=1": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1569.9,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 2011.46,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": -219.72,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1329.27,
+     "wins": 2
+    }
+   },
+   "sl=2": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1569.9,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 2011.46,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": -219.72,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1329.27,
+     "wins": 2
+    }
+   },
+   "sl=2.5": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1569.9,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 2011.46,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": -219.72,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1329.27,
+     "wins": 2
+    }
+   },
+   "sl=3": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1569.9,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 2011.46,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": -219.72,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1329.27,
+     "wins": 2
+    }
+   },
+   "squareoff=14:30": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1569.9,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 1715.04,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": -271.63,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": -1038.7,
+     "wins": 1
+    }
+   },
+   "squareoff=15:00": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1569.9,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 1964.66,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": -219.72,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 426.63,
+     "wins": 2
+    }
+   },
+   "target=0.5": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 4,
+     "net": 1470.17,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 1980.26,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 5,
+     "net": -481.79,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 67.42,
+     "wins": 2
+    }
+   },
+   "target=1": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1569.9,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 2011.46,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": -219.72,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1145.06,
+     "wins": 2
+    }
+   },
+   "target=1.5": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -980.77,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1569.9,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 2011.46,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": -219.72,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1329.27,
+     "wins": 2
+    }
+   },
+   "timeout=0": {
+    "2026-12-09": {
+     "count": 1,
+     "net": 909.95,
+     "wins": 1
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1847.72,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 3,
+     "net": 3936.1,
+     "wins": 3
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": 957.61,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 2525.64,
+     "wins": 3
+    }
+   },
+   "timeout=11": {
+    "2026-12-09": {
+     "count": 1,
+     "net": -1309.59,
+     "wins": 0
+    },
+    "2026-12-11": {
+     "count": 3,
+     "net": 1614.36,
+     "wins": 2
+    },
+    "2026-12-14": {
+     "count": 5,
+     "net": 2339.98,
+     "wins": 4
+    },
+    "2026-12-15": {
+     "count": 4,
+     "net": 55.44,
+     "wins": 1
+    },
+    "2026-12-16": {
+     "count": 4,
+     "net": 1664.93,
+     "wins": 2
+    }
+   }
+  }
+ }
+}

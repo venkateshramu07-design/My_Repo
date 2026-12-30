@@ -1,0 +1,32 @@
+..FFFF.                                                                  [100%]
+=================================== FAILURES ===================================
+______________________________ test_shared_limit _______________________________
+tests/test_independent.py:41: in test_shared_limit
+    assert e.check_loss_limit(), f'combined {e.day_pnl():.2f} exceeded limit'
+E   AssertionError: combined -5434.81 exceeded limit
+E   assert False
+E    +  where False = check_loss_limit()
+E    +    where check_loss_limit = <engine.Engine object at 0x7f8ca621aa20>.check_loss_limit
+________________________ test_trial_stock_disagreement _________________________
+tests/test_independent.py:50: in test_trial_stock_disagreement
+    assert trial.state(e.cfg,b.store)['verdict']!='READY'
+E   AssertionError: assert 'READY' != 'READY'
+------------------------------ Captured log call -------------------------------
+WARNING  engine:engine.py:989 Can't check the 3% rule for AAA (no previous close); trading it anyway
+_____________________________ test_loss_overshoot ______________________________
+tests/test_independent.py:58: in test_loss_overshoot
+    assert any('beyond' in s for s in r['issues'])
+E   assert False
+E    +  where False = any(<generator object test_loss_overshoot.<locals>.<genexpr> at 0x7f8ca43a1b10>)
+------------------------------ Captured log call -------------------------------
+WARNING  engine:engine.py:989 Can't check the 3% rule for AAA (no previous close); trading it anyway
+______________________________ test_rules_changed ______________________________
+tests/test_independent.py:65: in test_rules_changed
+    assert trial.state(e.cfg,b.store)['verdict']!='READY'
+E   AssertionError: assert 'READY' != 'READY'
+=========================== short test summary info ============================
+FAILED tests/test_independent.py::test_shared_limit - AssertionError: combine...
+FAILED tests/test_independent.py::test_trial_stock_disagreement - AssertionEr...
+FAILED tests/test_independent.py::test_loss_overshoot - assert False
+FAILED tests/test_independent.py::test_rules_changed - AssertionError: assert...
+4 failed, 3 passed in 4.19s

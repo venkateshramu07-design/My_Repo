@@ -1,0 +1,16 @@
+SCAN REBUILD RESULT
+Prices: 589 of 589 stocks done (589 Groww requests)
+Rebuilding X_SHORT for 589 stocks, 2026-06-22 to 2026-12-21 (+45 days warm-up)…
+Groww prices start 2026-05-08; trading days in range: 126 (2026-06-22 to 2026-12-21)
+
+CHECK against the live alerts from 2026-12-18 (the truth for this scan):
+  (39 live stock-times of 1 stock(s) not in x_short_universe.txt, not counted: EMUDHRA)
+Variant A: live stock-times 522, rebuilt 685, in both 453  ->  caught 87% of live, 66% of rebuilt were real
+   2026-12-18: caught 128/155, real 128/203
+   2026-12-21: caught 325/367, real 325/482
+   rebuilt but never live most: UTLSOLAR 41, GRAVITA 14, NESCO 10, TATACOMM 9, HEROMOTORS 8
+Variant B: live stock-times 522, rebuilt 560, in both 332  ->  caught 64% of live, 59% of rebuilt were real
+   2026-12-18: caught 96/155, real 96/163
+   2026-12-21: caught 236/367, real 236/397
+   rebuilt but never live most: UTLSOLAR 40, GRAVITA 12, RATEGAIN 8, TATACOMM 7, TEGA 6
+Best: variant A (66%). Needed 80%: NOT PASSED. Mismatches listed in data/rebuild_check.txt

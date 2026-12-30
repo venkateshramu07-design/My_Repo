@@ -1,0 +1,68 @@
+SCAN REBUILD RESULT
+Prices: 589 of 589 stocks done (0 Groww requests)
+STEP 1 of 2: calibrating on the live alerts of 2026-12-18, 2026-12-21…
+
+CALIBRATE: each formula choice vs the live alerts (caught = live it has, real = its alerts that came live)
+   DI wilder ATR wilder Aroon ties earliest caught 76%  real 71%
+   DI wilder ATR ema    Aroon ties earliest caught 76%  real 71%
+   DI wilder ATR wilder Aroon ties latest   caught 82%  real 69%  <- now used
+   DI wilder ATR ema    Aroon ties latest   caught 82%  real 69%
+   DI ema    ATR wilder Aroon ties earliest caught 77%  real 59%
+   DI ema    ATR ema    Aroon ties earliest caught 77%  real 59%
+   DI ema    ATR wilder Aroon ties latest   caught 83%  real 58%
+   DI ema    ATR ema    Aroon ties latest   caught 83%  real 58%
+Using DI wilder, ATR wilder, Aroon ties earliest (match: caught 76%, real 71%).
+
+STEP 2 of 2: replay with that formula.
+Rebuilding X_SHORT for 589 stocks, 2026-06-22 to 2026-12-21 (+45 days warm-up)…
+Groww prices start 2026-05-08; trading days in range: 126 (2026-06-22 to 2026-12-21)
+
+CHECK against the live alerts from 2026-12-18 (the truth for this scan):
+  (39 live stock-times of 1 stock(s) not in x_short_universe.txt, not counted: EMUDHRA)
+Variant A: live stock-times 522, rebuilt 562, in both 399  ->  caught 76% of live, 71% of rebuilt were real
+   2026-12-18: caught 119/155, real 119/185
+   2026-12-21: caught 280/367, real 280/377
+   rebuilt but never live most: GRAVITA 10, NESCO 9, TATACOMM 8, AMBUJACEM 6, HEROMOTORS 6
+Variant B: live stock-times 522, rebuilt 428, in both 267  ->  caught 51% of live, 62% of rebuilt were real
+   2026-12-18: caught 85/155, real 85/143
+   2026-12-21: caught 182/367, real 182/285
+   rebuilt but never live most: GRAVITA 9, RATEGAIN 7, AMBUJACEM 6, TEGA 6, IIFL 5
+
+WHY LIVE ONLY (123), conditions that failed in the rebuild, most common:
+   5m Aroon Down > 95: 63 (the only one in 21)
+   15m Aroon Down > 95: 36
+   5m DI- > 30: 28 (the only one in 18)
+   30m Aroon Down > 95: 23
+   5m %K < %D: 22 (the only one in 17)
+   15m DI- > 30: 11 (the only one in 8)
+   1h Aroon Down > 95: 11
+   30m %K < %D: 7 (the only one in 6)
+WHY REBUILT ONLY (163), conditions that passed only just, most common:
+   5m Aroon Down > 95: 44 (the only one in 13)
+   1h DI- > 30: 40 (the only one in 8)
+   nothing close to a limit: 33
+   5m DI- > 30: 30 (the only one in 8)
+   15m DI- > 30: 30 (the only one in 2)
+   30m DI- > 30: 29 (the only one in 1)
+   5m SMI %D < -40: 21 (the only one in 10)
+   15m SMI %D < -40: 21 (the only one in 8)
+
+Best: variant A (71%). Needed 80%: NOT PASSED. Mismatches listed in data/rebuild_check.txt
+--force: replaying anyway. THE RESULT CAN'T BE TRUSTED (the rebuild doesn't match live well).
+
+REPLAY 2026-06-22 to 2026-12-21: 125 days with rebuilt alerts, your .env settings, short side only, Groww 1-minute prices, net after charges (no slippage)…
+
+Month     Trades  Wins         Net
+2026-06       37    16     ₹-8,810
+2026-07      129    45    ₹-68,009
+2026-08      151    62    ₹-13,351
+2026-09      130    56     ₹-2,855
+2026-10       84    31    ₹-31,591
+2026-11      106    50    ₹-21,071
+2026-12      117    43    ₹-20,984
+TOTAL        754   303   ₹-166,673
+Days replayed 125, days with trades 125, losing days 77, worst day ₹-6,938, biggest drop from a high ₹-171,572
+Days losing ₹5,000 or more: 55 (2026-06-24, 2026-06-29, 2026-06-30, 2026-07-01, 2026-07-02, 2026-07-06)
+Every trade: /root/My_Repo/trading_bot/data/rebuild_trades.csv
+
+NOTE: the rebuild matches live 71% (below 80%): treat these profit numbers as APPROXIMATE.

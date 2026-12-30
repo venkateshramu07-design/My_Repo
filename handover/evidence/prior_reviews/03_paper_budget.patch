@@ -1,0 +1,265 @@
+diff --git a/config.py b/config.py
+index d075beb..f94f79f 100644
+--- a/config.py
++++ b/config.py
+@@ -122,6 +122,8 @@ class Config:
+     total_losses_allowed: int = 1   # with TOTAL_STOP_AFTER_LOSS: stop once this many trades closed at a loss today
+     confirm_alerts: int = 1       # short side: enter after the stock is in this many alerts in a row
+ 
++    paper_shared_risk: bool = False
++
+     @classmethod
+     def from_env(cls):
+         db = os.getenv("DB_PATH", "data/trades.db")
+@@ -211,6 +213,7 @@ class Config:
+         # default: 12% of the margin per trade (₹3,000 at ₹25,000); DAILY_LOSS_LIMIT=0 turns it off
+         raw = os.getenv("DAILY_LOSS_LIMIT", "").strip()
+         cfg.daily_loss_limit = float(raw) if raw else round(0.12 * cfg.margin_per_trade, 2)
++        cfg.paper_shared_risk = _bool("PAPER_SHARED_RISK", False)
+         cfg.validate()
+         return cfg
+ 
+@@ -223,6 +226,9 @@ class Config:
+         return self.signal_timeout_minutes + (max(1, self.exit_after_missed) - 1) * self.alert_interval_minutes
+ 
+     def validate(self):
++        if self.paper_shared_risk and (not self.dry_run or not 0 < self.daily_loss_limit <= 5000
++                                       or not 0 < self.stop_loss_pct < 50):
++            raise ValueError("PAPER_SHARED_RISK requires paper mode, a daily limit up to 5000 and a protective stop")
+         if len(self.webhook_secret) < 16 or self.webhook_secret.startswith("change-me"):
+             raise ValueError("Set WEBHOOK_SECRET to a random string of at least 16 characters")
+         if self.side not in ("BUY", "SELL"):
+diff --git a/engine.py b/engine.py
+index 50e0cb5..c99b7f9 100644
+--- a/engine.py
++++ b/engine.py
+@@ -1085,8 +1085,12 @@ class Engine:
+         return True
+ 
+     def enter(self, symbol, alert_price, scan, now, B=None, **kw):
+-        with self._on((B or self.books["main"]).name):
+-            return self._enter(symbol, alert_price, scan, now, B, **kw)
++        with self.lock:
++            # Resolve cross-book exits before switching the broker context.
++            if getattr(self.cfg, "paper_shared_risk", False) and self._shared_stop(now):
++                return "no entry: shared daily loss stop"
++            with self._on((B or self.books["main"]).name):
++                return self._enter(symbol, alert_price, scan, now, B, **kw)
+ 
+     def _enter(self, symbol, alert_price, scan, now, B=None, note=None, stretch=None, nifty_range=None, run5=None,
+                signal_candle=None):
+@@ -1100,6 +1104,11 @@ class Engine:
+         if not price or not math.isfinite(price) or price <= 0:
+             return f"no entry: no price for {symbol}"
+         qty, per_share, how = self.sizing(symbol, side, price)
++        if getattr(self.cfg, "paper_shared_risk", False):
++            import paper_risk
++            qty = paper_risk.permitted(self, now, side, price, qty)
++            if qty < 1:
++                return "no entry: shared risk budget insufficient or valuation incomplete"
+         if qty < 1:
+             return f"no entry: margin too small for 1 share of {symbol} @ {price} ({how})"
+         need = per_share * qty
+@@ -1769,9 +1778,30 @@ class Engine:
+             self.notify("Trading resumed from the dashboard." + (" [PAPER]" if self.cfg.dry_run else ""))
+         return bool(was)
+ 
++    def _shared_stop(self, now):
++        if not getattr(self.cfg, "paper_shared_risk", False):
++            return False
++        if not self.cfg.dry_run:
++            raise RuntimeError("Shared risk experiment requires paper mode")
++        import paper_risk
++        day = now.date().isoformat()
++        if self.store.get_setting("shared_stop") != day:
++            snapshot = paper_risk.snapshot(self, now)
++            if snapshot["marked"] > -self.cfg.daily_loss_limit:
++                return False
++            self.store.set_setting("shared_stop", day)
++            self.notify("Combined paper loss limit triggered. Entries halted for today.")
++        for trade in self.store.active_trades():
++            self.exit(trade, "shared daily loss limit")
++        return True
++
+     def check_loss_limit(self):
+         """Close everything and stop for the day once today's P&L (booked + open) reaches −DAILY_LOSS_LIMIT. Each
+         group (live / LONG_PAPER's paper longs) has its own limit."""
++        if getattr(self.cfg, "paper_shared_risk", False):
++            with self.lock:
++                if self._shared_stop(self.now()):
++                    return True
+         return any([self._check_loss_limit(g) for g in self._groups()])
+ 
+     def _check_loss_limit(self, group="live"):
+@@ -1915,6 +1945,8 @@ class Engine:
+         if not reason and self.halted():
+             reason = "panic button"
+         today = now.date().isoformat() + " "
++        if not reason and getattr(self.cfg, "paper_shared_risk", False) and self.store.get_setting("shared_stop") == today.strip():
++            reason = "shared daily loss limit"
+         if not reason and (self.store.get_setting("loss_hit_" + group) or "").startswith(today):
+             reason = "daily loss limit"
+         if not reason and (self.store.get_setting(self._lock_key(group)) or "").startswith(today):
+diff --git a/paper_risk.py b/paper_risk.py
+new file mode 100644
+index 0000000..a1f8209
+--- /dev/null
++++ b/paper_risk.py
+@@ -0,0 +1,71 @@
++"""Optional all-paper entry budget. No order placement, no broker credentials."""
++import math
++from dashboard import charges
++
++
++def valid(price):
++    return isinstance(price,(int,float)) and math.isfinite(price) and price > 0
++
++
++def reserve(side, entry, quantity, adverse):
++    # Extra half percent beyond mark or trigger, plus 10bp impact each way.
++    px = adverse + (1 if side == 'SELL' else -1) * entry * .005
++    return (abs(px-entry)*quantity + charges(side,entry,px,quantity)
++            + (entry+px)*quantity*.001)
++
++
++def snapshot(engine,now):
++    day = now.date().isoformat()
++    used = marked = 0.
++    missing = []
++    if any(t['day'] != day for t in engine.store.active_trades()):
++        missing.append('overnight position')
++    for t in engine.store.trades_on(day):
++        if t['status'] not in ('OPEN','CLOSED'):
++            continue
++        p,q,side = t['entry_price'],t['qty'],t['side']
++        if not valid(p) or not valid(q):
++            missing.append(t['symbol'])
++            continue
++        opened = t['status']=='OPEN'
++        if opened:
++            try:
++                price = engine.broker.ltp(t['symbol'])
++            except Exception:
++                price = None
++        else:
++            price = t['exit_price']
++        if not valid(price):
++            missing.append(t['symbol'])
++            continue
++        result = (p-price if side=='SELL' else price-p)*q - charges(side,p,price,q)
++        marked += result
++        if not opened:
++            used += max(0,-result)
++        elif t.get('pending_reason') or not t.get('sl_order_id') or not valid(t.get('sl_price')):
++            missing.append(t['symbol'])
++        else:
++            adverse = (max if side=='SELL' else min)(p,price,t['sl_price'])
++            used += reserve(side,p,q,adverse)
++    limit=engine.cfg.daily_loss_limit
++    return dict(used=used, marked=marked, missing=missing,
++                available=0 if missing else max(0,limit*.95-used))
++
++
++def permitted(engine,now,side,price,requested):
++    if not engine.cfg.dry_run or not valid(price) or not valid(engine.cfg.stop_loss_pct):
++        return 0
++    if engine.store.get_setting("shared_stop")==now.date().isoformat():
++        return 0
++    snap=snapshot(engine,now)
++    trigger=engine.stop_price(price,side)
++    if not valid(trigger):
++        return 0
++    lo,hi=0,min(requested,int(200000/price))
++    while lo<hi:
++        n=(lo+hi+1)//2
++        if reserve(side,price,n,trigger)<=snap['available']:
++            lo=n
++        else:
++            hi=n-1
++    return lo if lo*price>=15000 else 0
+diff --git a/tests/test_shared.py b/tests/test_shared.py
+new file mode 100644
+index 0000000..ff0c17d
+--- /dev/null
++++ b/tests/test_shared.py
+@@ -0,0 +1,67 @@
++import pytest
++from test_engine import both,make_cfg,DAY
++from broker import PaperBroker
++from engine import Engine
++import paper_risk
++
++def setup_bot(mp,margin=30000):
++    b=both(mp,long_paper=True,paper_shared_risk=True,daily_loss_limit=5000,stop_loss_pct=1.5,
++           margin_per_trade=margin,leverage=5,fresh_signal_only=False)
++    b.broker.ltp=lambda s:1000
++    b.alert('AAA')
++    return b
++
++def test_shared_budget(monkeypatch):
++    b=setup_bot(monkeypatch);e=b.app.engine
++    b.along('BBB')
++    short,long=b.store.active_trades()
++    assert short['qty']==150 and 15<=long['qty']<100
++    assert paper_risk.snapshot(e,e.now())['used']<=4750
++    b.alert('AAA,CCC')
++    assert len(b.store.active_trades())==2
++
++def test_shared_halt_survives_resume_and_restart(monkeypatch):
++    b=setup_bot(monkeypatch);e=b.app.engine
++    b.along('BBB')
++    b.broker.ltp=lambda s:1028 if s=='AAA' else 975
++    assert e.check_loss_limit()
++    assert b.store.get_setting('shared_stop')==DAY
++    assert not b.store.active_trades()
++    e2=Engine(e.cfg,PaperBroker(e.cfg),b.store)
++    e2.resume()
++    assert e2._shared_stop(e2.now())
++    b.at('11:05',day=30)
++    assert not e2._shared_stop(e2.now())
++
++@pytest.mark.parametrize('quote',[None,float('nan'),0,-1])
++def test_blind_entry_blocked(monkeypatch,quote):
++    b=setup_bot(monkeypatch)
++    b.broker.ltp=lambda s:quote if s=='AAA' else 1000
++    b.along('BBB')
++    assert len(b.store.active_trades())==1
++
++def test_no_stop_blocks_new_position(monkeypatch):
++    b=setup_bot(monkeypatch)
++    b.store.update_trade(b.active['id'],sl_order_id=None)
++    b.along('BBB')
++    assert len(b.store.active_trades())==1
++
++@pytest.mark.parametrize('opts',[dict(dry_run=False),dict(stop_loss_pct=0),dict(daily_loss_limit=5001)])
++def test_experiment_config(opts):
++    with pytest.raises(ValueError,match='PAPER_SHARED_RISK'):
++        make_cfg(**dict(dict(paper_shared_risk=True,daily_loss_limit=5000),**opts)).validate()
++
++def test_full_exposure_leaves_too_little(monkeypatch):
++    b=setup_bot(monkeypatch,40000)
++    e=b.app.engine
++    snap=paper_risk.snapshot(e,e.now())
++    assert b.active['qty']==200 and 4500<snap['used']<4550
++    assert 'shared risk' in b.along('BBB')
++    assert len(b.store.active_trades())==1
++
++def test_long_alert_can_close_short_in_correct_book(monkeypatch):
++    b=setup_bot(monkeypatch)
++    b.broker.ltp=lambda s:1040 if s=='AAA' else 1000
++    assert 'shared daily loss stop' in b.along('BBB')
++    assert b.broker.net_position('AAA')==0
++    assert not b.store.active_trades()
+diff --git a/trial.py b/trial.py
+index 9a52c60..24e3bcc 100644
+--- a/trial.py
++++ b/trial.py
+@@ -119,6 +119,8 @@ def evening(engine, day, sim=None):
+         return rec
+     rec["miss_threshold"] = engine.cfg.exit_after_missed
+     rec["rules"] = rule_snapshot(engine.cfg)
++    if getattr(engine.cfg, "paper_shared_risk", False):
++        rec["issues"].append("Experimental shared sizing requires separate combined-book review")
+     if (store.get_setting("loss_hit_live") or "").startswith(day + " "):
+         rec["issues"].append("Daily loss stop triggered during the session")
+     if not any(book == "main" for _, _, book in alerts):

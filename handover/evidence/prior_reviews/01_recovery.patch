@@ -1,0 +1,568 @@
+diff --git a/broker.py b/broker.py
+index aabb1bf..5979e4f 100644
+--- a/broker.py
++++ b/broker.py
+@@ -69,7 +69,7 @@ class _Relogin:
+                 try:
+                     out = getattr(self._g, name)(*a, **k)
+                 except Exception as e:
+-                    if not _auth_failed(e):
++                    if name == "place_order" or not _auth_failed(e):
+                         raise
+                     self._g = self._b._relogin(self._g)
+                     out = getattr(self._g, name)(*a, **k)
+@@ -389,6 +389,13 @@ class GrowwBroker:
+             raise BrokerError(f"No order id in Groww response: {resp}")
+         return order_id
+ 
++    def resolve_reference(self, ref):
++        g = self.client()
++        record = g.get_order_status_by_reference(order_reference_id=ref, segment=g.SEGMENT_CASH, timeout=5)
++        if not record or record.get("order_reference_id") != ref:
++            return None
++        return record.get("groww_order_id")
++
+     def order_state(self, order_id):
+         """(status, filled_qty, avg_price) for any order."""
+         g = self.client()
+@@ -566,7 +573,10 @@ class PaperBroker:
+         return oid
+ 
+     def stop_loss_order(self, symbol, side, qty, trigger, ref, limit=None):
+-        oid = f"PAPER-SL-{len(self.stops) + 1}"
++        index = len(self.stops) + 1
++        while f"PAPER-SL-{index}" in self.stops:
++            index += 1
++        oid = f"PAPER-SL-{index}"
+         self.stops[oid] = {"symbol": symbol, "side": side, "qty": qty, "trigger": trigger, "status": "OPEN"}
+         log.info("[PAPER] stop-loss %s %s x%s @ %.2f", side, symbol, qty, trigger)
+         return oid
+diff --git a/engine.py b/engine.py
+index 754ee3b..8c77695 100644
+--- a/engine.py
++++ b/engine.py
+@@ -84,8 +84,6 @@ class Engine:
+         self._last_pos_check = {}   # trade id -> monotonic seconds of the last Groww position check
+         self._last_stop_check = {}  # trade id -> monotonic seconds of the last stop-loss check
+         self._peak = {}  # trade id -> best price seen since entry (LONG_BREAKEVEN_AT / LONG_TRAIL_PCT; kept in memory)
+-        if hasattr(broker, "restore"):  # paper mode: rebuild pretend orders after a restart
+-            broker.restore(store.active_trades())
+         self.books = {"main": Book("main", cfg.side, cfg.max_open_trades, cfg.max_trades_per_day,
+                                    getattr(cfg, "confirm_alerts", 1),
+                                    second_only_after_win=getattr(cfg, "second_only_after_win", False),
+@@ -109,10 +107,25 @@ class Engine:
+                 tot = int(getattr(cfg, "total_max_open", 0) or 0)
+                 self.books["long"].max_open = min(cap, tot) if tot else cap
+             self.books["long"].own_slots = True
+-            if not cfg.dry_run:
++            if cfg.dry_run:
++                from copy import copy
++                self.paper_broker = copy(broker)
++                self.paper_broker.positions = {}
++                self.paper_broker.stops = {}
++                self.paper_broker.orders = []
++                self.paper_broker.ltp = lambda symbol: broker.ltp(symbol)
++            else:
+                 from broker import PaperBroker
+                 self.paper_broker = PaperBroker(cfg, data=broker)
+-                self.paper_broker.restore(store.active_trades("long"))
++            self.paper_broker.restore(store.active_trades("long"))
++        opened = store.active_trades() if store is not None else []
++        if hasattr(broker, "restore"):
++            broker.restore(self._in_group(opened, "live"))
++        for t in opened:
++            if t.get("pending_reason"):
++                self._pending_exit[t["id"]] = t["pending_reason"]
++            if t.get("pending_order"):
++                self._exit_orders[t["id"]] = t["pending_order"]
+ 
+     def is_paper(self, book):
+         """True when this book's trades are pretend (DRY_RUN, or the long side with LONG_PAPER)."""
+@@ -133,6 +146,8 @@ class Engine:
+         """Orders of a LONG_PAPER book go to the paper broker while the rest of the bot trades live."""
+         pb = getattr(self, "paper_broker", None)
+         if pb is not None and (book or "main") in self.paper_books and self.broker is not pb:
++            if self.cfg.dry_run:
++                pb.data = self.broker.data
+             saved, self.broker = self.broker, pb
+             try:
+                 yield
+@@ -261,9 +276,13 @@ class Engine:
+                     self.store.update_trade(trade["id"], last_signal_at=now.isoformat(timespec="seconds"), missed=0)
+                     results.append(f"holding {trade['symbol']}: signal still true")
+                     continue
++                slot = int(now.timestamp() // (60 * self.cfg.alert_interval_minutes))
++                if need > 1 and trade.get("last_miss_slot") is not None and slot <= trade["last_miss_slot"]:
++                    results.append(f"holding {trade['symbol']}: already counted this interval")
++                    continue
+                 missed = (trade.get("missed") or 0) + 1
+                 if missed < need:
+-                    self.store.update_trade(trade["id"], missed=missed)
++                    self.store.update_trade(trade["id"], missed=missed, last_miss_slot=slot)
+                     results.append(f"holding {trade['symbol']}: missing from {missed} alert(s), exits after {need}")
+                 elif self.exit(trade, "signal no longer true" if need == 1 else f"missing from {need} alerts",
+                                dict(signals)):
+@@ -762,6 +781,8 @@ class Engine:
+             return f"outside {word}entry window {start:%H:%M}-{end:%H:%M}"
+         day = now.date().isoformat()
+         grp = self.group(B.name)
++        if any(t.get("pending_reason") for t in self._in_group(self.store.active_trades(), grp)):
++            return "pending exit needs reconciliation"
+         target = getattr(self.cfg, "stop_after_profit", 0) or 0
+         if target:
+             booked = self.day_pnl(now, live=False, group=grp)
+@@ -1247,24 +1268,42 @@ class Engine:
+     POSITION_CHECK_SECONDS = 20
+ 
+     def exit(self, trade, reason, prices=None):
+-        with self._on(trade.get("book")):
+-            return self._exit(trade, reason, prices)
++        with self.lock, self._on(trade.get("book")):
++            current = self.store.get_trade(trade["id"])
++            if current["status"] != "OPEN":
++                return True
++            if not current.get("pending_reason"):
++                self.store.update_trade(current["id"], pending_reason=reason)
++            return self._exit(current, current.get("pending_reason") or reason, prices)
+ 
+     def _exit(self, trade, reason, prices=None):
+         symbol, side = trade["symbol"], trade["side"]
+         exit_side = "BUY" if side == "SELL" else "SELL"
+         try:
+-            sent = self._exit_orders.get(trade["id"])
++            sent = trade.get("pending_order") or self._exit_orders.get(trade["id"])
++            ref = trade.get("exit_ref")
++            if ref and not sent:
++                resolve = getattr(self.broker, "resolve_reference", None)
++                sent = resolve(ref) if resolve else None
++                if not sent:
++                    raise RuntimeError(f"exit {ref} unresolved, verify broker orders before intervening")
++                self.store.update_trade(trade["id"], pending_order=sent)
++                self._exit_orders[trade["id"]] = sent
+             if sent:   # an exit order from an earlier attempt: never send a second one while it may still fill
+-                status, _, avg = self.broker.order_state(sent)
++                status, done, avg = self.broker.order_state(sent)
+                 if status in FILLED:
++                    if done != trade.get("exit_qty"):
++                        raise RuntimeError(f"exit {sent} filled quantity needs reconciliation")
+                     self._exit_orders.pop(trade["id"], None)
+                     self._pending_exit.pop(trade["id"], None)
+                     self._close(trade, reason, avg or self._price_now(trade, prices))
+                     return True
+                 if status not in DEAD:
+                     raise RuntimeError(f"exit order {sent} still {status or 'pending'} at Groww")
+-                self._exit_orders.pop(trade["id"], None)   # rejected/cancelled: try again below
++                if done:
++                    raise RuntimeError(f"partial exit {sent} requires manual reconciliation")
++                self.store.update_trade(trade["id"], pending_order=None, exit_ref=None, exit_qty=None)
++                self._exit_orders.pop(trade["id"], None)
+             if trade.get("sl_order_id"):
+                 # Cancel the stop-loss first, so the position is never bought back twice.
+                 if self._stop_hit(trade):
+@@ -1292,16 +1331,29 @@ class Engine:
+                 qty = 0  # already flat (e.g. closed by hand in the app)
+             avg = None
+             if qty:
+-                order_id = self.broker.market_order(symbol, exit_side, qty, uuid.uuid4().hex[:12])
++                ref = uuid.uuid4().hex[:12]
++                self.store.update_trade(trade["id"], exit_ref=ref, exit_qty=qty)
++                try:
++                    order_id = self.broker.market_order(symbol, exit_side, qty, ref)
++                except RuntimeError:
++                    # Only a synchronous local paper rejection can be retried without a broker lookup.
++                    from broker import PaperBroker
++                    if (self.is_paper(trade.get("book")) and isinstance(self.broker, PaperBroker)
++                            and self.broker.net_position(symbol) == net):
++                        self.store.update_trade(trade["id"], exit_ref=None, exit_qty=None)
++                    raise
+                 self._exit_orders[trade["id"]] = order_id
+-                _, avg = self.broker.wait_for_fill(order_id)
++                self.store.update_trade(trade["id"], pending_order=order_id)
++                done, avg = self.broker.wait_for_fill(order_id)
++                if done != qty:
++                    raise RuntimeError(f"exit {order_id} filled quantity needs reconciliation")
+                 self._exit_orders.pop(trade["id"], None)
+         except Exception as e:
+             self.log.exception("Exit failed for %s", symbol)
+             self._pending_exit[trade["id"]] = reason
+             if trade["id"] not in self._warned_exit_fail:
+                 self._warned_exit_fail.add(trade["id"])
+-                self.notify(f"URGENT: could not exit {symbol} ({e}). Retrying; close it in the Groww app if needed.")
++                self.notify(f"URGENT: could not exit {symbol} ({e}). Check Groww orders and net quantity before intervening.")
+             return False
+         self._pending_exit.pop(trade["id"], None)
+         self._close(trade, reason, avg or self._price_now(trade, prices))
+@@ -1625,6 +1677,9 @@ class Engine:
+         hit = self._hit_of(group)
+         if hit and hit[0] == day:
+             return hit[1]
++        saved = self.store.get_setting("loss_hit_" + group) or ""
++        if saved.startswith(day + " "):
++            return float(saved.split()[1])
+         booked = self.day_pnl(now, live=False, group=group)
+         return booked if booked <= -limit else None
+ 
+@@ -1731,6 +1786,7 @@ class Engine:
+             if group == "live":
+                 self.check_loss_warning(pnl, now)
+             return False
++        self.store.set_setting("loss_hit_" + group, f"{now.date().isoformat()} {pnl}")
+         if group == "live":
+             self._loss_hit = (now.date().isoformat(), pnl)
+         else:
+@@ -1852,6 +1908,18 @@ class Engine:
+ 
+     def _tick_one_now(self, active):
+         now = self.now()
++        group = self.group(active.get("book"))
++        reason = self._pending_exit.get(active["id"]) or active.get("pending_reason")
++        if not reason and self.halted():
++            reason = "panic button"
++        today = now.date().isoformat() + " "
++        if not reason and (self.store.get_setting("loss_hit_" + group) or "").startswith(today):
++            reason = "daily loss limit"
++        if not reason and (self.store.get_setting(self._lock_key(group)) or "").startswith(today):
++            reason = "profit lock"
++        if reason:
++            self.exit(active, reason)
++            return
+         if active.get("sl_order_id") and time.monotonic() - self._last_stop_check.get(active["id"], float("-inf")) >= 15:
+             self._last_stop_check[active["id"]] = time.monotonic()
+             try:
+@@ -1873,9 +1941,6 @@ class Engine:
+                     return
+             except Exception as e:
+                 self.log.warning("Could not check the Groww position of %s: %s", active["symbol"], e)
+-        if active["id"] in self._pending_exit:  # an earlier exit failed: keep trying
+-            self.exit(active, self._pending_exit[active["id"]])
+-            return
+         if now.time() >= self.cfg.square_off_time or active["day"] != now.date().isoformat():
+             self.exit(active, f"{self.cfg.square_off_time:%H:%M} square-off")
+             return
+diff --git a/simulate_day.py b/simulate_day.py
+index 5cf931d..3ddc6be 100644
+--- a/simulate_day.py
++++ b/simulate_day.py
+@@ -52,9 +52,50 @@ class SimBroker(PaperBroker):
+ 
+     def stop_loss_order(self, symbol, side, qty, trigger, ref, limit=None):
+         oid = f"PAPER-SL-{len(self.stops) + 1}"
+-        self.stops[oid] = {"symbol": symbol, "side": side, "qty": qty, "trigger": trigger, "status": "OPEN"}
++        self.stops[oid] = dict(symbol=symbol, side=side, qty=qty, trigger=trigger, status="OPEN",
++                               limit=limit, since=self.clock[0] if self.clock else None)
+         return oid
+ 
++    def order_state(self, order_id):
++        """OHLC approximation. Only count full bars that started after the stop was active."""
++        import bisect
++        stop = self.stops.get(order_id)
++        if not stop or not stop.get("since") or not isinstance(self.data, HistoryPrices):
++            return super().order_state(order_id)
++        if stop["status"] != "OPEN":
++            return super().order_state(order_id)
++        sym, trigger = stop["symbol"], stop["trigger"]
++        buy, limit = stop["side"] == "BUY", stop["limit"]
++        data = self.data._load(sym)
++        times = data["times"]
++        now = self.clock[0]
++        step = timedelta(minutes=self.data.used.get(sym) or 1)
++        start = bisect.bisect_left(times, stop["since"])
++        end = bisect.bisect_right(times, now - step)
++        for i in range(start, end):
++            stop["since"] = times[i] + step
++            extreme = data["highs" if buy else "lows"][i]
++            if extreme is None or extreme <= 0:
++                self.data._note(f"{sym}: missing bar extreme, stop crossing unknown")
++                continue
++            if not stop.get("triggered") and (extreme < trigger if buy else extreme > trigger):
++                continue
++            opening = data["opens"][i]
++            px = opening if stop.get("triggered") else (max(opening, trigger) if buy else min(opening, trigger))
++            stop["triggered"] = True
++            if limit and (px > limit if buy else px < limit):
++                self.data._note(f"{sym}: gap beyond stop limit, awaiting executable quote")
++                continue
++            self.data._note(f"{sym}: stop fill estimated from completed bar at {times[i]:%H:%M}")
++            self.trigger_stop(order_id, px)
++            return super().order_state(order_id)
++        px = self.data.ltp(sym)
++        if px and (stop.get("triggered") or (px >= trigger if buy else px <= trigger)):
++            stop["triggered"] = True
++            if not limit or (px <= limit if buy else px >= limit):
++                self.trigger_stop(order_id, px)
++        return stop["status"], stop["qty"] if stop["status"] == "EXECUTED" else 0, stop.get("price", 0.0)
++
+ 
+ _leverage = {}   # (symbol, side) -> Groww's intraday leverage today (price / margin per share), shared by runs
+ _bands = {}      # symbol -> (date asked, circuit band as a fraction, e.g. 0.05), from Groww's live quote
+diff --git a/store.py b/store.py
+index f082f4e..426f79e 100644
+--- a/store.py
++++ b/store.py
+@@ -87,6 +87,9 @@ class Store:
+                                ("trades", "nifty_day", "REAL"), ("trades", "nifty_open", "REAL"),
+                                ("trades", "run5", "REAL"), ("trades", "be_moved", "INTEGER DEFAULT 0"),
+                                ("trades", "signal_candle", "REAL"), ("trades", "features", "TEXT"),
++                               ("trades", "last_miss_slot", "INTEGER"),
++                               ("trades", "pending_reason", "TEXT"), ("trades", "exit_ref", "TEXT"),
++                               ("trades", "pending_order", "TEXT"), ("trades", "exit_qty", "INTEGER"),
+                                ("trades", "model_score", "REAL")):
+             cols = {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}
+             if col not in cols:
+diff --git a/tests/test_audit.py b/tests/test_audit.py
+new file mode 100644
+index 0000000..cd5a630
+--- /dev/null
++++ b/tests/test_audit.py
+@@ -0,0 +1,108 @@
++"""Offline acceptance tests for ca1d87c. Copy beside tests/test_engine.py. No Groww credentials required."""
++import trial
++from engine import Engine
++from broker import PaperBroker
++from test_engine import Bot, both, DAY
++
++def test_require_replays(monkeypatch):
++    b = Bot(monkeypatch, paper_trial_start=DAY, paper_trial_days=5)
++    e = b.app.engine
++    e.day_pnl = lambda *args, **kwargs: 100
++    for d in ('2026-11-27','2026-11-30','2026-12-01','2026-12-02','2026-12-03'):
++        trial.evening(e,d,lambda *args: dict(error='missing replay'))
++    assert trial.state(e.cfg,b.store)['verdict'] != 'READY'
++
++def test_duplicate_delivery(monkeypatch):
++    b = Bot(monkeypatch,exit_after_missed=5)
++    b.alert('AAA')
++    b.at('11:05')
++    for _ in range(5):
++        b.alert('BBB')
++    assert [t['symbol'] for t in b.store.active_trades()] == ['AAA']
++
++def test_restart_panic(monkeypatch):
++    b = Bot(monkeypatch, signal_timeout_minutes=0)
++    b.alert('AAA')
++    b.broker.net_position = lambda s: None
++    e = b.app.engine
++    assert e.panic()[1] == ['AAA']
++    new = Engine(e.cfg,PaperBroker(e.cfg),b.store)
++    assert new.halted()
++    new.tick()
++    assert not b.store.active_trades()
++
++def test_same_symbol_paper(monkeypatch):
++    b = both(monkeypatch,long_paper=True,fresh_signal_only=False,stop_loss_pct=0)
++    b.at('10:00')
++    b.broker.ltp = lambda s: 1000.
++    assert 'entered SELL' in b.alert('AAA')
++    assert 'entered BUY' in b.along('AAA')
++    b.at('10:05')
++    b.along('')
++    assert len(b.store.active_trades('main')) == 1
++    assert not b.store.active_trades('long')
++    assert b.broker.net_position('AAA') == -100
++
++def test_restart_stop_ids(monkeypatch):
++    b = Bot(monkeypatch,max_open_trades=2)
++    b.alert('AAA,BBB')
++    e = b.app.engine
++    old = b.store.active_trades()
++    second = old[1]['sl_order_id']
++    pb = PaperBroker(e.cfg)
++    pb.restore([old[1]])
++    new = pb.stop_loss_order('CCC','BUY',1,100,'ref')
++    assert second != new
++
++def test_loss_limit_restart(monkeypatch):
++    b = Bot(monkeypatch,daily_loss_limit=3000,margin_per_trade=40000,stop_loss_pct=0)
++    b.broker.ltp = lambda s: 1000.
++    b.alert('AAA')
++    e = b.app.engine
++    quotes = iter([1016.,1010.])
++    b.broker.ltp = lambda s: next(quotes,1010.)
++    assert e.check_loss_limit()
++    assert -3000 < e.day_pnl(live=False) < 0
++    new = Engine(e.cfg,PaperBroker(e.cfg),b.store)
++    assert new._loss_limit_hit(new.now()) is not None
++
++def test_unknown_exit_ack(monkeypatch):
++    b = Bot(monkeypatch,stop_loss_pct=0)
++    b.alert('AAA')
++    sent = []
++    def accepted_without_ack(symbol,side,qty,ref):
++        # First order is accepted but pending. The position still shows short.
++        sent.append(ref)
++        raise TimeoutError('broker response lost')
++    b.broker.market_order = accepted_without_ack
++    b.app.engine.panic()
++    b.tick()
++    assert len(sent) == 1
++
++def test_intraminute_stop(monkeypatch):
++    from simulate_day import HistoryPrices, SimBroker
++    from datetime import timedelta
++    b = Bot(monkeypatch)
++    t = b.app.engine.now()
++    clock = [t]
++    h = HistoryPrices(None, DAY, clock)
++    h._load = lambda s: dict(times=[t,t+timedelta(minutes=1)],opens=[100,100],
++                             highs=[102,100],lows=[99,100],closes=[100,100])
++    pb = SimBroker(b.app.engine.cfg,data=h,clock=clock)
++    pb.market_order('AAA','SELL',1,'a')
++    oid = pb.stop_loss_order('AAA','BUY',1,101.5,'b',limit=103.5)
++    pb.order_state(oid)
++    clock[0] += timedelta(minutes=1)
++    # A completed bar crossed the stop. At least flag the ambiguity.
++    assert pb.order_state(oid)[0] != 'OPEN'
++
++def test_only_long_alerts(monkeypatch):
++    b = both(monkeypatch,long_paper=True,paper_trial_start=DAY,paper_trial_days=5)
++    b.along('AAA')
++    b.at('15:40')
++    e = b.app.engine
++    assert not b.store.active_trades('main')
++    day = trial.due(e,e.now())
++    if day:
++        trial.evening(e,day,lambda *args: dict(net=0,trades=[]))
++    assert trial.state(e.cfg,b.store)['day_n'] == 0
+diff --git a/tests/test_phase2.py b/tests/test_phase2.py
+new file mode 100644
+index 0000000..9f8acbf
+--- /dev/null
++++ b/tests/test_phase2.py
+@@ -0,0 +1,93 @@
++"""Additional recovery scenarios. All brokers are local fakes."""
++from datetime import timedelta
++from types import SimpleNamespace
++
++from broker import GrowwBroker, PaperBroker
++from engine import Engine
++from simulate_day import HistoryPrices, SimBroker
++from test_engine import Bot, DAY
++import trial
++
++
++def test_reference_recovery_through_restart(monkeypatch):
++    b = Bot(monkeypatch, stop_loss_pct=0)
++    b.alert("AAA")
++    e = b.app.engine
++    refs = []
++    def lost_reply(symbol, side, qty, ref):
++        refs.append(ref)
++        raise TimeoutError()
++    b.broker.market_order = lost_reply
++    assert e.panic()[1] == ["AAA"]
++    # A fresh instance reads the stored reference. No second submission.
++    pb = PaperBroker(e.cfg)
++    fresh = Engine(e.cfg, pb, b.store)
++    pb.resolve_reference = lambda ref: "X" if ref == refs[0] else None
++    pb.order_state = lambda oid: ("OPEN", 0, 0)
++    fresh.tick()
++    assert b.active["pending_order"] == "X"
++    pb.order_state = lambda oid: ("EXECUTED", 100, 991)
++    pb.positions["AAA"] = 0
++    fresh.tick()
++    assert b.active is None and not pb.orders
++    assert b.store.trades_on(DAY)[0]["exit_price"] == 991
++
++
++def test_partial_cancel_freezes_entries(monkeypatch):
++    b = Bot(monkeypatch, stop_loss_pct=0, max_open_trades=2)
++    b.alert("AAA")
++    e = b.app.engine
++    sent = []
++    b.broker.market_order = lambda *a: sent.append(a) or "pending"
++    b.broker.wait_for_fill = lambda oid: (20, 999)
++    assert not e.exit(b.active, "test")
++    b.broker.order_state = lambda oid: ("CANCELLED", 20, 999)
++    b.broker.positions["AAA"] = -80
++    b.tick()
++    assert "pending exit" in b.alert("AAA,BBB")
++    assert len(sent) == 1 and b.active["symbol"] == "AAA"
++
++
++def test_reference_must_match():
++    client = SimpleNamespace(SEGMENT_CASH="CASH")
++    client.get_order_status_by_reference = lambda **kw: dict(order_reference_id="abc", groww_order_id="ID")
++    broker = SimpleNamespace(client=lambda: client)
++    assert GrowwBroker.resolve_reference(broker, "other") is None
++    assert GrowwBroker.resolve_reference(broker, "abc") == "ID"
++
++
++def test_misses_across_restart_and_next_interval(monkeypatch):
++    b = Bot(monkeypatch, exit_after_missed=2, alert_interval_minutes=5)
++    b.alert("AAA")
++    b.at("11:05")
++    b.alert("BBB")
++    e = Engine(b.app.engine.cfg, PaperBroker(b.app.engine.cfg), b.store)
++    b.at("11:06")
++    e.handle_alert(dict(stocks="BBB",trigger_prices="1000"))
++    assert b.active["symbol"] == "AAA" and b.active["missed"] == 1
++    b.at("11:10")
++    e.handle_alert(dict(stocks="BBB",trigger_prices="1000"))
++    assert b.active["symbol"] == "BBB"
++
++
++def test_gap_beyond_limit(monkeypatch):
++    b = Bot(monkeypatch)
++    t = b.app.engine.now()
++    clock = [t]
++    h = HistoryPrices(None, DAY, clock)
++    h._load = lambda s: dict(times=[t + timedelta(minutes=i) for i in range(3)],
++        opens=[100,110,102], highs=[100,110,102], lows=[100,110,102], closes=[100,110,102])
++    pb = SimBroker(b.app.engine.cfg, data=h, clock=clock)
++    pb.market_order("AAA", "SELL", 1, "a")
++    oid = pb.stop_loss_order("AAA", "BUY", 1, 101.5, "b", limit=103.5)
++    clock[0] += timedelta(minutes=1)
++    assert pb.order_state(oid)[0] == "OPEN"
++    clock[0] += timedelta(minutes=1)
++    assert pb.order_state(oid) == ("EXECUTED", 1, 102)
++
++
++def test_rule_change_prevents_ready(monkeypatch):
++    b = Bot(monkeypatch, paper_trial_start=DAY, paper_trial_days=2)
++    trial._save(b.store, {d: dict(day=d, paper=300, replay=300, match=True, miss_threshold=k)
++                          for d,k in [(DAY,3), ("2026-11-30",5)]})
++    assert trial.state(b.app.engine.cfg,b.store)["verdict"] == "NOT READY"
+diff --git a/trial.py b/trial.py
+index f6fc62f..cd7521c 100644
+--- a/trial.py
++++ b/trial.py
+@@ -108,6 +108,11 @@ def evening(engine, day, sim=None):
+         rec["only_replay"] = [s for s in r["trades"] if s not in traded]
+         rec["only_paper"] = [s for s in traded if s not in r["trades"]]
+         rec["match"] = abs(paper - r["net"]) <= max(MATCH_RUPEES, MATCH_SHARE * abs(r["net"]))
++    alerts = store.alerts_on(day)
++    if alerts and not traded and not any(book == "main" for _, _, book in alerts):
++        rec["excluded"] = True
++        return rec
++    rec["miss_threshold"] = engine.cfg.exit_after_missed
+     days = _log(store)
+     days[day] = rec
+     _save(store, days)
+@@ -127,6 +132,13 @@ def state(cfg, store):
+                worst_day=min((v["paper"] for v in days), default=0), verdict=None, reasons=[])
+     if len(days) >= cfg.paper_trial_days:
+         reasons = []
++        incomplete = [v["day"] for v in days if v.get("replay_error") or v.get("replay") is None
++                      or v.get("match") is None]
++        if incomplete:
++            reasons.append("incomplete replay: " + ", ".join(incomplete))
++        thresholds = {v.get("miss_threshold") for v in days}
++        if len(thresholds) > 1:
++            reasons.append("missing-alert rule changed or unrecorded during trial")
+         if total <= 0:
+             reasons.append(f"paper total ₹{total:,.0f} is not positive")
+         if len(mism) > MAX_MISMATCH_DAYS:
+@@ -365,8 +377,11 @@ def run(engine, day):
+     try:
+         rec = evening(engine, day)
+         st = state(engine.cfg, engine.store)
+-        engine.notify(message(rec, st))
+-        if datetime.strptime(day, "%Y-%m-%d").weekday() == 4 or st["day_n"] == st["of"]:
++        if rec.get("excluded"):
++            engine.notify("Short trial paused: no short evidence for " + day)
++        else:
++            engine.notify(message(rec, st))
++        if not rec.get("excluded") and (datetime.strptime(day, "%Y-%m-%d").weekday() == 4 or st["day_n"] == st["of"]):
+             text = weekly(engine, st["start"], day)
+             if text:
+                 engine.notify(text)

@@ -1,0 +1,79 @@
+FFFFFFF                                                                  [100%]
+=================================== FAILURES ===================================
+_____________________________ test_uncertain_stop ______________________________
+tests/test_independent.py:16: in test_uncertain_stop
+    assert len(refs)==1, f'{len(refs)} submissions after missing stop acknowledgement'
+E   AssertionError: 2 submissions after missing stop acknowledgement
+E   assert 2 == 1
+E    +  where 2 = len(['3f4e0cc3b2c7', 'c9887c587f27'])
+------------------------------ Captured log call -------------------------------
+WARNING  engine:engine.py:896 Can't check the 3% rule for AAA (no previous close); trading it anyway
+ERROR    engine:engine.py:1054 Stop-loss order failed for AAA
+Traceback (most recent call last):
+  File "/workspace/scratch/4d3f1856cfc2/check_audit/engine.py", line 1051, in _place_stop
+    oid = self.broker.stop_loss_order(trade["symbol"], exit_side, trade["qty"], trigger, uuid.uuid4().hex[:12],
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/4d3f1856cfc2/check_audit/tests/test_independent.py", line 12, in no_ack
+    raise TimeoutError("accepted but response lost")
+TimeoutError: accepted but response lost
+ERROR    engine:engine.py:1054 Stop-loss order failed for AAA
+Traceback (most recent call last):
+  File "/workspace/scratch/4d3f1856cfc2/check_audit/engine.py", line 1051, in _place_stop
+    oid = self.broker.stop_loss_order(trade["symbol"], exit_side, trade["qty"], trigger, uuid.uuid4().hex[:12],
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/4d3f1856cfc2/check_audit/tests/test_independent.py", line 12, in no_ack
+    raise TimeoutError("accepted but response lost")
+TimeoutError: accepted but response lost
+____________________________ test_unresolved_entry _____________________________
+tests/test_independent.py:31: in test_unresolved_entry
+    assert len(refs)==1, f'{len(refs)} submissions with unresolved order and position'
+E   AssertionError: 2 submissions with unresolved order and position
+E   assert 2 == 1
+E    +  where 2 = len(['2fcf5150a021', '3a50578c6cdd'])
+------------------------------ Captured log call -------------------------------
+WARNING  engine:engine.py:896 Can't check the 3% rule for AAA (no previous close); trading it anyway
+WARNING  engine:engine.py:896 Can't check the 3% rule for AAA (no previous close); trading it anyway
+______________________________ test_shared_limit _______________________________
+tests/test_independent.py:41: in test_shared_limit
+    assert e.check_loss_limit(), f'combined {e.day_pnl():.2f} exceeded limit'
+E   AssertionError: combined -5434.81 exceeded limit
+E   assert False
+E    +  where False = check_loss_limit()
+E    +    where check_loss_limit = <engine.Engine object at 0x7f03643265d0>.check_loss_limit
+________________________ test_trial_stock_disagreement _________________________
+tests/test_independent.py:50: in test_trial_stock_disagreement
+    assert trial.state(e.cfg,b.store)['verdict']!='READY'
+E   AssertionError: assert 'READY' != 'READY'
+------------------------------ Captured log call -------------------------------
+WARNING  engine:engine.py:896 Can't check the 3% rule for AAA (no previous close); trading it anyway
+_____________________________ test_loss_overshoot ______________________________
+tests/test_independent.py:58: in test_loss_overshoot
+    assert any('beyond' in s for s in r['issues'])
+E   assert False
+E    +  where False = any(<generator object test_loss_overshoot.<locals>.<genexpr> at 0x7f03622f8ad0>)
+------------------------------ Captured log call -------------------------------
+WARNING  engine:engine.py:896 Can't check the 3% rule for AAA (no previous close); trading it anyway
+______________________________ test_rules_changed ______________________________
+tests/test_independent.py:65: in test_rules_changed
+    assert trial.state(e.cfg,b.store)['verdict']!='READY'
+E   AssertionError: assert 'READY' != 'READY'
+_____________________ test_stale_quote_blocks_new_exposure _____________________
+tests/test_independent.py:75: in test_stale_quote_blocks_new_exposure
+    assert len(b.store.active_trades())==1
+E   AssertionError: assert 2 == 1
+E    +  where 2 = len([{'be_moved': 0, 'book': 'main', 'day': '2026-11-27', 'entry_price': 1000.0, ...}, {'be_moved': 0, 'book': 'main', 'day': '2026-11-27', 'entry_price': 1000.0, ...}])
+E    +    where [{'be_moved': 0, 'book': 'main', 'day': '2026-11-27', 'entry_price': 1000.0, ...}, {'be_moved': 0, 'book': 'main', 'day': '2026-11-27', 'entry_price': 1000.0, ...}] = active_trades()
+E    +      where active_trades = <store.Store object at 0x7f036434c440>.active_trades
+E    +        where <store.Store object at 0x7f036434c440> = <test_engine.Bot object at 0x7f036434d790>.store
+------------------------------ Captured log call -------------------------------
+WARNING  engine:engine.py:896 Can't check the 3% rule for AAA (no previous close); trading it anyway
+WARNING  engine:engine.py:896 Can't check the 3% rule for BBB (no previous close); trading it anyway
+=========================== short test summary info ============================
+FAILED tests/test_independent.py::test_uncertain_stop - AssertionError: 2 sub...
+FAILED tests/test_independent.py::test_unresolved_entry - AssertionError: 2 s...
+FAILED tests/test_independent.py::test_shared_limit - AssertionError: combine...
+FAILED tests/test_independent.py::test_trial_stock_disagreement - AssertionEr...
+FAILED tests/test_independent.py::test_loss_overshoot - assert False
+FAILED tests/test_independent.py::test_rules_changed - AssertionError: assert...
+FAILED tests/test_independent.py::test_stale_quote_blocks_new_exposure - Asse...
+7 failed in 1.83s

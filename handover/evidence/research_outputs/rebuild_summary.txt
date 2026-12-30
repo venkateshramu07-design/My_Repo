@@ -1,0 +1,11 @@
+SCAN REBUILD RESULT
+Prices: 589 of 589 stocks done (5316 Groww requests)
+Rebuilding X_SHORT for 589 stocks, 2026-06-22 to 2026-12-21 (+45 days warm-up)…
+Groww prices start 2026-05-08; trading days in range: 125 (2026-06-22 to 2026-12-18)
+
+CHECK against the live alerts from 2026-12-18 (the truth for this scan):
+Variant A: live stock-times 561, rebuilt 203, in both 128  ->  caught 23% of live, 63% of rebuilt were real
+Variant B: live stock-times 561, rebuilt 163, in both 96  ->  caught 17% of live, 59% of rebuilt were real
+  (1 live stock(s) not in x_short_universe.txt, can never match: EMUDHRA)
+Best: variant A (23%). Needed 80%: NOT PASSED. Mismatches listed in data/rebuild_check.txt
+Not replaying: a rebuild that doesn't match live would give made-up profit numbers.

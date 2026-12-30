@@ -1,0 +1,16 @@
+.F                                                                       [100%]
+=================================== FAILURES ===================================
+_____________________________ test_zero_then_fill ______________________________
+tests/test_extra.py:35: in test_zero_then_fill
+    assert len(b.sides)==1 and b.active
+E   AssertionError: assert (2 == 1)
+E    +  where 2 = len([('SELL', 'AAA', 100), ('SELL', 'AAA', 100)])
+E    +    where [('SELL', 'AAA', 100), ('SELL', 'AAA', 100)] = <test_engine.Bot object at 0x7f02d8221430>.sides
+----------------------------- Captured stdout call -----------------------------
+{'AAA': -200} [('SELL', 'AAA', 100), ('SELL', 'AAA', 100)] 1
+------------------------------ Captured log call -------------------------------
+WARNING  engine:engine.py:946 Can't check the 3% rule for AAA (no previous close); trading it anyway
+WARNING  engine:engine.py:946 Can't check the 3% rule for AAA (no previous close); trading it anyway
+=========================== short test summary info ============================
+FAILED tests/test_extra.py::test_zero_then_fill - AssertionError: assert (2 =...
+1 failed, 1 passed, 2 deselected in 1.63s
