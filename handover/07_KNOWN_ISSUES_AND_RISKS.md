@@ -38,6 +38,9 @@ Ordered by importance. "Open" means it hasn't been solved.
 15. **Two Simulator modes give different answers** (live alerts vs CSV). Reviewers should state which one each claim uses.
 
 ## Fixed recently (for regression checks)
+- Review of 30 Dec, fixed the same evening (tests in `tests/test_engine.py`, end of file): **R-3** paper-long sizing no longer overwrites the live
+  `margin_per_trade`; **E-5** a fill with no quantity reads the Groww position instead of assuming the whole order; **R-4** circuit and
+  past-circuit checks fail closed on errors; **T-4** the Simulator is refused in market hours in paper mode too; **E-9** `/exit` also halts new trades.
 - `180d71a`: the Signals tab read only the last 60 alerts, so morning rows showed "–" on busy days.
 - `2b75930`: the Simulator kept the morning circuit limit for the whole day, so CUPID was skipped all day on 30 Dec.
 - `63ce11d`: an entry whose charges alone would cross the daily loss limit.

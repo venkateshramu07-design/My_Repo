@@ -154,11 +154,11 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
 
     @app.post("/exit/<secret>")
     def manual_exit(secret):
-        """Panic button: close every open trade now."""
+        """Close every open trade now AND stop new trades until Resume (same as the panic button): closing alone
+        left the bot armed to re-enter at the next alert."""
         check_secret(secret)
-        with engine.lock:
-            ok = all([engine.exit(t, "manual exit") for t in store.active_trades()])
-        return jsonify(ok=ok)
+        closed, failed = engine.panic()
+        return jsonify(ok=not failed, closed=closed, failed=failed, halted_at=engine.halted())
 
     @app.post("/api/panic/<secret>")
     def panic(secret):
@@ -206,9 +206,9 @@ def create_app(cfg=None, broker=None, store=None, start_timer=True, background=T
         if day_to < day_from:
             return jsonify(state="error", error="The 'to' date must be on or after the 'from' date"), 400
         now = engine.now()
-        if not cfg.dry_run and now.weekday() < 5 and MARKET_BUSY[0] <= now.time().replace(tzinfo=None) <= MARKET_BUSY[1]:
-            return jsonify(state="error", error="Trading real money: run the Simulator after 15:35, so it can't slow "
-                                                "down the live stop-loss and exit checks"), 409
+        if now.weekday() < 5 and MARKET_BUSY[0] <= now.time().replace(tzinfo=None) <= MARKET_BUSY[1]:
+            return jsonify(state="error", error="Market hours: run the Simulator after 15:35, so it can't slow "
+                                                "down the bot's stop-loss and exit checks (paper or real)"), 409
         uploads = {k: v for k, v in (("main", p.get("short_csv")), ("long", p.get("long_csv"))) if v} or None
         only = {"short": ("main",), "long": ("long",)}.get(p.get("sides") or "both")
         return jsonify(simulate_day.start_job(engine, store, day_from, day_to, uploads=uploads, only_books=only))

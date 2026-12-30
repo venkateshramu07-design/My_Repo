@@ -189,7 +189,8 @@ def test_failed_signal_exit_is_retried_on_next_tick(bot, monkeypatch):
 def test_manual_exit_endpoint(bot):
     bot.at("11:05")
     bot.alert("ADANIGREEN")
-    assert bot.client.post(f"/exit/{SECRET}").get_json() == {"ok": True}
+    r = bot.client.post(f"/exit/{SECRET}").get_json()
+    assert r["ok"] and r["halted_at"]                    # Exit also stops new trades, like the panic button
     assert bot.active is None
 
 
@@ -469,7 +470,8 @@ def test_tick_handles_each_open_trade(monkeypatch):
 def test_manual_exit_closes_all_open_trades(monkeypatch):
     b = two_four(monkeypatch)
     b.at("9:45"); b.alert("A1,A2")
-    assert b.client.post(f"/exit/{SECRET}").get_json() == {"ok": True}
+    r = b.client.post(f"/exit/{SECRET}").get_json()
+    assert r["ok"] and r["halted_at"]
     assert b.store.active_trades() == []
 
 
@@ -768,6 +770,7 @@ def test_simulator_replays_logged_alerts(bot):
     for hhmm, stocks in (("11:00", "AAA"), ("11:15", "AAA,BBB"), ("11:30", "BBB,CCC"), ("11:45", "DDD"), ("12:00", "")):
         bot.at(hhmm)
         bot.alert(stocks, ",".join("1000" for _ in stocks.split(",")) if stocks else "")
+    bot.at("16:00")   # the Simulator only runs outside market hours
     r = bot.client.post(f"/api/simulate/{SECRET}", json={"day": DAY}).get_json()
     for _ in range(600):
         if r["state"] != "running":
@@ -970,6 +973,7 @@ def test_simulator_range_over_days(bot):
             bot.alert(stocks, ",".join("1000" for _ in stocks.split(",")) if stocks else "")
     st = bot.client.get(f"/api/simulate/{SECRET}").get_json()
     assert st["days_available"] == ["2026-11-26", "2026-11-27"]
+    bot.at("16:00")   # the Simulator only runs outside market hours
     r = bot.client.post(f"/api/simulate/{SECRET}", json={"from": "2026-11-20", "to": "2026-11-27"}).get_json()
     for _ in range(600):
         if r["state"] != "running":
@@ -982,6 +986,7 @@ def test_simulator_range_over_days(bot):
     assert res["daily"][1]["cum_all"] == pytest.approx(res["all"]["net"], abs=0.05)
     assert {o["day"] for o in res["opportunities"]} == {"2026-11-26", "2026-11-27"} and res["curves"] is None
     assert res["all"]["count"] == sum(d["all"]["count"] for d in res["daily"])
+    bot.at("16:00")   # the Simulator only runs outside market hours
     assert bot.client.post(f"/api/simulate/{SECRET}", json={"from": "2026-11-27", "to": "2026-11-20"}).status_code == 400
 
 
@@ -1066,6 +1071,7 @@ def test_simulator_replays_uploaded_export(bot):
     simulate_day._candles.clear()
     csv_txt = '"Date","Symbol","Marketcapname","Sector"\n' + "".join(
         f'"26-11-2026 {t}","{s}","Largecap","X"\n' for t, s in (("10:45 am", "AAA"), ("11:00 am", "AAA"), ("11:00 am", "BBB"), ("11:15 am", "BBB")))
+    bot.at("16:00")   # the Simulator only runs outside market hours
     r = bot.client.post(f"/api/simulate/{SECRET}", json={"from": "2026-11-20", "to": "2026-11-30", "short_csv": csv_txt}).get_json()
     for _ in range(600):
         if r["state"] != "running":
@@ -1100,6 +1106,7 @@ def test_simulator_replays_one_minute_export_every_5_minutes(bot):
     simulate_day._candles.clear()
     csv_txt = '"Date","Symbol","Marketcapname","Sector"\n' + "".join(
         f'"26-11-2026 10:{m:02d} am","AAA","Largecap","X"\n' for m in range(40, 50))
+    bot.at("16:00")   # the Simulator only runs outside market hours
     r = bot.client.post(f"/api/simulate/{SECRET}", json={"from": "2026-11-20", "to": "2026-11-30", "short_csv": csv_txt}).get_json()
     for _ in range(600):
         if r["state"] != "running":
@@ -2362,10 +2369,15 @@ def test_short_skips_stock_at_lower_circuit(bot):
     assert [o["symbol"] for o in bot.broker.orders] == ["TCS"]
 
 
-def test_circuit_check_unavailable_still_trades(bot):
-    bot.broker.circuit_limits = lambda s: (_ for _ in ()).throw(RuntimeError("quote failed"))
+def test_circuit_check_unavailable_skips_the_stock(bot):
+    # review 30 Dec (R-4): fail closed. A stock whose circuit can't be checked is not traded
+    bot.broker.circuits["TCS"] = (1800.0, 2200.0, 2000.0)
+    real = bot.broker.circuit_limits
+    bot.broker.circuit_limits = lambda s: (_ for _ in ()).throw(RuntimeError("quote failed")) if s == "INFY" else real(s)
     bot.at("11:05")
-    assert "entered SELL INFY" in bot.alert("INFY", "1000")
+    r = bot.alert("INFY,TCS", "1000,2000")
+    assert "skipped INFY (circuit check failed (RuntimeError): skipped to be safe)" in r and "entered SELL TCS" in r
+    assert [o["symbol"] for o in bot.broker.orders if o.get("kind") != "stop"][:1] == ["TCS"]
 
 
 def test_long_skips_stock_at_upper_circuit(bot):
@@ -2795,6 +2807,7 @@ def test_simulator_tests_long_side_while_long_is_off_live(bot):
     simulate_day._candles.clear()
     csv_txt = '"Date","Symbol","Marketcapname","Sector"\n' + "".join(
         f'"26-11-2026 {t}","LLL","Largecap","X"\n' for t in ("11:00 am", "11:15 am", "11:30 am", "11:45 am", "12:00 pm"))
+    bot.at("16:00")   # the Simulator only runs outside market hours
     r = bot.client.post(f"/api/simulate/{SECRET}", json={"from": "2026-11-20", "to": "2026-11-30", "long_csv": csv_txt}).get_json()
     for _ in range(600):
         if r["state"] != "running":
@@ -2832,6 +2845,7 @@ def test_simulator_long_test_keeps_shorts_like_live(monkeypatch):
         def client(self): return None
     b.broker.data = Data()
     day = b.app.engine.now().date().isoformat()
+    b.at("16:00")   # the Simulator only runs outside market hours
     b.client.post(f"/api/simulate/{SECRET}", json={"from": day, "to": day})
     for _ in range(200):
         if "cfg" in seen:
@@ -2864,6 +2878,7 @@ def test_simulator_backtests_long_and_short_exports_with_long_on(monkeypatch):
     simulate_day._candles.clear()
     mk = lambda sym: '"Date","Symbol","Marketcapname","Sector"\n' + "".join(
         f'"26-11-2026 {x}","{sym}","Largecap","X"\n' for x in ("10:00 am", "10:15 am", "10:30 am", "10:45 am"))
+    b.at("16:00")   # the Simulator only runs outside market hours
     r = b.client.post(f"/api/simulate/{SECRET}", json={"from": "2026-11-20", "to": "2026-11-30",
                                                        "short_csv": mk("SSS"), "long_csv": mk("LLL")}).get_json()
     for _ in range(600):
@@ -3643,6 +3658,7 @@ def test_simulator_can_replay_one_side_alone(bot, monkeypatch):
     monkeypatch.setattr(simulate_day, "start_job",
                         lambda engine, store, d0, d1, uploads=None, only_books=None: seen.append(only_books) or {"state": "x"})
     for sides in ("short", "long", "both", None):
+        bot.at("16:00")   # the Simulator only runs outside market hours
         bot.client.post(f"/api/simulate/{SECRET}", json={"day": DAY, "sides": sides})
     assert seen == [("main",), ("long",), None, None]
 
@@ -3737,3 +3753,65 @@ def test_signals_tab_gets_every_alert_of_a_busy_day(monkeypatch):
     d = b.client.get(f"/api/dashboard/{SECRET}").get_json()
     times = [a["time"][:5] for a in d["alerts"] if a.get("kind") != "exit"]
     assert len(times) == 100 and "09:15" in times            # the morning alerts are still there
+
+
+# ---- review of 30 Dec 2026: bug fixes ----
+
+def test_exit_endpoint_halts_new_trades_until_resume(monkeypatch):
+    b = Bot(monkeypatch, max_prior_move_pct=0, fresh_signal_only=False)
+    b.at("11:05")
+    assert "entered SELL AAA" in b.alert("AAA")
+    r = b.client.post(f"/exit/{SECRET}").get_json()
+    assert r["ok"] and r["closed"] == ["AAA"] and r["halted_at"]
+    b.at("11:20")
+    assert "entered" not in b.alert("BBB")                      # still halted: no re-entry 5 minutes later
+    b.client.post(f"/api/resume/{SECRET}")
+    b.at("11:35")
+    assert "entered SELL BBB" in b.alert("BBB")
+
+
+def test_simulator_refused_in_market_hours_even_on_paper(bot):
+    bot.at("11:00")
+    r = bot.client.post(f"/api/simulate/{SECRET}", json={"day": "2026-11-26"})
+    assert r.status_code == 409 and "Market hours" in r.get_json()["error"]
+
+
+def test_fill_without_quantity_reads_the_groww_position(monkeypatch):
+    b = Bot(monkeypatch, max_prior_move_pct=0, fresh_signal_only=False)
+    b.broker.wait_for_fill = lambda oid, seconds=15: (0, 1000.0)    # "filled", but no quantity
+    b.broker.net_position = lambda s: -40                           # Groww holds 40 shares short
+    b.at("11:05")
+    assert "entered SELL AAA" in b.alert("AAA")
+    t = b.store.active_trades()[0]
+    assert t["qty"] == 40                                           # not the 100 that were sent
+    stop = [o for o in b.broker.orders if o["symbol"] == "AAA" and o["side"] == "BUY"]
+    assert not stop or stop[-1]["qty"] == 40
+
+
+def test_fill_without_quantity_and_no_position_assumes_the_order_and_warns(monkeypatch):
+    b = Bot(monkeypatch, max_prior_move_pct=0, fresh_signal_only=False)
+    sent = []
+    b.app.engine.notify = lambda msg: sent.append(msg)
+    b.broker.wait_for_fill = lambda oid, seconds=15: (0, 1000.0)
+    b.broker.net_position = lambda s: (_ for _ in ()).throw(RuntimeError("positions down"))
+    b.at("11:05")
+    assert "entered SELL AAA" in b.alert("AAA")
+    assert b.store.active_trades()[0]["qty"] == 100
+    assert any("not how many shares filled" in m for m in sent)
+
+
+def test_paper_long_sizing_does_not_change_the_live_margin(monkeypatch):
+    b = Bot(monkeypatch, max_prior_move_pct=0, fresh_signal_only=False, long_enabled=True, max_open_trades=3)
+    e = b.app.engine
+    e.cfg.margin_from_balance = True
+    e.paper_books = {"long"}
+    e.cfg.margin_per_trade = 50000.0
+    e.account_free_margin = lambda B: 30000.0 if B.name == "long" else 150000.0
+    m_long, _ = e.trade_margin(e.books["long"])
+    assert m_long == round(30000.0 / e.slots_left(e.books["long"]), 2)
+    assert e.cfg.margin_per_trade == 50000.0                        # the live side's number is untouched
+    m_short, _ = e.trade_margin(e.books["main"])
+    assert e.cfg.margin_per_trade == m_short == round(150000.0 / e.slots_left(e.books["main"]), 2)
+    e.account_free_margin = lambda B: None                          # Groww can't say: each side keeps its own last
+    assert e.trade_margin(e.books["long"])[0] == m_long
+    assert e.trade_margin(e.books["main"])[0] == m_short

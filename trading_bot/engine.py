@@ -1031,9 +1031,9 @@ class Engine:
             return None
         try:
             c = f(symbol)
-        except Exception as e:
-            self.log.warning("Circuit limits unavailable for %s: %s", symbol, e)
-            return None
+        except Exception as e:   # fail closed: never trade a stock whose circuit couldn't be checked
+            self.log.warning("Circuit limits unavailable for %s: %s; skipping it", symbol, e)
+            return f"circuit check failed ({type(e).__name__}): skipped to be safe"
         if not c:
             return None
         self._remember_circuit(symbol, c)
@@ -1079,9 +1079,9 @@ class Engine:
             stats = self.broker.daily_stats(symbol, now.date())
             c = self.broker.circuit_limits(symbol) if hasattr(self.broker, "circuit_limits") else None
             self._remember_circuit(symbol, c)
-        except Exception as e:
-            self.log.warning("Past circuit check failed for %s: %s; trading it anyway", symbol, e)
-            return None
+        except Exception as e:   # fail closed, like the circuit check
+            self.log.warning("Past circuit check failed for %s: %s; skipping it", symbol, e)
+            return f"past-circuit check failed ({type(e).__name__}): skipped to be safe"
         bars = (stats or {}).get("bars") or []
         if len(bars) < 2 or not c or not (c[1] > c[0] > 0):
             self.log.warning("Can't check past lower circuits for %s (no daily candles or circuit band); trading it anyway",
@@ -1160,16 +1160,25 @@ class Engine:
         (dashboard, Simulator and trial replay use it too). Groww can't say: the last known margin per trade."""
         if not getattr(self.cfg, "margin_from_balance", False):
             return self.cfg.margin_per_trade, ""
+        # Only the live group keeps its result in cfg.margin_per_trade (dashboard, charges estimate, replays use it).
+        # The paper longs (LONG_PAPER) keep theirs apart, so their sizing never changes the live side's numbers.
+        live = self.group(B.name) == "live"
+        if not hasattr(self, "_paper_margin"):
+            self._paper_margin = {}
+        last = self.cfg.margin_per_trade if live else self._paper_margin.get(B.name, self.cfg.margin_per_trade)
         try:
             free = self.account_free_margin(B)
         except Exception as e:
-            self.log.warning("Groww balance check failed (%s); using ₹%s a trade", e, f"{self.cfg.margin_per_trade:,.0f}")
+            self.log.warning("Groww balance check failed (%s); using ₹%s a trade", e, f"{last:,.0f}")
             free = None
         if not free or free <= 0:
-            return self.cfg.margin_per_trade, "Groww balance unavailable: last margin per trade"
+            return last, "Groww balance unavailable: last margin per trade"
         left = self.slots_left(B)
         margin = round(free / left, 2)
-        self.cfg.margin_per_trade = margin
+        if live:
+            self.cfg.margin_per_trade = margin
+        else:
+            self._paper_margin[B.name] = margin
         return margin, f"Groww free ₹{free:,.0f} ÷ {left} slot(s)"
 
     def paper_free_margin(self, group="live"):
@@ -1395,7 +1404,8 @@ class Engine:
         try:
             order_id = self.broker.market_order(symbol, side, qty, ref)
             filled, avg = self.broker.wait_for_fill(order_id)
-            filled = filled or qty   # Groww didn't say how many: the whole order
+            if not filled:   # Groww said "filled" without a quantity: never assume, read the position instead
+                filled = self._filled_from_position(symbol, side, qty)
         except Exception as e:
             late = self._late_entry(symbol, side, order_id, qty, ref, err=e)
             if late and late[0] == "UNSURE":   # can't tell if Groww has it: pause new entries until it is found out
@@ -1409,6 +1419,24 @@ class Engine:
                 return self._entry_failed(symbol, side, qty, scan, now, B, e, intent=intent)
         return self._record_entry(symbol, side, filled, avg or price, scan, now, B, note, stretch, nifty_range,
                                   run5, signal_candle, per_share, how, intent=intent)
+
+    def _filled_from_position(self, symbol, side, qty):
+        """Groww reported the entry as filled but gave no quantity. Take the shares from its open position (capped at
+        the order size), so the stop-loss never covers more than we hold. If Groww can't say either, assume the whole
+        order (the stop then matches what was sent) and warn."""
+        try:
+            net = abs(int(self.broker.net_position(symbol) or 0))
+        except Exception as e:
+            net = None
+            self.log.warning("Position check after %s entry failed: %s", symbol, e)
+        if net:
+            if net < qty:
+                self.notify(f"WARNING: Groww filled only {net} of {qty} {symbol} (it didn't say the quantity); "
+                            f"the bot manages {net} shares.")
+            return min(net, qty)
+        self.notify(f"WARNING: Groww confirmed the {symbol} entry but not how many shares filled, and its position "
+                    f"can't be read: the bot assumes all {qty}. Check the Groww app.")
+        return qty
 
     MAX_FAILED_ENTRIES = 2   # a stock whose entry failed this many times today is skipped for the rest of the day
 
