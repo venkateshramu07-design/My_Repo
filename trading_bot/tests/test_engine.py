@@ -3726,3 +3726,14 @@ def test_signals_tab_has_no_extra_row_for_an_exit_on_an_alert(monkeypatch):
     assert "exited AAA" in b.alert("BBB")           # the alert itself closed AAA: already in that alert's row
     d = b.client.get(f"/api/dashboard/{SECRET}").get_json()
     assert not [a for a in d["alerts"] if a.get("kind") == "exit"]
+
+
+def test_signals_tab_gets_every_alert_of_a_busy_day(monkeypatch):
+    b = Bot(monkeypatch, max_prior_move_pct=0, fresh_signal_only=False)
+    for n in range(100):                                    # 100 alerts, 09:15 to 14:12
+        m = 9 * 60 + 15 + 3 * n
+        b.at(f"{m // 60:02d}:{m % 60:02d}")
+        b.alert("AAA")
+    d = b.client.get(f"/api/dashboard/{SECRET}").get_json()
+    times = [a["time"][:5] for a in d["alerts"] if a.get("kind") != "exit"]
+    assert len(times) == 100 and "09:15" in times            # the morning alerts are still there

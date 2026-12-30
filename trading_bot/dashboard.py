@@ -481,11 +481,13 @@ def _exit_between_alerts(alerts, r):
 
 
 # ---------- everything for the page ----------
+ALERTS_KEPT = 400   # the Signals tab needs every alert of the day (it once read only the last 60: morning rows showed "–")
+
 def build(engine, store, cfg):
     now = engine.now()
     today = now.date().isoformat()
     code, label = phase(cfg, now)
-    raw_alerts = store.recent_alerts(60)
+    raw_alerts = store.recent_alerts(ALERTS_KEPT)   # a whole day: 2 scans x 75 alerts, plus spare
     alert_price = _alert_prices(engine, raw_alerts)
 
     open_rows = []
@@ -611,7 +613,7 @@ def build(engine, store, cfg):
                    charges=round(sum(r["charges"] for r in todays), 2), by_side=by_side),
         equity=_equity_curve(today, todays, realized + unrealized, now),
         open_trades=open_rows, closed_today=todays, failed_today=failed, events=events,
-        history=history[-30:], stats=stats(all_rows, history), alerts=alerts[:220],
+        history=history[-30:], stats=stats(all_rows, history), alerts=alerts[:ALERTS_KEPT],
         groww=groww,
         issues=dict(now=checks, log=store.events(100), unseen=store.unseen_events()),
         loss_limit=dict(limit=cfg.daily_loss_limit, hit=engine._loss_limit_hit(now) is not None
