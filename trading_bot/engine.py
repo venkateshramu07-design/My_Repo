@@ -2526,6 +2526,11 @@ class Engine:
             return
         if self._target_hit(active):
             return
+        hold = getattr(self.cfg, "max_hold_minutes", 0) or 0
+        if hold and active.get("entry_time") and \
+                now - datetime.fromisoformat(active["entry_time"]) >= timedelta(minutes=hold):
+            self.exit(active, f"{hold:g} min time exit")
+            return
         if self._protect_hit(active):
             return
         last = datetime.fromisoformat(active["last_signal_at"])

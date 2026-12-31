@@ -928,6 +928,7 @@
       <dt>Daily loss limit</dt><dd>${D.loss_limit && D.loss_limit.limit ? `Stop for the day at −${inr(D.loss_limit.limit)} (booked + open, after charges): close everything, no new trades` : "Off"}</dd>
       ${r.stop_after_profit ? `<dt>Stop after profit</dt><dd>No new trades once today's booked profit reaches ₹${Number(r.stop_after_profit).toLocaleString("en-IN")} (open trades keep their normal exits)</dd>` : ""}
       ${r.target_pct ? `<dt>Profit target</dt><dd>Each trade closes once its price moves ${r.target_pct}% your way from the entry (before charges)</dd>` : ""}
+      ${r.max_hold_minutes ? `<dt>Time exit</dt><dd>Each trade closes ${r.max_hold_minutes} minutes after its entry, if the target or stop-loss hasn't closed it first</dd>` : ""}
       ${r.profit_lock ? `<dt>Profit lock</dt><dd>Close every open trade and stop for the day once today's P&L (booked + open, after charges) reaches ₹${Number(r.profit_lock).toLocaleString("en-IN")}</dd>` : ""}
       ${r.short_model_min != null ? `<dt>Short trade model</dt><dd>Skip a short the short model expects to make less than ₹${Number(r.short_model_min).toLocaleString("en-IN")} (model from the last Simulator run)</dd>` : ""}
       ${r.long_model_min != null ? `<dt>Long trade model</dt><dd>Skip a long the long model expects to make less than ₹${Number(r.long_model_min).toLocaleString("en-IN")} (model from the last Simulator run)</dd>` : ""}

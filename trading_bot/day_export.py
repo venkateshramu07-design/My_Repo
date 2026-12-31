@@ -33,7 +33,7 @@ def _rules(cfg):
     import trial
     r = trial.rule_snapshot(cfg)
     for k in ("dry_run", "long_paper", "long_entry_start", "long_entry_end", "long_max_open", "long_max_rise5",
-              "skip_lower_circuit_days", "skip_circuit_touched", "no_reentry_after_loss", "target_pct",
+              "skip_lower_circuit_days", "skip_circuit_touched", "no_reentry_after_loss", "target_pct", "max_hold_minutes",
               "margin_from_balance", "paper_trial_start", "paper_trial_days"):
         r[k] = str(getattr(cfg, k, None))
     return r

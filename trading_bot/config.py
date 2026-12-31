@@ -91,6 +91,7 @@ class Config:
     stop_after_profit: float = 0.0   # no new trades once today's booked P&L reaches this (0 = off)
     profit_lock: float = 0.0   # close everything and stop for the day once today's P&L (booked + open) reaches this
     target_pct: float = 0.0   # close a trade once its price has moved this % our way from the entry (0 = off)
+    max_hold_minutes: float = 0.0   # close a trade this many minutes after its entry (0 = off)
     first_one_each_side: bool = False   # long on: 1 trade per side until the day's first trade closes
     max_stretch: float = 0.0   # skip a stock that already moved this many normal daily ranges our way today (0 = off)
     circuit_gap_pct: float = 1.0   # skip a stock within this % of the circuit we'd trade into (lower for shorts)
@@ -183,6 +184,8 @@ class Config:
         cfg.profit_lock = float(raw) if raw else 0.0   # 0 = off
         raw = os.getenv("TARGET_PCT", "").strip()
         cfg.target_pct = float(raw) if raw else 0.0   # 0 = off
+        raw = os.getenv("MAX_HOLD_MINUTES", "").strip()
+        cfg.max_hold_minutes = float(raw) if raw else 0.0   # 0 = off
         raw = os.getenv("CIRCUIT_GAP_PCT", "").strip()
         cfg.circuit_gap_pct = float(raw) if raw else 1.0
         cfg.skip_circuit_touched = _bool("SKIP_CIRCUIT_TOUCHED", False)
@@ -279,6 +282,8 @@ class Config:
             raise ValueError("SKIP_LOWER_CIRCUIT_DAYS must be 0 (off) to 20")
         if not 0 <= self.target_pct < 100:
             raise ValueError("TARGET_PCT must be between 0 and 100 (0 turns it off)")
+        if not 0 <= self.max_hold_minutes <= 400:
+            raise ValueError("MAX_HOLD_MINUTES must be 0 (off) to 400")
         if not 0 <= self.long_max_open <= 20:
             raise ValueError("LONG_MAX_OPEN must be 0 (share TOTAL_MAX_OPEN) to 20")
         if (self.long_entry_start or self.entry_start) >= (self.long_entry_end or self.entry_end):

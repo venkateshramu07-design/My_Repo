@@ -648,6 +648,7 @@ def build(engine, store, cfg):
             long_model_min=getattr(cfg, "long_model_min", None),
             short_model_min=getattr(cfg, "short_model_min", None),
             target_pct=getattr(cfg, "target_pct", 0) or 0,
+            max_hold_minutes=getattr(cfg, "max_hold_minutes", 0) or 0,
             first_one_each_side=bool(getattr(cfg, "first_one_each_side", False) and len(engine.books) > 1),
             decision_start=f"{cfg.decision_start:%H:%M}" if cfg.decision_start else None,
             total_max_open=getattr(cfg, "total_max_open", 0), total_max_per_day=getattr(cfg, "total_max_per_day", 0),

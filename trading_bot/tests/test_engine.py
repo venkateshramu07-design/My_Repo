@@ -3865,3 +3865,33 @@ def test_trade_left_open_from_yesterday_already_flat_at_groww_sends_no_order(bot
     bot.tick()
     assert bot.app.engine.store.active_trades() == []
     assert len(bot.broker.orders) == n
+
+
+def test_max_hold_minutes_closes_the_trade_after_30_minutes(monkeypatch):
+    b = Bot(monkeypatch, exit_after_missed=999, target_pct=2.0, max_hold_minutes=30)
+    b.broker.ltp = lambda s: 1000.0
+    b.at("11:05")
+    assert "entered SELL INFY" in b.alert("INFY", "1000")
+    b.at("11:30"); b.tick()
+    assert b.store.active_trades()                       # 25 minutes: still held
+    b.at("11:35"); b.tick()
+    t = b.store.trades_on(DAY)[0]
+    assert t["status"] == "CLOSED" and t["exit_reason"] == "30 min time exit"
+
+
+def test_target_still_closes_before_the_time_exit(monkeypatch):
+    b = Bot(monkeypatch, exit_after_missed=999, target_pct=2.0, max_hold_minutes=30)
+    b.broker.ltp = lambda s: 1000.0
+    b.at("11:05")
+    b.alert("INFY", "1000")
+    b.broker.ltp = lambda s: 979.0
+    b.at("11:15"); b.tick()
+    assert "2% target" in b.store.trades_on(DAY)[0]["exit_reason"]
+
+
+def test_max_hold_minutes_is_off_by_default(monkeypatch):
+    b = Bot(monkeypatch, exit_after_missed=999)
+    b.broker.ltp = lambda s: 1000.0
+    b.at("11:05"); b.alert("INFY", "1000")
+    b.at("13:05"); b.alert("INFY", "1000"); b.tick()
+    assert b.store.active_trades()
