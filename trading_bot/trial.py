@@ -93,7 +93,8 @@ def evening(engine, day, sim=None):
     paper = round(engine.day_pnl(end, live=False, group="live"), 2)
     traded = sorted({t["symbol"] for t in engine._in_group(store.trades_on(day), "live")
                      if t["status"] in ("OPEN", "CLOSED")})
-    rec = dict(day=day, paper=paper, trades=traded, issues=day_checks(engine, day))
+    count = sum(1 for t in engine._in_group(store.trades_on(day), "live") if t["status"] in ("OPEN", "CLOSED"))
+    rec = dict(day=day, paper=paper, trades=traded, count=count, version=_version(), issues=day_checks(engine, day))
     limit = engine.cfg.daily_loss_limit or 0
     if limit and paper < -limit * 1.1:
         rec["issues"].append(f"lost ₹{-paper:,.0f}, beyond the ₹{limit:,.0f} daily loss limit")
@@ -118,7 +119,7 @@ def evening(engine, day, sim=None):
         rec["excluded"] = True
         return rec
     rec["miss_threshold"] = engine.cfg.exit_after_missed
-    rec["rules"] = rule_snapshot(engine.cfg)   # kept for the record only; a rule change alone never fails the trial
+    rec["rules"] = rule_snapshot(engine.cfg)   # a rule or bot-version change during the trial fails it (review R15)
     if not any(book == "main" for _, _, book in alerts):
         rec["issues"].append("No recorded main alert to verify")
     if not traded and paper:
@@ -127,6 +128,16 @@ def evening(engine, day, sim=None):
     days[day] = rec
     _save(store, days)
     return rec
+
+
+def _version():
+    """Short git hash of the running code ('' if unknown)."""
+    import os, subprocess
+    try:
+        return subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=os.path.dirname(os.path.abspath(__file__)),
+                              capture_output=True, text=True, timeout=5).stdout.strip()
+    except Exception:
+        return ""
 
 
 def rule_snapshot(cfg):
@@ -160,6 +171,17 @@ def state(cfg, store):
             reasons.append("no trades to evaluate")
         if total <= 0:
             reasons.append(f"paper total ₹{total:,.0f} is not positive")
+        need = getattr(cfg, "paper_trial_min_trades", 0) or 0
+        taken = sum(v.get("count", len(v.get("trades") or [])) for v in days)
+        if need and taken < need:
+            reasons.append(f"only {taken} paper trades, at least {need} needed to judge")
+        versions = sorted({v["version"] for v in days if v.get("version")})
+        if len(versions) > 1:
+            reasons.append(f"bot version changed during the trial ({', '.join(versions)}): restart the trial")
+        snaps = [v["rules"] for v in days if v.get("rules")]
+        changed = sorted({k for r in snaps for k in r if any(o.get(k) != r.get(k) for o in snaps)})
+        if changed:
+            reasons.append(f"rules changed during the trial ({', '.join(changed)}): restart the trial")
         if len(mism) > MAX_MISMATCH_DAYS:
             reasons.append(f"paper and replay disagreed on {len(mism)} days ({', '.join(mism)})")
         if issue_days:

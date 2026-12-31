@@ -63,8 +63,8 @@ def test_trial_flags_a_mismatch_and_the_verdict(monkeypatch):
 def test_trial_ready_verdict_and_weekly_text(monkeypatch):
     b, sent = _day(monkeypatch, None, ["ADANIGREEN"])
     e = b.app.engine
-    days = {d: dict(day=d, paper=1500.0, trades=["A"], issues=[], replay=1400.0, match=True,
-                    only_replay=[], only_paper=[]) for d in ("2026-11-27", "2026-11-30")}
+    days = {d: dict(day=d, paper=1500.0, trades=["A"], count=60, version="abc1234", rules={"stop_loss_pct": "1.5"},
+                    issues=[], replay=1400.0, match=True, only_replay=[], only_paper=[]) for d in ("2026-11-27", "2026-11-30")}
     trial._save(e.store, days)
     st = trial.state(e.cfg, e.store)
     assert st["verdict"] == "READY" and st["total"] == 3000
@@ -318,3 +318,35 @@ def test_short_only_run_keeps_remembered_long_days_in_the_long_model(monkeypatch
                                       prior_long=mem, prior_short={})
     assert res["long_model"]["signals"] == 120      # 18 Dec's long signals stay: the run had none to replace them
     assert res["short_model"]["signals"] == 1
+
+
+def _two_days(e, **second):
+    base = dict(paper=1500.0, trades=["A"], count=60, version="abc1234", rules={"stop_loss_pct": "1.5"},
+                issues=[], replay=1400.0, match=True, only_replay=[], only_paper=[])
+    days = {"2026-11-27": dict(base, day="2026-11-27"), "2026-11-30": dict(base, day="2026-11-30", **second)}
+    trial._save(e.store, days)
+    return trial.state(e.cfg, e.store)
+
+
+def test_trial_not_ready_with_too_few_trades(monkeypatch):
+    b, _ = _day(monkeypatch, None, ["ADANIGREEN"])
+    st = _two_days(b.app.engine, count=10)
+    assert st["verdict"] == "NOT READY" and "only 70 paper trades, at least 100 needed" in st["reasons"][0]
+
+
+def test_trial_not_ready_when_the_bot_version_changed(monkeypatch):
+    b, _ = _day(monkeypatch, None, ["ADANIGREEN"])
+    st = _two_days(b.app.engine, version="def5678")
+    assert st["verdict"] == "NOT READY" and any("bot version changed" in r for r in st["reasons"])
+
+
+def test_trial_not_ready_when_a_rule_changed(monkeypatch):
+    b, _ = _day(monkeypatch, None, ["ADANIGREEN"])
+    st = _two_days(b.app.engine, rules={"stop_loss_pct": "2"})
+    assert st["verdict"] == "NOT READY" and any("rules changed during the trial (stop_loss_pct)" in r for r in st["reasons"])
+
+
+def test_trial_day_records_the_version_and_trade_count(monkeypatch):
+    b, _ = _day(monkeypatch, 0, ["ADANIGREEN"])
+    rec = trial.evening(b.app.engine, "2026-11-27")
+    assert rec["count"] == 1 and rec["version"] == trial._version()

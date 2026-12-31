@@ -110,6 +110,7 @@ class Config:
     long_paper: bool = False             # LONG_PAPER: the long side trades on paper only, beside the short side
     paper_trial_start: str = ""          # PAPER_TRIAL_START=YYYY-MM-DD: automatic paper-trial checks from that day ("" = off)
     paper_trial_days: int = 10           # trading days in the paper trial before the go-live verdict
+    paper_trial_min_trades: int = 100    # closed paper trades needed before READY (review 31 Dec: at least 100)
     record_features: bool = False        # describe every entry with the signal model's numbers (the Simulator sets it)
     # long side only: its own entry window (None = ENTRY_START / ENTRY_END) and its own open-trade limit
     # (0 = shares TOTAL_MAX_OPEN with the shorts; >0 = up to this many longs open, not counted in TOTAL_MAX_OPEN)
@@ -205,6 +206,7 @@ class Config:
         cfg.profit_lock_all = _bool("PROFIT_LOCK_STOPS_ALL", False)
         cfg.paper_trial_start = os.getenv("PAPER_TRIAL_START", "").strip()
         cfg.paper_trial_days = int(os.getenv("PAPER_TRIAL_DAYS", "10").strip() or 10)
+        cfg.paper_trial_min_trades = int(os.getenv("PAPER_TRIAL_MIN_TRADES", "100").strip() or 0)
         cfg.long_entry_start = _time("LONG_ENTRY_START", "09:15") if os.getenv("LONG_ENTRY_START", "").strip() else None
         cfg.long_entry_end = _time("LONG_ENTRY_END", "15:00") if os.getenv("LONG_ENTRY_END", "").strip() else None
         cfg.long_max_open = int(os.getenv("LONG_MAX_OPEN", "0").strip() or 0)

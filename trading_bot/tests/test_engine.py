@@ -3850,3 +3850,18 @@ def test_paper_long_sizing_does_not_change_the_live_margin(monkeypatch):
     e.account_free_margin = lambda B: None                          # Groww can't say: each side keeps its own last
     assert e.trade_margin(e.books["long"])[0] == m_long
     assert e.trade_margin(e.books["main"])[0] == m_short
+
+
+def test_trade_left_open_from_yesterday_already_flat_at_groww_sends_no_order(bot):
+    # review R05: Groww squared it off overnight; the bot's record still says OPEN. The next morning it must close
+    # the record without sending an order (a blind exit would open a new position).
+    bot.at("11:05")
+    assert "entered SELL INFY" in bot.alert("INFY", "1000")
+    bot.broker.positions.clear()
+    bot.broker.stops.clear()
+    bot.app.engine.store.update_trade(bot.active["id"], sl_order_id=None)
+    n = len(bot.broker.orders)
+    bot.at("09:20", day=30)
+    bot.tick()
+    assert bot.app.engine.store.active_trades() == []
+    assert len(bot.broker.orders) == n

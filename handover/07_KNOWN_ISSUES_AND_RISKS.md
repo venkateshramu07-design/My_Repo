@@ -41,6 +41,9 @@ Ordered by importance. "Open" means it hasn't been solved.
 - Consolidated review of 31 Dec: **R02** an unreadable free margin now skips the entry (was: order sent anyway); **R03** no new
   entry in a group while one of its open trades has no stop-loss order at Groww; **R01** new setting `RISK_WITHIN_LOSS_LIMIT`
   (default off): no entry when the stop-losses of the open trades plus the new one could exceed what is left of the daily loss limit.
+- **R15** the paper-trial verdict is NOT READY when the bot version or any rule changed between trial days, or when fewer than
+  `PAPER_TRIAL_MIN_TRADES` (default 100) paper trades were taken. **R05** checked: a trade left OPEN from an earlier day is closed
+  against the Groww position (no order if already flat; unreadable position = retry, never a blind order); regression test added.
 - Review of 30 Dec, fixed the same evening (tests in `tests/test_engine.py`, end of file): **R-3** paper-long sizing no longer overwrites the live
   `margin_per_trade`; **E-5** a fill with no quantity reads the Groww position instead of assuming the whole order; **R-4** circuit and
   past-circuit checks fail closed on errors; **T-4** the Simulator is refused in market hours in paper mode too; **E-9** `/exit` also halts new trades.
