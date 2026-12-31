@@ -83,6 +83,7 @@ class Config:
     # a trade closes once its stock has been missing from this many alerts in a row (1 = the first alert without it)
     exit_after_missed: int = 1
     no_reentry_after_loss: bool = False   # no second trade today in a stock whose trade today lost (either side)
+    risk_within_loss_limit: bool = False  # no entry if the stop-losses of all open trades + this one could pass the loss limit
     # several stocks ready at once: which first. list = Chartink's order; fallen_most / fallen_least = moved most /
     # least our way today (shorts: fallen, longs: risen); volume = biggest volume surge;
     # day_volume = most shares traded today so far (like Chartink's Volume column)
@@ -158,6 +159,7 @@ class Config:
         cfg.alert_interval_minutes = float(os.getenv("ALERT_INTERVAL_MINUTES", "15"))
         cfg.exit_after_missed = int(os.getenv("EXIT_AFTER_MISSED_ALERTS", "1") or 1)
         cfg.no_reentry_after_loss = _bool("NO_REENTRY_AFTER_LOSS", False)
+        cfg.risk_within_loss_limit = _bool("RISK_WITHIN_LOSS_LIMIT", False)
         cfg.second_only_after_win = _bool("SECOND_ONLY_AFTER_WIN", False)
         cfg.stop_after_loss = _bool("STOP_AFTER_LOSS", False)
         cfg.initial_trades = int(os.getenv("INITIAL_TRADES", "2"))

@@ -688,12 +688,47 @@ def test_skips_entry_when_groww_margin_is_short(bot):
     assert bot.alert("INFY", "1000") == "entered SELL INFY x100"
 
 
-def test_margin_check_failure_still_trades(bot):
+def test_margin_check_failure_skips_the_entry(bot):
     def boom():
         raise RuntimeError("timeout")
     bot.broker.available_margin = boom
     bot.at("11:05")
-    assert bot.alert("ADANIGREEN", "1000") == "entered SELL ADANIGREEN x100"
+    assert bot.alert("ADANIGREEN", "1000") == "no entry: margin check failed (RuntimeError): skipped to be safe"
+    assert bot.broker.orders == []
+
+
+def test_no_new_entry_while_an_open_trade_has_no_stop_loss(monkeypatch):
+    b = Bot(monkeypatch, max_open_trades=3)
+    real = b.broker.stop_loss_order
+    monkeypatch.setattr(b.broker, "stop_loss_order", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("rejected")))
+    b.at("11:05")
+    assert "entered SELL INFY" in b.alert("INFY", "1000")
+    b.at("11:10")
+    r = b.alert("INFY,TCS", "1000,1000")
+    assert "no stop-loss at Groww yet" in r and ("SELL", "TCS", 100) not in b.sides
+    monkeypatch.setattr(b.broker, "stop_loss_order", real)
+    monkeypatch.setattr(b.app.engine, "STOP_LOOKUP_GRACE_SECONDS", 0)
+    b.tick()                                       # the stop is placed on the next check
+    b.at("11:15")
+    assert "entered SELL TCS" in b.alert("INFY,TCS", "1000,1000")
+
+
+def test_risk_within_loss_limit_caps_open_stop_risk(monkeypatch):
+    # ₹1,00,000 a trade x 2% stop = ₹2,000 risk each; limit ₹5,000 -> 2 trades fit, a 3rd would not
+    b = Bot(monkeypatch, max_open_trades=3, daily_loss_limit=5000)
+    b.app.engine.cfg.risk_within_loss_limit = True
+    b.at("11:05")
+    r = b.alert("INFY,TCS,WIPRO", "1000,1000,1000")
+    assert "entered SELL INFY" in r and "entered SELL TCS" in r
+    assert "more than the ₹5,000 left of the daily loss limit" in r
+    assert [s for _, s, _ in b.sides] == ["INFY", "TCS"]
+
+
+def test_risk_within_loss_limit_is_off_by_default(monkeypatch):
+    b = Bot(monkeypatch, max_open_trades=3, daily_loss_limit=5000)
+    b.at("11:05")
+    b.alert("INFY,TCS,WIPRO", "1000,1000,1000")
+    assert len(b.sides) == 3
 
 
 def test_dashboard_shows_groww_account(bot):

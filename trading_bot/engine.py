@@ -1362,6 +1362,10 @@ class Engine:
                     f"{self.QUOTE_STALE_SECONDS}s (new entries wait until prices are back)")
         if not price or not math.isfinite(price) or price <= 0:
             return f"no entry: no price for {symbol}"
+        bare = self._unprotected_open(self.group(B.name))
+        if bare:   # a stop-loss was rejected / failed: protect what is open before adding more risk
+            return (f"no entry: open {', '.join(bare)} has no stop-loss at Groww yet "
+                    f"(new entries wait until it is in place)")
         margin, note = self.trade_margin(B)
         qty, per_share, how = self.sizing(symbol, side, price, margin)
         if note:
@@ -1383,13 +1387,16 @@ class Engine:
         try:
             free = (self.paper_free_margin(self.group(B.name)) if self.cfg.dry_run and getattr(self.cfg, "paper_capital", 0)
                     else self.broker.available_margin())
-        except Exception as e:  # can't read it: let Groww decide
-            self.log.warning("Margin check failed (%s); placing the order anyway", e)
-            free = None
+        except Exception as e:  # can't read it: don't guess with real money
+            self.log.warning("Margin check failed (%s); entry skipped", e)
+            return f"no entry: margin check failed ({type(e).__name__}): skipped to be safe"
         if free is not None and free < need:
             where = "your paper account" if self.cfg.dry_run and getattr(self.cfg, "paper_capital", 0) else "Groww"
             self.notify(f"SKIPPED {symbol}: not enough margin in {where} (needs ~₹{need:,.0f}, free ₹{free:,.0f})")
             return f"no entry: not enough margin for {symbol} (needs ~₹{need:,.0f}, free ₹{free:,.0f})"
+        over = self._risk_over_limit(B, price, qty, now)
+        if over:
+            return f"no entry: {over}"
         late = self._entry_blocked(self.now(), B)
         if late:   # the checks above took time (prices, margin): e.g. the entry window may have closed meanwhile
             return f"no entry: {late}"
@@ -1419,6 +1426,30 @@ class Engine:
                 return self._entry_failed(symbol, side, qty, scan, now, B, e, intent=intent)
         return self._record_entry(symbol, side, filled, avg or price, scan, now, B, note, stretch, nifty_range,
                                   run5, signal_candle, per_share, how, intent=intent)
+
+    def _unprotected_open(self, group):
+        """Symbols of the group's open trades that should have a stop-loss order at Groww and don't."""
+        if not self.cfg.stop_loss_pct:
+            return []
+        return [t["symbol"] for t in self._in_group(self.store.active_trades(), group)
+                if t.get("status") == "OPEN" and not t.get("sl_order_id")]
+
+    def _risk_over_limit(self, B, price, qty, now):
+        """RISK_WITHIN_LOSS_LIMIT: the reason to skip when the stop-losses of the group's open trades plus this new
+        one could together lose more than what is left of the daily loss limit (today's P&L counted)."""
+        limit = self.cfg.daily_loss_limit
+        if not (getattr(self.cfg, "risk_within_loss_limit", False) and limit and self.cfg.stop_loss_pct):
+            return None
+        pct = self.cfg.stop_loss_pct / 100.0
+        grp = self.group(B.name)
+        open_risk = sum(t["entry_price"] * t["qty"] * pct for t in self._in_group(self.store.active_trades(), grp)
+                        if t.get("status") == "OPEN")
+        new_risk = price * qty * pct
+        left = limit + min(0.0, self.day_pnl(now, live=True, group=grp))
+        if open_risk + new_risk > left:
+            return (f"stop-losses could lose ₹{open_risk + new_risk:,.0f} (open ₹{open_risk:,.0f} + this "
+                    f"₹{new_risk:,.0f}), more than the ₹{left:,.0f} left of the daily loss limit")
+        return None
 
     def _filled_from_position(self, symbol, side, qty):
         """Groww reported the entry as filled but gave no quantity. Take the shares from its open position (capped at
