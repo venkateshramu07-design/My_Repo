@@ -1027,7 +1027,7 @@ class Engine:
         """Reason to skip a stock within CIRCUIT_GAP_PCT of the circuit we'd trade into (lower for a short, upper
         for a long), or (SKIP_CIRCUIT_TOUCHED) whose price touched that circuit today, else None. There it often can't fill, and Groww rejects the market order (RMS circuit breach)."""
         f = getattr(self.broker, "circuit_limits", None)
-        if not f:
+        if not f or not getattr(self.cfg, "circuit_checks", True):
             return None
         try:
             c = f(symbol)

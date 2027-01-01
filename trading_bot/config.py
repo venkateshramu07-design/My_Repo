@@ -96,6 +96,7 @@ class Config:
     max_stretch: float = 0.0   # skip a stock that already moved this many normal daily ranges our way today (0 = off)
     circuit_gap_pct: float = 1.0   # skip a stock within this % of the circuit we'd trade into (lower for shorts)
     skip_circuit_touched: bool = False   # also skip a stock whose price touched that circuit at any time today
+    circuit_checks: bool = True   # Simulator's every-signal run turns this off so circuit skips show as missed
     skip_lower_circuit_days: int = 0     # skip a stock that hit its lower circuit on any of the last N trading days (0 = off)
     short_nifty_below: object = None     # no new shorts while Nifty is down more than this % today, e.g. -0.5 (None = off)
     max_alert_stocks: int = 0            # no new entries from an alert listing more than this many stocks (0 = off)

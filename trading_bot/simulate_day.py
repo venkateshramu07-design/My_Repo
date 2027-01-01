@@ -681,6 +681,7 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
                                  max_prior_move_pct=0,                                 # even ones that already moved,
                                  stop_after_profit=0,                                  # even after the day's target,
                                  max_stretch=0, skip_lower_circuit_days=0,             # even too-stretched ones,
+                                 circuit_checks=False,       # and near-circuit ones (shown as missed, with why)
                                  short_nifty_below=None, max_alert_stocks=0, regime_lookback=0,
                                  paper_capital=0,                                 # and no capital limit
                                  long_model_min=None, short_model_min=None)       # the trade models learn from every signal
