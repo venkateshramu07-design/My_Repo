@@ -3925,3 +3925,34 @@ def test_simulator_shows_a_circuit_skip_as_a_missed_signal_with_its_reason(monke
     got = {o["symbol"]: (o["taken"], o["reason"]) for o in r["opportunities"]}
     assert got.get("SWIGGY") == (False, "Near / touched the circuit")
     assert r["missed"]["count"] == 1
+
+
+def test_simulator_shows_single_alert_stocks_as_missed_with_the_reason(monkeypatch):
+    """1 Jan: PETRONET / SWIGGY / SHADOWFAX were in only one alert of the Chartink file, so with CONFIRM_ALERTS=2
+    they were never traded, and the Simulator dropped them without a reason."""
+    import simulate_day as sd
+    from datetime import time as dtime, timedelta
+    monkeypatch.setattr(sd._time, "sleep", lambda *_: None)
+
+    class Flat:
+        EXCHANGE_NSE, SEGMENT_CASH = "NSE", "CASH"
+
+        def get_historical_candle_data(self, end_time, **k):
+            d, out = datetime.strptime(end_time[:10], "%Y-%m-%d"), []
+            for back in range(7):
+                m = datetime.combine(d - timedelta(days=back), dtime(9, 15))
+                while m.time() <= dtime(15, 29):
+                    out.append([m.isoformat(), 100, 100, 100, 100, 1000]); m += timedelta(minutes=1)
+            return {"candles": out}
+
+    csv_text = ('"Date","Symbol"\n"03-12-2026 10:30 am","AAA"\n"03-12-2026 10:45 am","AAA"\n'
+                '"03-12-2026 11:00 am","ONCE"\n')
+    cfg = make_cfg(entry_start=t("10:00"), entry_end=t("12:00"), max_open_trades=2, max_trades_per_day=5,
+                   fresh_signal_only=False, max_prior_move_pct=0, confirm_alerts=2)
+    day, alerts = next(iter(sd.parse_chartink_export(csv_text, "main").items()))
+    r = sd.simulate(cfg, sorted(alerts, key=lambda x: x[0]), Flat(), day)
+    got = {}
+    for o in r["opportunities"]:
+        got.setdefault(o["symbol"], []).append((o["taken"], o["reason"]))
+    assert got["AAA"] == [(True, "")]                          # its first alert is part of the taken trade, not extra
+    assert got["ONCE"] == [(False, "Only 1 alert in a row (needs 2)")]

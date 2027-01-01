@@ -694,6 +694,20 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
     if progress:
         progress("Replaying every signal of the day…")
     all_rows, _ = run_variant(shadow, alerts, prices, clock, day, rejects, model=model)
+    # signals that never reached CONFIRM_ALERTS in a row: the every-signal run never enters them either, so they'd
+    # vanish without a reason. Replay them entered on their first alert and show them as missed, with why.
+    need = max(getattr(base, "confirm_alerts", 1) or 1, 1)
+    short_of = []
+    if need > 1 or getattr(base, "fresh_signal_only", False):
+        once, _ = run_variant(dataclasses.replace(shadow, confirm_alerts=1, fresh_signal_only=False), alerts, prices,
+                              clock, day, rejects)
+        spans = defaultdict(list)
+        for r in all_rows:
+            spans[(r["book"], r["symbol"])].append((r["entry_at"] or "", r["exit_at"] or "99"))
+        for r in once:
+            a0, a1 = r["entry_at"] or "", r["exit_at"] or "99"
+            if not any(b0 <= a1 and a0 <= b1 for b0, b1 in spans[(r["book"], r["symbol"])]):
+                short_of.append(dict(r, features=None))   # not fed to the trade models: it was never a real signal
     # other entry / exit rules, each a full replay of the day with the prices already loaded
     def day_total(rows):
         done = [r for r in rows if r["net"] is not None]
@@ -718,6 +732,9 @@ def simulate(base, alerts, client, day, start=None, stop=None, progress=None, te
         opps.append(dict(r, exit_reason=r["reason"], taken=took,
                          reason="" if took else miss_reason(decision_at.get((r["book"], r["entry_at"])), r["entry_at"], base,
                                                             r["symbol"])))
+    for r in short_of:
+        opps.append(dict(r, exit_reason=r["reason"], taken=False,
+                         reason=f"Only 1 alert in a row (needs {need})" if need > 1 else "Not a fresh signal"))
     # trades your rules took that the all-signals run didn't (rare: e.g. a re-entry) still count as taken
     opp_keys = {(o["book"], o["symbol"], o["entry_at"]) for o in opps}
     for r in a["trades_list"]:
