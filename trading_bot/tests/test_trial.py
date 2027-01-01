@@ -350,3 +350,42 @@ def test_trial_day_records_the_version_and_trade_count(monkeypatch):
     b, _ = _day(monkeypatch, 0, ["ADANIGREEN"])
     rec = trial.evening(b.app.engine, "2026-11-27")
     assert rec["count"] == 1 and rec["version"] == trial._version()
+
+
+def test_estimated_circuit_is_widened_when_the_price_went_past_it(monkeypatch):
+    # SWIGGY 1 Jan (Simulator, no live limits): skipped as "at lower circuit (187.45, limit 195.94, estimated)", i.e.
+    # 4% below the estimated limit. An estimate the price already went past must be widened.
+    from datetime import datetime as _dt
+    import simulate_day
+    from test_engine import IST
+    simulate_day._live_circuits.clear()
+    clock = [_dt(2027, 1, 1, 11, 51, tzinfo=IST)]
+    g = type("G", (), {"get_quote": lambda self, **k: None})()
+    hp = simulate_day.HistoryPrices(g, "2027-01-01", clock)
+    t0 = _dt(2027, 1, 1, 9, 15, tzinfo=IST)
+    day = dict(times=[t0], opens=[205.0], closes=[187.45], lows=[180.0], highs=[206.0], prev_close=206.25)
+    monkeypatch.setattr(hp, "_load", lambda s: day)
+    monkeypatch.setattr(hp, "_price_at", lambda d, t: 187.45)
+    monkeypatch.setattr(simulate_day, "circuit_band", lambda g, s: 0.05)      # Groww's band now: 5%
+    lo, hi, p, day_lo, day_hi, est = hp.circuit_limits("SWIGGY")
+    assert lo <= 180.0 and est                                  # 195.94 -> widened below the day's low
+    b = Bot(monkeypatch)
+    b.app.engine.broker = type("B", (), {"circuit_limits": staticmethod(lambda s: hp.circuit_limits(s))})()
+    assert b.app.engine._near_circuit("SWIGGY", "SELL") is None   # 187.45 is 4% above the widened limit: tradable
+
+
+def test_estimated_circuit_unchanged_when_the_price_stayed_inside(monkeypatch):
+    from datetime import datetime as _dt
+    import simulate_day
+    from test_engine import IST
+    simulate_day._live_circuits.clear()
+    clock = [_dt(2027, 1, 1, 11, 51, tzinfo=IST)]
+    g = type("G", (), {"get_quote": lambda self, **k: None})()
+    hp = simulate_day.HistoryPrices(g, "2027-01-01", clock)
+    day = dict(times=[_dt(2027, 1, 1, 9, 15, tzinfo=IST)], opens=[205.0], closes=[197.0], lows=[196.5],
+               highs=[206.0], prev_close=206.25)
+    monkeypatch.setattr(hp, "_load", lambda s: day)
+    monkeypatch.setattr(hp, "_price_at", lambda d, t: 197.0)
+    monkeypatch.setattr(simulate_day, "circuit_band", lambda g, s: 0.05)
+    lo = hp.circuit_limits("SWIGGY")[0]
+    assert lo == 195.94                                          # inside the band: a real "near lower circuit"

@@ -169,6 +169,20 @@ def circuit_band(client, sym, today=None):
     return band
 
 
+def _widen_past(lo, hi, lows, highs):
+    """A price can't be past its circuit. When the day's low / high went past (lo, hi), NSE had widened the band (F&O
+    stocks flex in steps of half the band: CUPID 30 Dec, 10% -> 20% -> 30%): widen the limits in those steps until the
+    day's low / high fits. Returns (lo, hi, widened)."""
+    step = (hi - lo) / 4                   # half the band, in rupees (band = (hi - lo) / 2)
+    widened = False
+    if step > 0:
+        while lows and min(lows) < lo * 0.999 and lo - step > 0:      # 0.1%: rounding of the band
+            lo, widened = round(lo - step, 2), True
+        while highs and max(highs) > hi * 1.001:
+            hi, widened = round(hi + step, 2), True
+    return lo, hi, widened
+
+
 class HistoryPrices:
     """Prices at the simulated time, from Groww's history. Memory-light: per stock it keeps only the simulated
     day's candles (plus yesterday's close and normal 15-minute volume), and a run clears each day when done."""
@@ -357,18 +371,9 @@ class HistoryPrices:
             minute = self.clock[0].replace(second=0, microsecond=0)
             n = bisect.bisect_left(d["times"], minute)
             lows, highs = d.get("lows", [])[:n] + [price], d.get("highs", [])[:n] + [price]
-            lo, hi, est = live[0], live[1], False
-            # The live bot keeps the FIRST limits of the day. When a stock goes past them, NSE widened its band later
-            # that day (F&O stocks flex in steps of half the band: CUPID 30 Dec, 10% -> 20% -> 30%). A price can't be
-            # past its circuit, so widen the limit in those steps until the day's low / high fits (estimated).
-            prev = d.get("prev_close") or (lo + hi) / 2
-            step = (hi - lo) / 4                   # half the band, in rupees (band = (hi - lo) / 2)
-            if step > 0:
-                while min(lows) < lo * 0.999 and lo - step > 0:      # 0.1%: rounding of the band
-                    lo, est = round(lo - step, 2), True
-                while max(highs) > hi * 1.001:
-                    hi, est = round(hi + step, 2), True
-            return lo, hi, price, min(lows), max(highs), est
+            # The live bot keeps the FIRST limits of the day; a stock that went past them had its band widened later.
+            lo, hi, widened = _widen_past(live[0], live[1], lows, highs)
+            return lo, hi, price, min(lows), max(highs), widened
         if not hasattr(self.g, "get_quote"):
             return None
         band = circuit_band(self.g, sym)
@@ -382,7 +387,10 @@ class HistoryPrices:
         minute = self.clock[0].replace(second=0, microsecond=0)
         n = bisect.bisect_left(d["times"], minute)            # candles finished before this minute
         lows, highs = d.get("lows", [])[:n] + [price], d.get("highs", [])[:n] + [price]
-        return round(prev * (1 - band), 2), round(prev * (1 + band), 2), price, min(lows), max(highs), True
+        # the band Groww shows now may be narrower than the one that held on the simulated day: SWIGGY / DELHIVERY
+        # 1 Jan were skipped as "at lower circuit" while trading 4% BELOW that estimate. Widen it the same way.
+        lo, hi, _ = _widen_past(round(prev * (1 - band), 2), round(prev * (1 + band), 2), lows, highs)
+        return lo, hi, price, min(lows), max(highs), True
 
     def margin_per_share(self, sym, side, price, qty):
         """Groww's intraday margin per share, from its margin calculator. Groww only knows today's leverage,
