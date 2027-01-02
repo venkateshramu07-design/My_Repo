@@ -1,4 +1,4 @@
-"""Groww 5-minute candle history for research: months of prices for a list of stocks, in monthly zip files.
+"""Groww 5-minute (or 1-minute) candle history for research: months of prices for a list of stocks, in monthly zip files.
 
 Run on the server after market hours (it refuses 09:00-15:40 IST on weekdays, so it never competes with the
 trading bot's own Groww requests):
@@ -6,7 +6,9 @@ trading bot's own Groww requests):
     nohup .venv/bin/python history_download.py --months 6 > data/history/run.log 2>&1 &
 
   --months N      how far back (default 6)
+  --from DAY      first day, YYYY-MM-DD (instead of --months)
   --to DAY        last day, YYYY-MM-DD (default: the last finished trading day)
+  --interval 1    1-minute candles instead of 5-minute (zips named history_1min_YYYY-MM.zip)
   --symbols FILE  one NSE symbol per line (default history_symbols.txt, the 600 research stocks)
   --no-telegram   don't send the files to Telegram
   --force         run even during market hours
@@ -40,13 +42,16 @@ def parse(r):
 
 
 class Downloader:
-    def __init__(self, client, folder, out=print, pause=0.15, sleep=_time.sleep):
+    def __init__(self, client, folder, out=print, pause=0.15, sleep=_time.sleep, interval=5):
         self.g, self.folder, self.out, self.pause, self.sleep = client, folder, out, pause, sleep
-        self.chunk = 28           # days per request; halves (down to 5) if Groww refuses the range
+        self.interval = interval
+        self.sub = f"{interval}min"
+        # days per request; halves if Groww refuses the range (1-minute ranges are short at Groww)
+        self.chunk, self.min_chunk = (28, 5) if interval == 5 else (7, 1)
         self.calls = 0
         self.new_fails = 0        # the newer Groww service is skipped after it failed 3 times
-        os.makedirs(os.path.join(folder, "5min"), exist_ok=True)
-        self.state_path = os.path.join(folder, "progress.json")
+        os.makedirs(os.path.join(folder, self.sub), exist_ok=True)
+        self.state_path = os.path.join(folder, "progress.json" if interval == 5 else f"progress_{self.sub}.json")
         try:
             with open(self.state_path) as fh:
                 self.state = json.load(fh)
@@ -60,10 +65,10 @@ class Downloader:
         os.replace(tmp, self.state_path)
 
     def path(self, sym):
-        return os.path.join(self.folder, "5min", sym.replace("/", "_") + ".csv.gz")
+        return os.path.join(self.folder, self.sub, sym.replace("/", "_") + ".csv.gz")
 
     def _request(self, sym, d1, d2):
-        """5-minute candles d1..d2. Newer Groww service first (history back to 2020), then the older one."""
+        """Candles (self.interval minutes) d1..d2. Newer Groww service first (history back to 2020), then the older one."""
         s, e = f"{d1} 09:15:00", f"{d2} 15:30:00"
         last = None
         for how in ("new", "old"):
@@ -76,11 +81,12 @@ class Downloader:
                         r = self.g.get_historical_candles(
                             exchange=self.g.EXCHANGE_NSE, segment=self.g.SEGMENT_CASH, groww_symbol=f"NSE-{sym}",
                             start_time=s, end_time=e,
-                            candle_interval=getattr(self.g, "CANDLE_INTERVAL_MIN_5", "5minute"), timeout=20)
+                            candle_interval=getattr(self.g, f"CANDLE_INTERVAL_MIN_{self.interval}",
+                                                    f"{self.interval}minute"), timeout=20)
                     else:
                         r = self.g.get_historical_candle_data(
                             trading_symbol=sym, exchange=self.g.EXCHANGE_NSE, segment=self.g.SEGMENT_CASH,
-                            start_time=s, end_time=e, interval_in_minutes=5, timeout=20)
+                            start_time=s, end_time=e, interval_in_minutes=self.interval, timeout=20)
                     self.sleep(self.pause)
                     rows = parse(r)
                     if how == "new" and not rows:
@@ -102,14 +108,14 @@ class Downloader:
         while d <= d2:
             e = min(d2, d + timedelta(days=self.chunk - 1))
             part, err = self._request(sym, d, e)
-            if part is None and self.chunk > 5:
-                self.chunk = max(5, self.chunk // 2)
+            if part is None and self.chunk > self.min_chunk:
+                self.chunk = max(self.min_chunk, self.chunk // 2)
                 self.out(f"  Groww refused {sym} {d}..{e} ({type(err).__name__}); now asking {self.chunk} days at a time")
                 continue
             if part is None:
                 return 0, f"{sym} {d}..{e}: {type(err).__name__}: {str(err)[:100]}"
             for t, o, h, l, c, v in part:
-                if d1 <= t.date() <= d2 and time(9, 15) <= t.time() <= time(15, 25):
+                if d1 <= t.date() <= d2 and time(9, 15) <= t.time() <= time(15, 30 - self.interval):
                     rows[t] = (o, h, l, c, v)
             d = e + timedelta(days=1)
         tmp = self.path(sym) + ".tmp"
@@ -137,14 +143,14 @@ class Downloader:
         return errors, empty
 
 
-def pack(folder, symbols, d1, d2):
+def pack(folder, symbols, d1, d2, interval=5):
     """One zip per month: candles.csv + coverage.csv (groww600.zip layout). Returns [(path, candles, stocks, days)]."""
     out = []
     m = date(d1.year, d1.month, 1)
     while m <= d2:
         nxt = date(m.year + (m.month == 12), m.month % 12 + 1, 1)
         lo, hi = max(m, d1), min(nxt - timedelta(days=1), d2)
-        path = os.path.join(folder, f"history_5min_{m:%Y-%m}.zip")
+        path = os.path.join(folder, f"history_{interval}min_{m:%Y-%m}.zip")
         tmp = path + ".tmp"
         n, stocks, days = 0, set(), set()
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
@@ -156,7 +162,7 @@ def pack(folder, symbols, d1, d2):
                 w = csv.writer(fh)
                 w.writerow(["symbol", "bar_start_IST", "open", "high", "low", "close", "volume_raw"])
                 for sym in symbols:
-                    p = os.path.join(folder, "5min", sym.replace("/", "_") + ".csv.gz")
+                    p = os.path.join(folder, f"{interval}min", sym.replace("/", "_") + ".csv.gz")
                     if not os.path.exists(p):
                         continue
                     per_day = {}
@@ -198,7 +204,9 @@ def market_hours(now=None):
 def main(argv=None, client=None, cfg=None, out=print, now=None, post=None, sleep=_time.sleep):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--months", type=int, default=6)
+    ap.add_argument("--from", dest="start")
     ap.add_argument("--to")
+    ap.add_argument("--interval", type=int, choices=(1, 5), default=5)
     ap.add_argument("--symbols", default=os.path.join(HERE, "history_symbols.txt"))
     ap.add_argument("--folder", default=os.path.join(HERE, "data", "history"))
     ap.add_argument("--no-telegram", action="store_true")
@@ -214,14 +222,14 @@ def main(argv=None, client=None, cfg=None, out=print, now=None, post=None, sleep
         from broker import GrowwBroker
         client = GrowwBroker(cfg).client()
     d2 = date.fromisoformat(a.to) if a.to else last_trading_day(now)
-    d1 = d2 - timedelta(days=round(a.months * 30.44))
+    d1 = date.fromisoformat(a.start) if a.start else d2 - timedelta(days=round(a.months * 30.44))
     with open(a.symbols) as fh:
         symbols = list(dict.fromkeys(s.strip().upper() for s in fh if s.strip() and not s.startswith("#")))
-    out(f"Downloading 5-minute candles for {len(symbols)} stocks, {d1} to {d2}")
-    dl = Downloader(client, a.folder, out, sleep=sleep)
+    out(f"Downloading {a.interval}-minute candles for {len(symbols)} stocks, {d1} to {d2}")
+    dl = Downloader(client, a.folder, out, sleep=sleep, interval=a.interval)
     errors, empty = dl.run(symbols, d1, d2)
-    files = pack(a.folder, symbols, d1, d2)
-    lines = [f"📈 Groww 5-min history {d1:%d %b %Y} to {d2:%d %b %Y}",
+    files = pack(a.folder, symbols, d1, d2, a.interval)
+    lines = [f"📈 Groww {a.interval}-min history {d1:%d %b %Y} to {d2:%d %b %Y}",
              f"{len(symbols) - len(errors) - len(empty)} of {len(symbols)} stocks downloaded, {dl.calls} Groww requests"]
     for path, n, st, dy in files:
         mb = os.path.getsize(path) / 1e6

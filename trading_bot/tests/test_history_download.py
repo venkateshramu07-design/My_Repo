@@ -15,12 +15,12 @@ def days(d1, d2):
 
 
 class FakeGroww:
-    EXCHANGE_NSE, SEGMENT_CASH, CANDLE_INTERVAL_MIN_5 = "NSE", "CASH", "5minute"
+    EXCHANGE_NSE, SEGMENT_CASH, CANDLE_INTERVAL_MIN_5, CANDLE_INTERVAL_MIN_1 = "NSE", "CASH", "5minute", "1minute"
 
     def __init__(self, max_days=None, fail_new=False, broken=()):
         self.calls, self.max_days, self.fail_new, self.broken = [], max_days, fail_new, set(broken)
 
-    def _candles(self, sym, start, end):
+    def _candles(self, sym, start, end, step=5):
         d1, d2 = date.fromisoformat(start[:10]), date.fromisoformat(end[:10])
         if self.max_days and (d2 - d1).days + 1 > self.max_days:
             raise ValueError("range too long")
@@ -28,16 +28,16 @@ class FakeGroww:
             raise ConnectionError("down")
         out = []
         for d in days(d1, d2):
-            for k in range(75):
-                t = datetime(d.year, d.month, d.day, 9, 15, tzinfo=IST) + timedelta(minutes=5 * k)
+            for k in range(375 // step):
+                t = datetime(d.year, d.month, d.day, 9, 15, tzinfo=IST) + timedelta(minutes=step * k)
                 out.append([int(t.timestamp()), 100 + k, 101 + k, 99 + k, 100.5 + k, 1000])
         return {"candles": out}
 
-    def get_historical_candles(self, groww_symbol, start_time, end_time, **k):
-        self.calls.append(("new", groww_symbol, start_time, end_time))
+    def get_historical_candles(self, groww_symbol, start_time, end_time, candle_interval="5minute", **k):
+        self.calls.append(("new", groww_symbol, start_time, end_time, candle_interval))
         if self.fail_new:
             raise RuntimeError("no new service")
-        return self._candles(groww_symbol[4:], start_time, end_time)
+        return self._candles(groww_symbol[4:], start_time, end_time, int(candle_interval[0]))
 
     def get_historical_candle_data(self, trading_symbol, start_time, end_time, **k):
         self.calls.append(("old", trading_symbol, start_time, end_time))
@@ -105,3 +105,19 @@ def test_refuses_to_start_in_market_hours(tmp_path):
     g = FakeGroww()
     rc, sent, msgs = run(tmp_path, g, now=datetime(2026, 12, 24, 11, 0, tzinfo=IST))
     assert rc == 2 and not g.calls and "Market hours" in msgs[0]
+
+
+def test_one_minute_candles_from_a_start_date(tmp_path):
+    g = FakeGroww(max_days=7)
+    rc, sent, msgs = run(tmp_path, g, argv=("--interval", "1", "--from", "2026-12-21"))
+    assert rc == 0
+    assert all(c[4] == "1minute" for c in g.calls)
+    assert all((date.fromisoformat(c[3][:10]) - date.fromisoformat(c[2][:10])).days < 7 for c in g.calls)
+    with zipfile.ZipFile(tmp_path / "h" / "history_1min_2026-12.zip") as z:
+        rows = list(csv.reader(io.TextIOWrapper(z.open("candles.csv"))))
+        cover = list(csv.DictReader(io.TextIOWrapper(z.open("coverage.csv"))))
+    assert rows[1][:2] == ["AAA", "2026-12-21 09:15"] and rows[2][1] == "2026-12-21 09:16"
+    assert {r["bars"] for r in cover} == {"375"}                 # 09:15 .. 15:29, every minute
+    assert min(r[1] for r in rows[1:])[:10] == "2026-12-21"
+    assert "history_1min_2026-12.zip" in sent
+    assert not os.path.exists(tmp_path / "h" / "progress.json")   # the 5-minute run's progress is untouched
