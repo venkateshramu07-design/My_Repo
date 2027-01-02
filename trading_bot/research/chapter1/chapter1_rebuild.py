@@ -233,6 +233,8 @@ def check(sig, ref, days, out=print):
     if not ref:
         out("No Chartink row falls on a day the price data covers: nothing to compare.")
         return None
+    ref_days = {x[0] for x in ref}
+    sig = [x for x in sig if x[0] in ref_days]      # only the days the Chartink file covers
     best = None
     for shift in range(-3, 4):
         mine = {(d, t + shift, s) for d, t, s in sig}
